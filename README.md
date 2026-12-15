@@ -1,99 +1,98 @@
-# Qwen 遥感解译验证
+# Qwen 遥感指令解译
 
-基于 Qwen3-VL 的三个独立实验。水体分割和变化检测直接使用图像特征训练像素解码器。风机定位通过多模态指令微调输出矩形框。当前没有联合训练或自动任务路由。仓库只包含代码和说明，数据、权重和训练结果由使用者在本地准备。
+一个模型接收中文指令和影像，输出二值掩膜或矩形框。默认底座为 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)。训练直接使用已有标注，无需教师模型。训练入口使用 [MS-SWIFT](https://github.com/modelscope/ms-swift) 4.6.2 的 Python Trainer，推理只依赖 PyTorch、Transformers 和图像处理库。
 
-## 三条可分别验证的路径
+| 指令示例 | 输入 | 输出 |
+|---|---|---|
+| 提取水体 | 一张影像 | 原图大小的水体掩膜 |
+| 检测两期影像的变化区域 | 前后两张对齐影像 | 原图大小的变化掩膜 |
+| 框出所有风机 | 一张影像 | 像素坐标 xyxy 和置信度 |
 
-| 任务 | 输入和训练目标 | 当前实现 | 首轮指标 |
-|---|---|---|---|
-| 水体分割 | 512×512 RGB，0/1 掩膜 | 冻结 Qwen3-VL 视觉编码器，取中层和末层的合并前特征，训练轻量解码器 | 前景 IoU、F1 |
-| 二分类变化检测 | 1024×1024 两期配准影像，0/255 掩膜 | 两期共享视觉编码器，拼接特征绝对差与均值，训练解码器 | 变化区 IoU、F1 |
-| 风机定位 | 512×512 RGB，XML 矩形框 | MS-SWIFT 4.x 在语言侧训练 LoRA，生成 0–1000 归一化框 | F1@0.5、截断目标召回、空图错误率、格式错误数 |
+示例对应内置训练标签。模型仅学习训练集覆盖的任务和类别。新增类别需要相应的指令与标注。路由器在三个任务中选择一个，暂不支持一条指令同时请求多个任务，也不会可靠拒绝未见过的类别。
 
-像素任务各自训练一个头，当前用命令行指定任务。训练时只加载本地稠密版 Qwen3-VL 权重中的 `model.visual.*`，不加载语言模型。两个头和检测 LoRA 可以复用同一底座，暂未实现统一指令路由、端到端联合训练或特征蒸馏。换架构时需要适配视觉层及图像预处理。若检测任务需要密集小目标、置信度排序和标准 mAP，建议增加独立检测头做对照。
+## 快速开始
 
-## 从小样本开始
-
-运行环境建议 Python 3.11。CPU 流程使用 PyTorch 2.8.0 和 torchvision 0.23.0 测试。请先安装与设备兼容的 PyTorch 和 torchvision。以下命令从仓库根目录运行，输出目录请用新名称。
-
-准备三个 ZIP 文件。脚本按下表中的父目录和同名文件配对，支持公共顶层目录。若文件名不同，在脚本旁创建本地配置 `archives.local.json`，例如 `{"water":"my_water.zip"}`。
-
-| 压缩包 | 结构与约定 |
-|---|---|
-| wind.zip | `images/*.png` 和 `annotations/*.xml`，VOC 类名 wind_turbine，框用像素边界坐标。提供带 image、source_group 列的 groups.csv |
-| water.zip | `images/*.tif` 和 `labels/*.tif`，文件名为 场景名_行_列.tif |
-| change.zip | `A/*.tif`、`B/*.tif` 和 `label/*.tif`，两期影像应配准 |
-
-影像需为 RGB，掩膜为 8 位单通道。若只准备一个任务，向 prepare.py 传入 `--tasks water` 等参数，只运行对应实验。
-
-```bash
-python -m pip install -r requirements-pixels.txt
-python prepare.py /path/to/archives
-python -m unittest -v test_pipeline
-python pixels.py water  --smoke --out runs/check-water
-python pixels.py change --smoke --out runs/check-change
-```
-
-`--smoke` 仅使用两层随机初始化的小型 Qwen3-VL 视觉编码器和 128 像素输入。它可以验证反向传播、检查点重载和原尺寸掩膜输出，分数没有业务意义。`test_pipeline.py` 包括图像处理器对照、分组、模型载入、教师损失、框坐标和数据检查。
-
-风机按来源分组，水体根据文件名推断原景。变化检测默认按样本 ID 划分，正式评测需要用 `--change-groups` 提供原景映射。默认只取少量样本检查流程，不用于报告模型性能。
-
-## 用本地预训练模型跑基线
-
-以下示例使用 Linux 和同机两张可见显卡。`MODEL` 指向含配置、处理器和 safetensors 的完整本地模型目录。先做一轮小样本检查并记录峰值显存，再调分辨率、批量和训练轮数。
-
-```bash
-export MODEL=/models/Qwen3-VL-4B-Instruct
-CUDA_VISIBLE_DEVICES=0 python pixels.py water --model "$MODEL" --size 512 --epochs 2 --out runs/water-base
-CUDA_VISIBLE_DEVICES=1 python pixels.py change --model "$MODEL" --size 512 --epochs 2 --out runs/change-base
-```
-
-两个任务可在不同终端并行跑。变化检测先缩放输入到 512，再用 `--size 1024` 做对照，损失和度量都在原始掩膜分辨率上计算。固定 0.5 阈值，按验证集前景 IoU 选取 `best.pt`，输出测试集 `test.json` 和 `predictions/*.png`。PNG 为像素掩膜，尚未生成地理配准成果。代码按二类掩膜无忽略值处理，约定水体 1、变化 255 为前景，需由数据提供方确认。
-
-检测分支先用未微调的 Qwen 在固定测试集上推理，再训练并对比。准备与底座匹配的 CUDA 环境，安装检测依赖。可先追加 `--dry-run` 检查命令。非 BF16 显卡可传 `--dtype float16`。
+用 Python 3.11 建立独立环境，先安装与设备匹配的 PyTorch 和 torchvision。CPU 验证版本为 torch 2.8.0、torchvision 0.23.0。以下命令从仓库根目录运行。仓库不含用户影像、标注、模型权重或训练结果。
 
 ```bash
 python -m pip install -r requirements-swift.txt
+python -m unittest -v test_instruction test_swift_training
+```
+
+集成测试在临时目录创建合成影像、三类指令和小型 MoE，实际启动 MS-SWIFT 训练、恢复检查点并验证参数更新。无需下载预训练权重。旧版数据测试使用 `python -m unittest -v test_pipeline`。
+
+### 准备训练集
+
+可复用旧版 `data/demo`，或按下面任意一种方法准备新数据。
+
+**已有三种 ZIP**。参见 [压缩包结构](BASELINES.md#从小样本开始)。命令默认抽取小样本，三个数量参数设为 0 则读取整包。`--change-groups` 接收带 `sample_id,source_group` 两列的 CSV。省略后仅按样本编号划分变化检测数据，不能据此宣称跨区域泛化。
+
+```bash
+python prepare.py /path/to/archives --out data/demo
+python prepare.py /path/to/archives --wind 0 --water 0 --change 0 \
+  --change-groups /path/to/groups.csv --out data/full
+```
+
+内置样本在读取时生成不同措辞。同图监督包含水体与非水体、变化与未变化、全部风机与仅完整风机。反选只适用于完整标注且没有忽略像素的二值掩膜。验证和测试使用保留措辞。自定义记录可以精确控制每条指令对应的标签。
+
+**自定义 JSONL**。在 `--data` 目录提供 `instructions_train.jsonl`、`instructions_val.jsonl` 和 `instructions_test.jsonl`。若提供这三个文件，将优先读取它们。每行一个样本。训练集必须含三种任务，三份文件的 split 分别填 train、val、test。
+
+```jsonl
+{"id":"s1","group":"scene-1","split":"train","task":"segment","instruction":"提取水体","images":["img/s1.png"],"size":[512,512],"mask":"label/s1.png","foreground":1}
+{"id":"c1","group":"scene-2","split":"train","task":"change","instruction":"标记两期之间发生变化的区域","images":["A/c1.tif","B/c1.tif"],"size":[1024,1024],"mask":"label/c1.png","foreground":255}
+{"id":"d1","group":"scene-3","split":"train","task":"detect","instruction":"框出全部风机","images":["img/d1.png"],"size":[512,512],"boxes":[{"xyxy":[64,128,256,384]}]}
+```
+
+- 路径相对数据目录，size 顺序为宽、高。影像为 8 位 RGB，掩膜为单通道 8 位图，背景是 0，前景取 foreground。存在无效区的影像请先裁去无效区。
+- 框按原图像素边界给出，右下边界可等于图宽、图高。空目标用空数组。当前为单指令查询检测，框的类别由指令限定。
+- 同一原景或同一区域切出的样本应使用同一 group。程序检查跨集合的组名和路径重复。相邻区域、重命名副本和两期配准仍需单独核查。
+- 同一影像可以对应多条不同指令，每条指令应提供自己的真值。建议按场景划分后再扩写指令，加入无目标、无变化和难区样本。
+
+### 训练
+
+先用小型随机权重跑通数据、反向传播和保存。`--smoke` 只在 CPU 上验证代码，使用简化字表，不适合评判模型效果。
+
+```bash
+python mapping.py train --smoke dense --data data/demo --epochs 1 --out runs/demo
+python mapping.py train --smoke moe --expert-layers 1 --max-steps 6 --out runs/demo-moe
+```
+
+正式示例使用同机两张卡，每个进程一次处理一条指令，梯度累积 4 步。先用 `--max-steps 5` 测量显存。模型目录需要包含完整的配置、分词器和分片权重。省略 `--model` 时使用默认 Hugging Face 模型 ID。离线使用本地目录并设置 `HF_HUB_OFFLINE=1`。
+
+```bash
 export MODEL=/models/Qwen3-VL-4B-Instruct
-CUDA_VISIBLE_DEVICES=0 python wind.py infer --model "$MODEL" --out runs/wind-base
-CUDA_VISIBLE_DEVICES=0,1 python wind.py train --model "$MODEL" --gpus 2 --out runs/wind-lora
-# 把下一行改成训练日志中按验证集选择的真实目录
-export ADAPTER=/path/to/checkpoint-N
-CUDA_VISIBLE_DEVICES=0 python wind.py infer --model "$MODEL" --adapter "$ADAPTER" --out runs/wind-adapted
+CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 mapping.py train \
+  --model "$MODEL" --data data/full --size 512 --rank 8 --text-layers 4 \
+  --accumulate 4 --lr 0.0002 --epochs 3 --out runs/4b
 ```
 
-两个推理目录下的 `metrics.json` 可直接对比。`wind.py` 用原始图像 ID 对齐预测，按 IoU 从高到低进行一对一匹配，格式错误按无预测处理并单列。缺失或重复样本会报错。测试输入 `swift_test.jsonl` 不含标准答案。无置信度输出时，该 F1 不能当作 AP。
+单卡把 `torchrun --standalone --nproc-per-node=2` 换成 `python`。`--size` 表示输入长边，按 32 的倍数缩放并尽量保持宽高比。小目标或微小变化需要对比更高分辨率。默认保存最近两个 epoch 检查点和末轮 `final`。续训使用同一训练参数并增加 `--resume runs/4b/checkpoint-N`，其中 N 替换为实际步数。Windows 无法创建符号链接时，直接使用编号目录。正式检查点只保存可训练参数，推理时需要同一底座。`final` 用于推理，带优化器状态的编号目录用于续训。
 
-## 扩充数据与接入教师
+### 自然语言推理与评测
+
+推理时只提供检查点、指令和影像，无需任务 ID。各命令使用新的输出目录。
 
 ```bash
-# 直接读取三个原始 ZIP，不需要原地解压。三个数量参数取 0 表示全量。
-python prepare.py /mnt/delivery --wind 0 --water 0 --change 0 --out data/full \
-  --change-groups /mnt/meta/change_groups.csv
-# 训练和推理命令都追加 --data data/full
+export CKPT=runs/4b/final
+python mapping.py predict --checkpoint "$CKPT" --prompt "提取水体" \
+  --images /path/to/s1.png --out runs/water-result
+python mapping.py predict --checkpoint "$CKPT" --prompt "检测两期影像的变化区域" \
+  --images /path/to/before.tif /path/to/after.tif --out runs/change-result
+python mapping.py predict --checkpoint "$CKPT" --prompt "框出所有风机" \
+  --images /path/to/d1.png --threshold 0.3 --out runs/wind-result
+python mapping.py evaluate --checkpoint "$CKPT" --data data/full --split val --out runs/validation
 ```
 
-`change_groups.csv` 需包含 `sample_id,source_group`，编号不带扩展名。同一地块或相邻切片按共同来源分组。没有映射时可省略该参数来试跑。仅准备某项可使用 `--tasks wind` 等选项。脚本只适配当前三个包，新增数据需按类别、波段、坐标系及标签编码增加适配器。正式评测应固定区域和时间的独立人工测试集，跨批次查重，不要随新增数据重新分配旧测试样本。
+`result.json` 记录指令、路由和结果信息。像素任务同时导出 `mask.png`，前景为 255，输出不带空间参考。检测结果为经非极大值抑制的框。一个网格位置仅能表示一个中心，同格密集目标仍可能漏检。图数与预测任务不符会报错，请检查输入和路由。路由概率与检测置信度均未校准。
 
-1. **只用已有标注**。跑上述基线。如果确认标签是教师模型生成的硬标签，可将对应样本记作离线结果蒸馏。人工标注训练属于监督学习。
-2. **拿到教师模型概率图**。对训练集离线推理，各任务单独存放原图对齐的 `<样本ID>.npy`，形状 H×W，前景概率在 [0,1] 内。像素分支支持额外的软标签 BCE。下例权重 0.3 是初始试验值。若只有二值掩膜，按伪标签管理，勿把 0/255 冒充概率。
-3. **拿到教师检测框**。在新增训练影像上做置信度筛选与人工抽查，保留来源、模型版本与分数，再按 `prepare.swift_row` 的规范制作训练行。当前脚本只转换本地 XML，尚未对接教师推理接口。
-4. **拿到中间特征**。再考虑空间网格对齐、投影层和特征损失。保持训练样本量、底座、训练步数和评测集一致，分别比较监督基线、加教师输出、再加特征的收益。推理时仅需学生侧模块。
+训练日志中的验证损失使用真实任务选择解码器。单独执行 `evaluate` 才会按预测任务走完整路径，统计按不同措辞去重的指令准确率、错误指令、混淆矩阵、前景 IoU/F1、检测 F1@0.5 及空图错误数。评测按任务和指令变体分别汇总。建议按验证集表现选检查点和检测阈值，最后用 `--split test` 评测。
 
-```bash
-CUDA_VISIBLE_DEVICES=0 python pixels.py water --model "$MODEL" --data data/full \
-  --teacher /mnt/teacher/water --weight 0.3 --epochs 2 --out runs/water-soft
-```
+## 模型和扩展点
 
-## 多卡训练
+1. `qwen_rs/backbone.py` 先加载完整官方检查点，再取图文主干。前向顺序为用户文字、影像、助手前缀。视觉编码器只运行一次，保留中间层和末层合并前的空间特征。Qwen 的图像 token 同时保留指令上下文。
+2. `qwen_rs/model.py` 用因果注意力下仅包含文字上下文的指令特征选择任务。视觉特征与图像 token 融合，指令和助手位置的图文特征调节每个通道。变化检测融合两期特征的绝对差与均值。分割和变化检测使用 BCE 与 Dice，检测采用中心热图和偏移、宽高回归。
+3. `qwen_rs/swift_trainer.py` 扩展 MS-SWIFT 的 Trainer 和 Template。路由交叉熵按类别频率加权，与空间损失联合反向传播。默认训练路由器、融合层、三个解码器和末尾四个语言层的 Q/V LoRA。`--rank 0` 可关闭 LoRA。`--vision-layers 2` 可解冻最后两个视觉块。默认使用非重入式文字层梯度检查点。
+4. 切换 MoE 时用 `--model /models/Qwen3-VL-30B-A3B-Instruct` 开始新训练。模型根据 `config.json` 选择 Dense 或 MoE 实现并推导维度。MoE 默认参与前向，`--expert-layers 1` 额外解冻最后一个稀疏层的整组专家参数，专家门控保持冻结。不同底座的适配器不能直接互换。当前多卡采用数据并行，每卡需要容纳底座副本，未配置跨卡参数分片。请根据单卡显存实测。
+5. `pixels.py` 和 `wind.py` 保留为[独立基线](BASELINES.md)。联合模型直接训练像素与目标框，不需要生成描述文本。
 
-像素任务可以使用 torchrun。检测训练可调 `--gpus`、`--batch`、`--rank`、`--tokens` 等参数。普通 DDP 每张卡保留一份模型副本。
-
-```bash
-CUDA_VISIBLE_DEVICES=0,1,2,3 torchrun --standalone --nproc-per-node=4 pixels.py change \
-  --model "$MODEL" --data data/full --size 1024 --batch 1 --epochs 3 --out runs/change-4gpu
-```
-
-目前未做真实显卡、多机、预训练权重及 MS-SWIFT 端到端验证。检测分支的命令和坐标转换已检查，仍需在训练机确认软件版本、显存和实际收益。
-
-参考 [Qwen3-VL 配置](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct/blob/main/config.json)、[MS-SWIFT 官方训练示例](https://swift.readthedocs.io/en/latest/BestPractices/Qwen3-VL-Best-Practice.html)、[Transformers 视觉编码器实现](https://github.com/huggingface/transformers/blob/v4.57.3/src/transformers/models/qwen3_vl/modeling_qwen3_vl.py) 和 [PyTorch DDP](https://docs.pytorch.org/tutorials/intermediate/ddp_tutorial.html)。
+CPU 测试覆盖缩小版 Dense 和 MoE 的联合训练、梯度、保存和恢复。尚未在真实 4B 或 30B 权重上验证精度、吞吐量和多卡显存。

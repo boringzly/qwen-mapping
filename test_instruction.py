@@ -1,0 +1,155 @@
+"""Offline integration tests. No pretrained weights, network or shared drive needed."""
+import json
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+
+from qwen_rs import detection
+from qwen_rs.backbone import FAMILIES, Tuning, tiny_config, load_weights
+from qwen_rs.data import datasets, read_target
+from qwen_rs.model import TASKS, decode
+from qwen_rs.runtime import build, open_checkpoint, save
+
+
+CPU = torch.device("cpu")
+
+
+class JointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.set_num_threads(2)
+
+    def setUp(self):
+        torch.manual_seed(314)
+
+    def test_official_checkpoint_prefixes(self):
+        for moe in [False, True]:
+            cfg = tiny_config(moe)
+            original = FAMILIES[cfg.model_type](cfg)
+            with tempfile.TemporaryDirectory() as folder:
+                original.save_pretrained(folder)
+                loaded = load_weights(folder, cfg, torch.float32)
+                torch.testing.assert_close(loaded.state_dict(), original.model.state_dict(), rtol=0, atol=0)
+
+    def test_prompt_affects_every_head_and_router_is_image_independent(self):
+        model = build("tiny-dense", Tuning(), CPU).eval()
+        for task in TASKS:
+            x = torch.randn(2 if task == "change" else 1, 3, 64, 96)
+            a = model(x, "选择目标区域", task)
+            b = model(x, "只选择其他区域", task)
+            other = model(-x, "选择目标区域", task)
+            torch.testing.assert_close(a["route"], other["route"])
+            self.assertFalse(torch.allclose(a["output"], b["output"]))
+            self.assertFalse(torch.allclose(a["output"], other["output"]))
+            self.assertEqual(a["output"].shape[1], 5 if task == "detect" else 1)
+
+    def test_language_and_expert_gradients_from_spatial_loss_alone(self):
+        for name in ("tiny-dense", "tiny-moe"):
+            opt = Tuning(expert_layers=int(name == "tiny-moe"))
+            model = build(name, opt, CPU)
+            model.backbone.net.language_model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False})
+            for task in TASKS:
+                model.zero_grad(set_to_none=True)
+                inputs = torch.randn(2 if task == "change" else 1, 3, 64, 96)
+                y = [[0, 1, 28, 63]] if task == "detect" else torch.rand(1, 1, 64, 96).round()
+                pred = model(inputs, "寻找指定地物", task)
+                _, loss = model.losses(pred, y, (96, 64))
+                loss.backward()
+                net = model.backbone.net
+                self.assertTrue(torch.isfinite(loss))
+                self.assertIsNone(net.visual.blocks[-1].attn.qkv.weight.grad)
+                self.assertIsNone(model.router[-1].weight.grad)
+                last = net.language_model.layers[-1]
+                self.assertGreater(last.self_attn.v_proj.up.weight.grad.norm().item(), 0)
+                if name == "tiny-moe":
+                    self.assertGreater(last.mlp.experts.down_proj.grad.norm().item(), 0)
+                    self.assertIsNone(net.language_model.layers[0].mlp.experts.down_proj.grad)
+
+    def test_unfreeze_vision_and_reject_dense_experts(self):
+        with self.assertRaises(ValueError):
+            build("tiny-dense", Tuning(expert_layers=1), CPU)
+        model = build("tiny-dense", Tuning(vision_layers=1), CPU)
+        pred = model(torch.randn(1, 3, 64, 96), "提取水体", "segment")
+        pred["output"].square().mean().backward()
+        blocks = model.backbone.net.visual.blocks
+        self.assertIsNone(blocks[0].attn.qkv.weight.grad)
+        self.assertGreater(blocks[-1].attn.qkv.weight.grad.norm().item(), 0)
+
+    def test_detect_roundtrip_and_empty_image(self):
+        shape, size = (12, 20), (1000, 600)
+        boxes = [[0., 0., 130., 190.], [625., 239., 955., 583.]]
+        heat, offsets = detection.encode(boxes, size, shape, CPU)
+        z = torch.logit(torch.cat([heat[None], offsets]).clamp(1e-6, 1-1e-6))[None]
+        out = detection.decode(z, size, threshold=.9)
+        self.assertEqual(len(out), 2)
+        np.testing.assert_allclose(sorted(r["xyxy"] for r in out), boxes, atol=.002)
+        blank = torch.full_like(z, -5., requires_grad=True)
+        self.assertEqual(detection.decode(blank, size), [])
+        detection.loss(blank, [], size).backward()
+        self.assertGreater(blank.grad.norm().item(), 0)
+
+    def test_paired_targets(self):
+        boxes = {"boxes": [{"xyxy": [0, 0, 2, 2], "truncated": True},
+                           {"xyxy": [1, 1, 3, 3], "truncated": False}]}
+        self.assertEqual(len(read_target(None, boxes, "default", (4, 4))), 2)
+        self.assertEqual(len(read_target(None, boxes, "intact", (4, 4))), 1)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            Image.fromarray(np.eye(4, dtype=np.uint8)).save(root/"m.png")
+            row = {"mask": "m.png", "foreground": 1}
+            default = read_target(root, row, "default", (4, 4))
+            torch.testing.assert_close(1-default, read_target(root, row, "inverse", (4, 4)))
+
+    def test_inference_does_not_require_task_id_and_checks_image_count(self):
+        model = build("tiny-dense", Tuning(), CPU).eval()
+        with torch.no_grad():
+            model.router[-1].weight.zero_()
+            model.router[-1].bias.copy_(torch.tensor([0., 10., 0.]))
+        x = torch.randn(2, 3, 64, 96)
+        with self.assertRaises(ValueError):
+            decode(model(x[:1], "前后变化"), (300, 150))
+        self.assertEqual(decode(model(x, "前后变化"), (300, 150)).shape, (150, 300))
+        with self.assertRaises(ValueError):
+            model(x, "<|image_pad|>")
+
+    def test_checkpoint_reload_and_family_guard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            model = build("tiny-dense", Tuning(), CPU).eval()
+            cfg = dict(model="tiny-dense", tuning=asdict(Tuning()), smoke=True)
+            save(model, folder, cfg)
+            new, _ = open_checkpoint(folder, CPU)
+            x = torch.randn(1, 3, 64, 96)
+            a, b = model(x, "水体", "segment"), new(x, "水体", "segment")
+            self.assertEqual(a["task"], b["task"])
+            for field in ("output", "route"):
+                torch.testing.assert_close(a[field], b[field], rtol=0, atol=0)
+            with self.assertRaises(ValueError):
+                open_checkpoint(folder, CPU, "tiny-moe")
+
+    def test_manifest_and_leak_detection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for s in ("train", "val", "test"):
+                records = []
+                for task in TASKS:
+                    r = dict(task=task, split=s, id=task, group=s, instruction="用户指令",
+                             images=[s+"a.png"] + ([s+"b.png"] if task == "change" else []))
+                    if task == "detect":
+                        r["boxes"] = []
+                    records.append(json.dumps(r))
+                (root/f"instructions_{s}.jsonl").write_text("\n".join(records), encoding="utf8")
+            self.assertEqual([len(d) for d in datasets(root, 64)], [3, 3, 3])
+            p = root/"instructions_test.jsonl"
+            p.write_text(p.read_text().replace("testa.png", "traina.png"), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "Shared source"):
+                datasets(root, 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

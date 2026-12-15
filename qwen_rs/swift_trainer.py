@@ -1,0 +1,123 @@
+"""MS-SWIFT 4.x Python training extension for spatial supervision."""
+from dataclasses import asdict
+import json
+from collections import Counter
+from pathlib import Path
+
+import torch
+from swift.model import ModelInfo, ModelMeta
+from swift.template import TEMPLATE_MAPPING, Template
+from swift.trainers import Trainer, TrainingArguments
+from transformers import set_seed
+
+from .backbone import Tuning
+from .data import datasets
+from .model import Interpreter, TASKS
+from .runtime import build, restore, save
+
+
+class SpatialTemplate(Template):
+    """Spatial targets stay dense. The backbone tokenizes the request during forward."""
+    def __init__(self, tokenizer):
+        super().__init__(None, TEMPLATE_MAPPING["qwen3_vl"], remove_unused_columns=False)
+        self.processor = tokenizer
+        self.set_mode("train")
+
+    @property
+    def tokenizer(self):
+        return self.processor
+
+    def data_collator(self, batch, *, padding_to=None):
+        if len(batch) != 1:
+            raise ValueError("Use microbatch 1 and gradient accumulation for mixed image counts")
+        return batch[0]
+
+
+class SpatialTrainer(Trainer):
+    def __init__(self, model, settings, **kwargs):
+        self.settings = settings
+        core = model.backbone.net
+        model.config = core.config
+        model.generation_config = None
+        model.model_meta = ModelMeta("rs_qwen3", [], template="qwen3_vl", is_multimodal=True)
+        model.model_info = ModelInfo(
+            model_type=core.config.model_type, model_dir=settings["model"], torch_dtype=core.dtype,
+            max_model_len=core.config.text_config.max_position_embeddings,
+            quant_method=None, quant_bits=None, config=core.config, is_multimodal=True,
+            is_moe_model=bool(model.backbone.spec["experts"]))
+        super().__init__(model=model, template=SpatialTemplate(model.backbone.tokenizer), **kwargs)
+        self.model_accepts_loss_kwargs = False
+        counts = Counter(item[1] for item in self.train_dataset.items)
+        self.route_weights = {k: len(self.train_dataset)/(len(TASKS)*n) for k, n in counts.items()}
+
+    def _prepare_gradient_checkpointing(self, model):
+        # Keep visual hooks outside checkpoint recomputation. Non-reentrant mode supports frozen inputs.
+        if self.settings["checkpoint_text"]:
+            model.backbone.net.language_model.gradient_checkpointing_enable(
+                gradient_checkpointing_kwargs={"use_reentrant": False})
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"])
+        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"])
+        # Rare requests must still train the language-only router.
+        loss = self.route_weights[inputs["task"]]*route + spatial
+        if not torch.isfinite(loss):
+            raise FloatingPointError(f"Nonfinite objective for {inputs['id']}")
+        mode = "train" if model.training else "eval"
+        metrics = self.custom_metrics[mode]
+        metrics["route_loss"].update(route.detach())
+        metrics["spatial_loss"].update(spatial.detach())
+        metrics["route_accuracy"].update((pred["route"].argmax(-1) == TASKS.index(inputs["task"])).float())
+        return (loss, pred) if return_outputs else loss
+
+    @torch.no_grad()
+    def prediction_step(self, model, inputs, prediction_loss_only, ignore_keys=None):
+        with self.compute_loss_context_manager():
+            loss = self.compute_loss(model, self._prepare_inputs(inputs))
+        return loss.detach(), None, None
+
+    def _save(self, output_dir=None, state_dict=None):
+        # MS-SWIFT still schedules checkpoints and saves optimizer, RNG and trainer states.
+        if self.args.should_save:
+            save(self.accelerator.unwrap_model(self.model), output_dir or self.args.output_dir, self.settings)
+
+    def _load_from_checkpoint(self, resume_from_checkpoint, model=None):
+        path = Path(resume_from_checkpoint)
+        meta = json.loads((path/"rs.json").read_text(encoding="utf8"))
+        for k in ("model", "tuning", "size", "smoke"):
+            if self.settings[k] != meta[k]:
+                raise ValueError(f"Resume mismatch: {k}")
+        restore(self.accelerator.unwrap_model(self.model if model is None else model), path, meta)
+
+
+def train(a):
+    tiny = a.model in ("tiny-dense", "tiny-moe")
+    if tiny:
+        torch.set_num_threads(2)
+    elif not torch.cuda.is_available():
+        raise RuntimeError("Use a CUDA training host, or --smoke dense / --smoke moe for CPU checks")
+    if not a.resume and a.out.exists() and any(a.out.iterdir()):
+        raise ValueError("Use a fresh output directory or --resume checkpoint-directory")
+    set_seed(a.seed)
+    tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers)
+    settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
+                    checkpoint_text=a.checkpoint_text, seed=a.seed)
+    args = TrainingArguments(
+        output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,
+        per_device_train_batch_size=1, per_device_eval_batch_size=1,
+        gradient_accumulation_steps=a.accumulate, learning_rate=a.lr, weight_decay=.01,
+        save_strategy="epoch", eval_strategy="epoch", save_total_limit=2,
+        gradient_checkpointing=False, vit_gradient_checkpointing=False, remove_unused_columns=False,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        check_model=False, ddp_find_unused_parameters=True, report_to=[], logging_steps=5,
+        dataloader_num_workers=0, dataloader_pin_memory=not tiny, use_cpu=tiny, seed=a.seed,
+        data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
+        adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
+    train_set, valid, _ = datasets(a.data, a.size)
+    model = build(a.model, tuning, args.device)
+    if args.process_index == 0:
+        print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
+              "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)
+    trainer = SpatialTrainer(model, settings, args=args, train_dataset=train_set, eval_dataset=valid)
+    trainer.train(resume_from_checkpoint=a.resume)
+    trainer.save_model(str(a.out/"final"))

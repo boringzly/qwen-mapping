@@ -1,0 +1,65 @@
+"""End-to-end MS-SWIFT check on small generated arrays. No download required."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+import numpy as np
+from PIL import Image
+import torch
+from safetensors.torch import load_file
+
+
+@unittest.skipUnless(importlib.util.find_spec("swift"), "Install requirements-swift.txt")
+class TrainerTest(unittest.TestCase):
+    def test_joint_step_and_resume(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for split in ("train", "val", "test"):
+                a, b, m = [split+s+".png" for s in ("a", "b", "m")]
+                img = np.zeros((64, 64, 3), dtype=np.uint8)
+                img[8:32, 8:32, 1] = 255
+                Image.fromarray(img).save(root/a)
+                Image.fromarray(np.flip(img, 1)).save(root/b)
+                Image.fromarray(img[:, :, 1]).save(root/m)
+                base = dict(size=[64, 64], group=split, split=split)
+                rows = [
+                    dict(base, id="s", task="segment", instruction="提取绿色区域",
+                         images=[a], mask=m, foreground=255),
+                    dict(base, id="c", task="change", instruction="标记消失的区域",
+                         images=[a, b], mask=m, foreground=255),
+                    dict(base, id="d", task="detect", instruction="框出绿色方块",
+                         images=[a], boxes=[{"xyxy": [8, 8, 32, 32]}]),
+                ]
+                (root/f"instructions_{split}.jsonl").write_text(
+                    "\n".join(json.dumps(r) for r in rows), encoding="utf8")
+
+            def train(name, epochs, *args):
+                cmd = [sys.executable, str(Path(__file__).with_name("mapping.py")), "train",
+                       "--smoke", "moe", "--size", "64", "--expert-layers", "1",
+                       "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
+                       "--out", str(root/name), *args]
+                env = dict(os.environ, HF_HUB_OFFLINE="1", USE_SWIFT_V5="0", OMP_NUM_THREADS="2")
+                proc = subprocess.run(cmd, env=env, capture_output=True, timeout=240)
+                self.assertEqual(proc.returncode, 0, (proc.stdout+proc.stderr)[-3000:])
+                return load_file(str(root/name/"final"/"rs.safetensors"))
+
+            # Resume in the middle of the same schedule, before the cosine LR reaches zero.
+            reference = train("run1", 2)
+            first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))
+            self.assertTrue(any(v.count_nonzero() for k, v in first.items() if k.endswith("v_proj.up.weight")))
+            second = train("run2", 2, "--resume", str(root/"run1"/"checkpoint-3"))
+            self.assertTrue((root/"run2"/"checkpoint-6"/"trainer_state.json").exists())
+            for part in ["heads.segment.", "heads.change.", "heads.detect.", "router.",
+                         "layers.1.mlp.experts.", "v_proj.up.weight"]:
+                self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items() if part in k), part)
+            self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
+            torch.testing.assert_close(reference, second, rtol=1e-5, atol=1e-6)
+
+
+if __name__ == "__main__":
+    unittest.main()

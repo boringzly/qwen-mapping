@@ -1,0 +1,93 @@
+"""Joint train, evaluate and predict with one Qwen3-VL checkpoint."""
+import argparse
+import json
+from pathlib import Path
+
+import torch
+from PIL import Image
+
+from qwen_rs.backbone import DEFAULT_MODEL
+from qwen_rs.data import datasets, read_images
+from qwen_rs.model import decode
+from qwen_rs.runtime import evaluate, open_checkpoint
+
+
+def cli():
+    p = argparse.ArgumentParser(description=__doc__)
+    commands = p.add_subparsers(dest="action", required=True)
+    t = commands.add_parser("train")
+    source = t.add_mutually_exclusive_group()
+    source.add_argument("--model", default=DEFAULT_MODEL, help="Qwen3-VL Instruct folder or HF ID")
+    source.add_argument("--smoke", choices=("dense", "moe"), help="tiny CPU fixtures only")
+    t.add_argument("--epochs", type=int, default=3)
+    t.add_argument("--max-steps", type=int, default=-1)
+    t.add_argument("--size", type=int, help="long side, multiple of 32")
+    t.add_argument("--rank", type=int, default=8)
+    t.add_argument("--text-layers", type=int, default=4)
+    t.add_argument("--vision-layers", type=int, default=0)
+    t.add_argument("--expert-layers", type=int, default=0)
+    t.add_argument("--checkpoint-text", action=argparse.BooleanOptionalAction, default=True)
+    t.add_argument("--lr", type=float, default=2e-4)
+    t.add_argument("--accumulate", type=int, default=4)
+    t.add_argument("--seed", type=int, default=42)
+    t.add_argument("--resume")
+    e = commands.add_parser("evaluate")
+    e.add_argument("--split", choices=["val", "test"], default="val")
+    r = commands.add_parser("predict")
+    r.add_argument("--prompt", required=True)
+    r.add_argument("--images", type=Path, required=True, nargs="+")
+    for sub in [e, r]:
+        sub.add_argument("--checkpoint", type=Path, required=True)
+        sub.add_argument("--model", help="relocated folder for the same pretrained backbone")
+        sub.add_argument("--threshold", type=float, default=.3, help="detector confidence")
+    for sub in [t, e]:
+        sub.add_argument("--data", type=Path, default=Path("data/demo"))
+    for sub in [t, e, r]:
+        sub.add_argument("--out", type=Path, required=True)
+    a = p.parse_args()
+    if a.action == "train":
+        if a.smoke:
+            a.model = "tiny-" + a.smoke
+        a.size = a.size or (96 if a.smoke else 512)
+        if a.size < 32 or a.size % 32 or min(a.accumulate, a.epochs) < 1 or a.lr <= 0:
+            p.error("Invalid training size, accumulation, learning rate or epoch count")
+    elif not 0 <= a.threshold <= 1:
+        p.error("--threshold must be between 0 and 1")
+    return a
+
+
+@torch.no_grad()
+def inference(a):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cpu":
+        torch.set_num_threads(2)
+    model, meta = open_checkpoint(a.checkpoint, device, a.model)
+    report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}
+    if a.action == "evaluate":
+        _, val, test = datasets(a.data, meta["size"])
+        report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device, a.threshold))
+        a.out.mkdir(parents=True, exist_ok=False)
+    else:
+        x, size = read_images(a.images, meta["size"])
+        pred = model(x.to(device), a.prompt)
+        output = decode(pred, size, a.threshold)
+        report.update(prompt=a.prompt, task=pred["task"], size=size,
+                      route_probability=pred["route"].softmax(-1).max().item())
+        a.out.mkdir(parents=True, exist_ok=False)
+        if pred["task"] == "detect":
+            report.update(boxes=output, coordinates="xyxy_pixels")
+        else:
+            Image.fromarray(output.byte().cpu().numpy()*255).save(a.out/"mask.png")
+            report.update(mask="mask.png")
+    s = json.dumps(report, ensure_ascii=False, indent=2)
+    (a.out/"result.json").write_text(s, encoding="utf8")
+    print(s)
+
+
+if __name__ == "__main__":
+    args = cli()
+    if args.action == "train":
+        from qwen_rs.swift_trainer import train
+        train(args)
+    else:
+        inference(args)

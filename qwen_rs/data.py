@@ -1,0 +1,118 @@
+"""Supervised instruction records. No teacher and no generated text labels."""
+import json
+import random
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+from torch.utils.data import Dataset
+
+from .model import TASKS
+
+# Last wording is held back for evaluation. Each tuple has its own spatial target.
+REQUESTS = {
+    "water": ("segment", [
+        ("default", ["提取水体", "请分割图中的水域。", "把所有水体标成前景", "请勾出影像中的水体范围"]),
+        ("inverse", ["提取非水体区域", "标出水体以外的部分。", "请分割所有非水域", "只选出不属于水体的像素"]),
+    ]),
+    "change": ("change", [
+        ("default", ["检测两期影像的变化区域", "标出发生变化的区域。", "找出前后两张图的变化", "两期影像中哪些位置发生了变化？"]),
+        ("inverse", ["标出未变化的区域", "提取两期保持不变的区域", "只选出没有发生变化的地方", "哪些像素在前后两期没有变化？"]),
+    ]),
+    "wind": ("detect", [
+        ("default", ["框出所有风机", "请检测全部风力发电机，包括边缘截断的。", "定位图中所有风机", "为每台风机画一个框，含不完整的"]),
+        ("intact", ["只框完整风机", "只检测未被图像边缘截断的风机。", "定位完整的风力发电机", "排除边缘截断的目标，框出剩下的风机"]),
+    ]),
+}
+
+
+def read_images(paths, side):
+    if side < 32 or side % 32 or len(paths) not in (1, 2):
+        raise ValueError("Expected 1 or 2 images and --size divisible by 32")
+    tensors, size = [], None
+    for path in paths:
+        with Image.open(path) as im:
+            if im.mode != "RGB" or (size and size != im.size):
+                raise ValueError(f"Expected same-sized RGB inputs: {path}")
+            size = im.size
+            shape = tuple(32*max(1, round(x*side/max(size)/32)) for x in size)
+            a = np.array(im.resize(shape, Image.Resampling.BICUBIC))
+            tensors.append(torch.from_numpy(a).permute(2, 0, 1).float()/127.5 - 1)
+    return torch.stack(tensors), size
+
+
+def read_target(root, row, variant, size):
+    if "boxes" in row:
+        return [b["xyxy"] for b in row["boxes"] if variant != "intact" or not b["truncated"]]
+    with Image.open(root/row["mask"]) as m:
+        if m.size != size or m.mode != "L":
+            raise ValueError("Mask must be aligned to the source image and single-channel")
+        a = np.array(m)
+    if not np.isin(a, [0, row["foreground"]]).all():
+        raise ValueError("Unexpected mask value. Map ignored pixels explicitly before training")
+    mask = a == row["foreground"]
+    return torch.from_numpy(~mask if variant == "inverse" else mask).float()[None, None]
+
+
+def records(root, split):
+    custom = root / f"instructions_{split}.jsonl"
+    paths = [custom] if custom.exists() else [root / f"{k}_{split}.jsonl" for k in REQUESTS]
+    result = []
+    for path in paths:
+        for line in path.read_text(encoding="utf8").splitlines():
+            row = json.loads(line)
+            if row["split"] != split or not row.get("group"):
+                raise ValueError(f"Missing group or incorrect split in {path}")
+            if path == custom:
+                task = row["task"]
+                variants = [("default", [row["instruction"]])]
+            else:
+                task, variants = REQUESTS[row["task"]]
+            if task not in TASKS or len(row["images"]) != (2 if task == "change" else 1):
+                raise ValueError(f"Invalid task or image count in {path}")
+            if (task == "detect") != ("boxes" in row):
+                raise ValueError(f"Wrong target type in {path}")
+            for variant, prompts in variants:
+                # Never put the variant name or class ID into the model input.
+                result.append((row, task, variant, prompts))
+    return result
+
+
+class Instructions(Dataset):
+    def __init__(self, root, split, side):
+        self.root, self.split, self.side = Path(root), split, side
+        self.items = records(self.root, split)
+        if not self.items:
+            raise ValueError(f"Empty {split} set")
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        row, task, variant, prompts = self.items[i]
+        x, size = read_images([self.root/p for p in row["images"]], self.side)
+        if list(size) != row["size"]:
+            raise ValueError(f"Incorrect image size for {row['id']}")
+        prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
+        return dict(images=x, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
+                    target=read_target(self.root, row, variant, size))
+
+
+def datasets(root, side):
+    files = [Path(root)/f"instructions_{s}.jsonl" for s in ("train", "val", "test")]
+    if any(p.exists() for p in files) and not all(p.exists() for p in files):
+        raise ValueError("Provide all three instruction manifests together")
+    parts = [Instructions(root, s, side) for s in ("train", "val", "test")]
+    seen = set()
+    for part in parts:
+        keys = set()
+        for row, *_ in part.items:
+            keys.add(("group", row["group"]))
+            keys.update(("image", (part.root/p).resolve()) for p in row["images"])
+        if keys & seen:
+            raise ValueError("Shared source group or image across train/val/test")
+        seen.update(keys)
+    if set(task for _, task, *_ in parts[0].items) != set(TASKS):
+        raise ValueError("Training requires examples for each of the three routes")
+    return parts
