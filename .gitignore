@@ -1,0 +1,9 @@
+data/
+runs/
+__pycache__/
+.venv/
+*.safetensors
+*.pt
+*.zip
+*.local.json
+.env

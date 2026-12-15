@@ -1,0 +1,4 @@
+# Separate environment for detection. Install compatible torch and torchvision first.
+ms-swift==4.6.2
+transformers==4.57.3
+qwen-vl-utils>=0.0.14,<0.1
