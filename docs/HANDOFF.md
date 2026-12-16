@@ -4,7 +4,7 @@
 
 ## 变化检测接续
 
-两组 538 步续训与全部四次 688 条评测均已完成，勿重复启动。本机 `runs/cd-{positive,mixed}-v1/final` 和服务器副本已核对，四份 `validation/result.json` 也已取回。正负混合组在新增变化验证集的 IoU 最高，原检测子集有回退。保留通用基线，尚未执行新增全量联合训练。
+两组 538 步续训、四次 688 条评测与混合组原 9,412 条完整评测均已完成，勿重复启动。本机 `runs/cd-{positive,mixed}-v1/final` 和服务器副本已核对，四份 `validation/result.json` 和 `runs/cd-mixed-v1/legacy-validation/result.json` 已取回。混合组在新增变化验证集的 IoU 最高，原完整验证中旧变化和检测有回退。保留通用基线，尚未执行新增全量联合训练。
 
 原 Windows 工作区默认状态命令已包含 `bash work/scripts/run_change.sh status`。手动在服务器项目目录执行也可以。先看 `logs/change-index-v1.log` 末行的来源、累计位置和总数。分段日志中的 Counter 只计算当前段。索引按 val、train、单列正负的固定前缀开始，再完成剩余各段，不能据最后一行的 Counter 推算总量。
 
