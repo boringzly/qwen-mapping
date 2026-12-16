@@ -27,6 +27,10 @@ def cli():
     t.add_argument("--rank", type=int, default=8)
     t.add_argument("--text-layers", type=int, default=4)
     t.add_argument("--vision-layers", type=int, default=0)
+    t.add_argument("--multiscale", action="store_true", help="Fuse fine, middle and coarse features")
+    t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
+    t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
+    t.add_argument("--external-eval", action="store_true", help="Skip trainer loss evaluation; run evaluate separately")
     t.add_argument("--expert-layers", type=int, default=0)
     t.add_argument("--checkpoint-text", action=argparse.BooleanOptionalAction, default=True)
     t.add_argument("--lr", type=float, default=2e-4)
@@ -72,8 +76,8 @@ def cli():
             a.vision_lr = a.lr * .05
         if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
-        if not math.isfinite(a.box_iou_weight) or a.box_iou_weight < 0:
-            p.error("GIoU weight must be finite and non-negative")
+        if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight)):
+            p.error("GIoU and ranking weights must be finite and non-negative")
         if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
                                                         a.center_pos_weight, a.vision_lr, a.lr)):
             p.error("Positive weights must be finite and greater than zero")

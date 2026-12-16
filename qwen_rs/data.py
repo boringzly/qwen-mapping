@@ -1,7 +1,7 @@
 """Supervised instruction records. No teacher and no generated text labels."""
 import json
 import random
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -108,21 +108,59 @@ class Instructions(Dataset):
     def __init__(self, root, split, side):
         self.root, self.split, self.side = Path(root), split, side
         self.items = records(self.root, split)
+        self.units = None
         if not self.items:
             raise ValueError(f"Empty {split} set")
 
+    def pair_queries(self, seed, alignment=1):
+        """Group labelled queries without repeating any training row or pairing across splits."""
+        if self.split != "train" or alignment < 1:
+            raise ValueError("Pairing requires training data and a positive alignment")
+        buckets, singles, pairs = defaultdict(list), [], []
+        for i, (row, task, variant, prompts) in enumerate(self.items):
+            label = row.get("category", row.get("foreground"))
+            if (task not in ("segment", "detect") or label is None or len(prompts) != 1
+                    or variant != "default" or (task == "detect" and not row["boxes"])):
+                singles.append((i,))
+                continue
+            key = (source_key(row, task), row["group"], tuple(row["images"]))
+            buckets[key].append((i, label, prompts[0]))
+        rng = random.Random(seed)
+        for group in buckets.values():
+            rng.shuffle(group)
+            while group:
+                i, label, prompt = group.pop()
+                j = next((j for j, (_, c, p) in enumerate(group) if c != label and p != prompt), None)
+                if j is None:
+                    singles.append((i,))
+                else:
+                    pairs.append((i, group.pop(j)[0]))
+        # Split a few pairs back into singles to avoid distributed padding when possible.
+        while pairs and (len(pairs) + len(singles)) % alignment:
+            singles.extend((i,) for i in pairs.pop())
+        if not pairs:
+            raise ValueError("No eligible pairs. Supply distinct category queries for the same image")
+        self.units = singles + pairs
+        return len(pairs)
+
     def __len__(self):
-        return len(self.items)
+        return len(self.items) if self.units is None else len(self.units)
 
     def __getitem__(self, i):
-        row, task, variant, prompts = self.items[i]
+        indices = (i,) if self.units is None else self.units[i]
+        row, task, variant, prompts = self.items[indices[0]]
         x, size = read_images([self.root/p for p in row["images"]], self.side)
         if list(size) != row["size"]:
             raise ValueError(f"Incorrect image size for {row['id']}")
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
-        return dict(images=x, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
-                    source=source_key(row, task)[1],
-                    target=read_target(self.root, row, variant, size))
+        sample = dict(images=x, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
+                      source=source_key(row, task)[1], target=read_target(self.root, row, variant, size))
+        if len(indices) == 2:
+            other, _, mode, texts = self.items[indices[1]]
+            if other["size"] != row["size"]:
+                raise ValueError("Paired queries disagree on image size")
+            sample.update(paired_prompt=texts[0], paired_target=read_target(self.root, other, mode, size))
+        return sample
 
 
 def datasets(root, side):

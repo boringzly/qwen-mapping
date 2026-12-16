@@ -12,7 +12,7 @@ from transformers import set_seed
 
 from .backbone import Tuning
 from .data import datasets, spatial_weights
-from .model import Interpreter, TASKS
+from .model import Interpreter, TASKS, pair_ranking
 from .runtime import build, restore, save, warm_start
 
 
@@ -64,7 +64,8 @@ class SpatialTrainer(Trainer):
         super().__init__(model=model, template=SpatialTemplate(model.backbone.tokenizer), **kwargs)
         self.model_accepts_loss_kwargs = False
         counts = Counter(item[1] for item in self.train_dataset.items)
-        self.route_weights = {k: len(self.train_dataset)/(len(TASKS)*n) for k, n in counts.items()}
+        self.route_weights = {k: sum(counts.values())/(len(TASKS)*n) for k, n in counts.items()}
+        self.query_scale = len(self.train_dataset) / sum(counts.values())
         self.source_weights = spatial_weights(self.train_dataset.items) if settings["balance_sources"] else {}
 
     def create_optimizer_and_scheduler(self, num_training_steps):
@@ -85,20 +86,33 @@ class SpatialTrainer(Trainer):
                 gradient_checkpointing_kwargs={"use_reentrant": False})
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-        pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"])
+        pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
+                     paired_prompt=inputs.get("paired_prompt"))
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
-        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], positive,
-                                            self.settings["box_iou_weight"], self.settings["center_pos_weight"])
+        weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"])
+        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], *weights)
+        logits = pred["route"]
+        n = 1
+        if "paired" in pred:
+            other = pred["paired"]
+            route2, spatial2 = Interpreter.losses(other, inputs["paired_target"], inputs["size"], *weights)
+            ranking = pair_ranking(pred, other, inputs["target"], inputs["paired_target"], inputs["size"])
+            route = route + route2
+            spatial = spatial + spatial2 + self.settings["pair_weight"] * ranking
+            logits = torch.cat([logits, other["route"]])
+            n = 2
         # Rare requests must still train the language-only router.
         weight = self.source_weights.get((inputs["task"], inputs["source"]), 1.) if model.training else 1.
         loss = self.route_weights[inputs["task"]]*route + weight*spatial
+        if model.training:
+            loss = loss * self.query_scale
         if not torch.isfinite(loss):
             raise FloatingPointError(f"Nonfinite objective for {inputs['id']}")
         mode = "train" if model.training else "eval"
         metrics = self.custom_metrics[mode]
-        metrics["route_loss"].update(route.detach())
-        metrics["spatial_loss"].update(spatial.detach())
-        metrics["route_accuracy"].update((pred["route"].argmax(-1) == TASKS.index(inputs["task"])).float())
+        metrics["route_loss"].update(route.detach() / n)
+        metrics["spatial_loss"].update(spatial.detach() / n)
+        metrics["route_accuracy"].update((logits.argmax(-1) == TASKS.index(inputs["task"])).float())
         return (loss, pred) if return_outputs else loss
 
     @torch.no_grad()
@@ -115,9 +129,16 @@ class SpatialTrainer(Trainer):
     def _load_from_checkpoint(self, resume_from_checkpoint, model=None):
         path = Path(resume_from_checkpoint)
         meta = json.loads((path/"rs.json").read_text(encoding="utf8"))
-        for k in ("model", "tuning", "size", "smoke"):
+        meta["tuning"].setdefault("multiscale", False)
+        meta["tuning"].setdefault("explicit_mask", False)
+        meta.setdefault("pair_queries", False)
+        for k in ("model", "tuning", "size", "smoke", "pair_queries"):
             if self.settings[k] != meta[k]:
                 raise ValueError(f"Resume mismatch: {k}")
+        if self.settings["pair_queries"]:
+            for k in ("pair_weight", "seed", "train_units", "pair_alignment"):
+                if self.settings[k] != meta.get(k):
+                    raise ValueError(f"Resume mismatch: {k}")
         restore(self.accelerator.unwrap_model(self.model if model is None else model), path, meta)
 
 
@@ -130,10 +151,14 @@ def train(a):
     if not a.resume and a.out.exists() and any(a.out.iterdir()):
         raise ValueError("Use a fresh output directory or --resume checkpoint-directory")
     set_seed(a.seed)
-    tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers)
+    tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale)
+    if a.resume:
+        previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
+        tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)
     settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
                     pos_weights={"segment": a.segment_pos_weight, "change": a.change_pos_weight},
                     vision_lr=a.vision_lr, lr=a.lr, warmup_ratio=a.warmup_ratio,
+                    pair_queries=a.pair_queries, pair_weight=a.pair_weight,
                     balance_sources=a.balance_sources, box_iou_weight=a.box_iou_weight,
                     center_pos_weight=a.center_pos_weight, init_from=str(a.init_from) if a.init_from else None,
                     checkpoint_text=a.checkpoint_text, seed=a.seed)
@@ -142,7 +167,7 @@ def train(a):
         per_device_train_batch_size=1, per_device_eval_batch_size=1,
         gradient_accumulation_steps=a.accumulate, learning_rate=a.lr, weight_decay=.01,
         save_strategy="steps" if a.save_steps else "epoch", save_steps=a.save_steps or 500,
-        warmup_ratio=a.warmup_ratio, eval_strategy="epoch", save_total_limit=2,
+        warmup_ratio=a.warmup_ratio, eval_strategy="no" if a.external_eval else "epoch", save_total_limit=2,
         gradient_checkpointing=False, vit_gradient_checkpointing=False, remove_unused_columns=False,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         check_model=False, ddp_find_unused_parameters=True, report_to=[], logging_steps=5,
@@ -150,13 +175,18 @@ def train(a):
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size)
+    if a.pair_queries:
+        alignment = args.world_size * a.accumulate
+        pairs = train_set.pair_queries(a.seed, alignment)
+        settings.update(train_units=len(train_set), pair_alignment=alignment, pairs=pairs)
     model = build(a.model, tuning, args.device)
     if a.init_from:
         warm_start(model, a.init_from, settings)
     if args.process_index == 0:
         print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
               "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)
-        print("Instructions", len(train_set), len(valid), "settings", settings, flush=True)
-    trainer = SpatialTrainer(model, settings, args=args, train_dataset=train_set, eval_dataset=valid)
+        print("Instructions", len(train_set.items), len(valid), "settings", settings, flush=True)
+    trainer = SpatialTrainer(model, settings, args=args, train_dataset=train_set,
+                             eval_dataset=None if a.external_eval else valid)
     trainer.train(resume_from_checkpoint=a.resume)
     trainer.save_model(str(a.out/"final"))

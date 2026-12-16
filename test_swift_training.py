@@ -20,16 +20,19 @@ class TrainerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for split in ("train", "val", "test"):
-                a, b, m = [split+s+".png" for s in ("a", "b", "m")]
+                a, b, m, second_mask = [split+s+".png" for s in ("a", "b", "m", "q")]
                 img = np.zeros((64, 64, 3), dtype=np.uint8)
                 img[8:32, 8:32, 1] = 255
                 Image.fromarray(img).save(root/a)
                 Image.fromarray(np.flip(img, 1)).save(root/b)
                 Image.fromarray(img[:, :, 1]).save(root/m)
+                Image.fromarray(np.flip(img[:, :, 1], 1)).save(root/second_mask)
                 base = dict(size=[64, 64], group=split, split=split)
                 rows = [
                     dict(base, id="s", task="segment", instruction="提取绿色区域",
-                         images=[a], mask=m, foreground=255),
+                         images=[a], mask=m, foreground=255, category="green"),
+                    dict(base, id="s2", task="segment", instruction="提取第二种目标",
+                         images=[a], mask=second_mask, foreground=255, category="other"),
                     dict(base, id="c", task="change", instruction="标记消失的区域",
                          images=[a, b], mask=m, foreground=255),
                     dict(base, id="d", task="detect", instruction="框出绿色方块",
@@ -42,6 +45,7 @@ class TrainerTest(unittest.TestCase):
                 cmd = [sys.executable, str(Path(__file__).with_name("mapping.py")), "train",
                        "--smoke", "moe", "--size", "64", "--expert-layers", "1",
                        "--vision-layers", "1", "--vision-lr", "1e-5", "--balance-sources",
+                       "--multiscale", "--pair-queries", "--pair-weight", ".25",
                        "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
@@ -59,7 +63,7 @@ class TrainerTest(unittest.TestCase):
             second = train("run2", 2, "--resume", str(root/"run1"/"checkpoint-3"))
             self.assertTrue((root/"run2"/"checkpoint-6"/"trainer_state.json").exists())
             for part in ["heads.segment.", "heads.change.", "heads.detect.", "router.",
-                         "layers.1.mlp.experts.", "v_proj.up.weight", "visual.blocks.1."]:
+                         "layers.1.mlp.experts.", "v_proj.up.weight", "visual.blocks.1.", "pyramid.gate"]:
                 self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items() if part in k), part)
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "visual.blocks.0." in k))

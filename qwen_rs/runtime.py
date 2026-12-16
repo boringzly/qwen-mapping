@@ -37,19 +37,21 @@ def save(model, folder, settings):
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
 
-def restore(model, folder, settings, *, new_visual_blocks=()):
+def restore(model, folder, settings, *, new_visual_blocks=(), add_pyramid=False):
     folder = Path(folder)
     if (settings["spec"] != model.backbone.spec or settings["version"] != 1
             or list(settings["tasks"]) != list(TASKS)):
         raise ValueError("Incompatible architecture. Train a fresh adapter on the selected base.")
     updates = load_file(str(folder/"rs.safetensors"))
     expected = set(params(model, settings["smoke"]))
+    if add_pyramid:
+        expected = {k for k in expected if not k.startswith("pyramid.")}
     if new_visual_blocks and not settings["smoke"]:
         prefixes = tuple(f"backbone.net.visual.blocks.{i}." for i in new_visual_blocks)
         expected = {k for k in expected if not k.startswith(prefixes)}
     if updates.keys() != expected:
         raise ValueError("Missing or unexpected checkpoint tensors")
-    model.load_state_dict(updates, strict=settings["smoke"])
+    model.load_state_dict(updates, strict=settings["smoke"] and not add_pyramid)
 
 
 def warm_start(model, folder, settings):
@@ -67,11 +69,15 @@ def warm_start(model, folder, settings):
     if not 0 <= previous["vision_layers"] <= current["vision_layers"] <= depth:
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
-    restore(model, folder, old, new_visual_blocks=extra)
+    if previous.get("multiscale", False) and not current.get("multiscale", False):
+        raise ValueError("Warm start must keep the existing multiscale module")
+    restore(model, folder, old, new_visual_blocks=extra,
+            add_pyramid=current.get("multiscale", False) and not previous.get("multiscale", False))
 
 
 def open_checkpoint(folder, device, model_name=None):
     meta = json.loads((Path(folder)/"rs.json").read_text(encoding="utf8"))
+    meta["tuning"].setdefault("explicit_mask", False)
     model = build(model_name or meta["model"], Tuning(**meta["tuning"]), device)
     restore(model, folder, meta)
     return model.eval(), meta

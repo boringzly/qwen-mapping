@@ -11,8 +11,8 @@ from PIL import Image
 
 from qwen_rs import detection
 from qwen_rs.backbone import FAMILIES, Tuning, tiny_config, load_weights
-from qwen_rs.data import datasets, read_target, spatial_weights
-from qwen_rs.model import TASKS, Interpreter, decode
+from qwen_rs.data import datasets, read_target, spatial_weights, Instructions
+from qwen_rs.model import TASKS, Interpreter, decode, pair_ranking
 from qwen_rs.runtime import build, evaluate, open_checkpoint, save, warm_start
 
 
@@ -80,6 +80,58 @@ class JointTests(unittest.TestCase):
         blocks = model.backbone.net.visual.blocks
         self.assertIsNone(blocks[0].attn.qkv.weight.grad)
         self.assertGreater(blocks[-1].attn.qkv.weight.grad.norm().item(), 0)
+
+    def test_paired_multiscale_matches_two_single_queries(self):
+        for family in ("tiny-dense", "tiny-moe"):
+            model = build(family, Tuning(vision_layers=1, multiscale=True), CPU).eval()
+            x = torch.randn(1, 3, 64, 96)
+            a, b = "提取水体", "请勾出这张图里全部建筑物的范围"
+            calls = []
+            visual = model.backbone.net.visual
+            hook = visual.register_forward_hook(lambda *_: calls.append(1))
+            out = model(x, a, "segment", b)
+            hook.remove()
+            self.assertEqual(len(calls), 1)
+            for prompt, item in ((a, out), (b, out["paired"])):
+                ref = model(x, prompt, "segment")
+                for key in ("output", "route"):
+                    torch.testing.assert_close(item[key], ref[key], atol=1e-5, rtol=1e-4)
+            (out["output"].square().mean() + out["paired"]["output"].square().mean()).backward()
+            for layer in ("coarse", "middle", "fine"):
+                self.assertGreater(getattr(model.pyramid, layer)[0].weight.grad.norm().item(), 0)
+            self.assertGreater(visual.blocks[-1].attn.qkv.weight.grad.norm().item(), 0)
+            self.assertIsNone(visual.blocks[0].attn.qkv.weight.grad)
+            self.assertEqual(model(torch.cat([x, x]), a, "change")["output"].shape[0], 1)
+
+    def test_pair_ranking_ignores_shared_and_missing_pixels(self):
+        a = torch.tensor([[[[1., 0., 1., -1.]]]])
+        b = torch.tensor([[[[0., 1., 1., 0.]]]])
+        x = torch.tensor([[[[2., -2., 5., 5.]]]], requires_grad=True)
+        p = dict(task="segment", output=x)
+        q = dict(task="segment", output=-x)
+        good = pair_ranking(p, q, a, b, (4, 1))
+        self.assertLess(good, pair_ranking(p, q, b, a, (4, 1)))
+        good.backward()
+        self.assertEqual(x.grad[..., 2:].abs().sum().item(), 0.)
+        # Coincident centers provide no evidence for either prompt.
+        d = dict(task="detect", output=torch.zeros(1, 5, 4, 4))
+        boxes = [[0., 0., 2., 2.]]
+        self.assertEqual(pair_ranking(d, d, boxes, boxes, (4, 4)), 0.)
+
+    def test_pair_schedule_preserves_queries(self):
+        ds = Instructions.__new__(Instructions)
+        ds.split = "train"
+        ds.items = [(dict(group="scene", images=[str(i//3)], task="segment", category=i%3),
+                     "segment", "default", [str(i%3)]) for i in range(12)]
+        self.assertEqual(ds.pair_queries(42, 4), 4)
+        self.assertEqual(sorted(i for u in ds.units for i in u), list(range(12)))
+        for u in ds.units:
+            if len(u) == 2:
+                self.assertEqual(u[0]//3, u[1]//3)
+                self.assertNotEqual(u[0]%3, u[1]%3)
+        ds.split = "val"
+        with self.assertRaises(ValueError):
+            ds.pair_queries(42)
 
     def test_detect_roundtrip_and_empty_image(self):
         shape, size = (12, 20), (1000, 600)

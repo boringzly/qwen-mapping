@@ -20,6 +20,8 @@ class Tuning:
     text_layers: int = 4
     vision_layers: int = 0
     expert_layers: int = 0
+    multiscale: bool = False
+    explicit_mask: bool = True
 
 
 class LoRALinear(nn.Module):
@@ -106,6 +108,8 @@ class Backbone(nn.Module):
                 # can disappear when applied directly to BF16 parameters.
                 block.float().requires_grad_(True)
         self.train_vision = bool(tune.vision_layers)
+        self.multiscale = tune.multiscale
+        self.explicit_mask = tune.explicit_mask
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:
@@ -131,7 +135,30 @@ class Backbone(nn.Module):
         ids = prefix + text + image * count + self.encode("<|im_end|>\n<|im_start|>assistant\n")
         return torch.tensor([ids], device=device), slice(len(prefix), len(prefix)+len(text))
 
-    def forward(self, images, prompt):
+    def paired_states(self, sequences, pixels, grid):
+        """Two independent causal sequences sharing one differentiable ViT pass."""
+        cfg = self.net.config
+        lengths = [s.shape[1] for s, _ in sequences]
+        ids = torch.nn.utils.rnn.pad_sequence([s[0] for s, _ in sequences], batch_first=True,
+                                             padding_value=cfg.text_config.pad_token_id or 0)
+        ends = torch.tensor(lengths, device=ids.device)
+        mask = torch.arange(ids.shape[1], device=ids.device)[None] < ends[:, None]
+        image_mask = ids == cfg.image_token_id
+        features, deep = self.net.get_image_features(pixels, grid)
+        embedded = self.net.get_input_embeddings()(ids)
+        repeated = features[0].to(embedded.dtype).repeat(len(sequences), 1)
+        embedded = embedded.masked_scatter(image_mask[..., None], repeated)
+        positions, _ = self.net.get_rope_index(ids, grid.repeat(len(sequences), 1),
+                                               attention_mask=mask.long())
+        states = self.net.language_model(
+            inputs_embeds=embedded, position_ids=positions, attention_mask=mask.long(),
+            visual_pos_masks=image_mask, deepstack_visual_embeds=[t.repeat(len(sequences), 1) for t in deep],
+            use_cache=False, return_dict=True).last_hidden_state
+        language = torch.stack([states[i, span].float().mean(0) for i, (_, span) in enumerate(sequences)])
+        context = states[torch.arange(len(sequences), device=ids.device), ends-1].float()
+        return language, context, states[image_mask]
+
+    def forward(self, images, prompt, paired_prompt=None):
         n, _, h, w = images.shape
         cfg = self.net.config
         v = cfg.vision_config
@@ -139,6 +166,8 @@ class Backbone(nn.Module):
         pixels = patchify(images.to(self.net.visual.dtype), v)
         grid = torch.tensor([[1, gh, gw]] * n, device=images.device)
         ids, span = self.sequence(prompt, n, (gh//m)*(gw//m), images.device)
+        if paired_prompt is not None and n != 1:
+            raise ValueError("Paired instructions require a single common image")
 
         # Recover spatial detail before Qwen's patch merger, without running ViT twice.
         maps = []
@@ -149,14 +178,20 @@ class Backbone(nn.Module):
         try:
             mixed = self.train_vision and images.is_cuda and pixels.dtype in (torch.float16, torch.bfloat16)
             with torch.autocast("cuda", dtype=pixels.dtype) if mixed else nullcontext():
-                states = self.net(input_ids=ids, pixel_values=pixels, image_grid_thw=grid,
-                                  use_cache=False, return_dict=True).last_hidden_state
+                if paired_prompt is None:
+                    # M-RoPE repeats temporal positions. An explicit mask prevents
+                    # transformers from mistaking these repeats for packed examples.
+                    states = self.net(input_ids=ids, pixel_values=pixels, image_grid_thw=grid,
+                                      attention_mask=torch.ones_like(ids) if self.explicit_mask else None,
+                                      use_cache=False, return_dict=True).last_hidden_state
+                    language = states[:, span].float().mean(dim=1)
+                    context = states[:, -1].float()
+                    tokens = states[ids == cfg.image_token_id]
+                else:
+                    other = self.sequence(paired_prompt, 1, (gh//m)*(gw//m), images.device)
+                    language, context, tokens = self.paired_states([(ids, span), other], pixels, grid)
         finally:
             for hook in hooks:
                 hook.remove()
-        # Causality isolates the router from the dataset's image content and image count.
-        language = states[:, span].float().mean(dim=1)
-        context = states[:, -1].float()
-        tokens = states[ids == cfg.image_token_id]
-        spatial = tokens.view(n, gh//m, gw//m, -1).permute(0, 3, 1, 2).float()
+        spatial = tokens.view(-1, gh//m, gw//m, self.text_width).permute(0, 3, 1, 2).float()
         return language, context, spatial, torch.cat(maps, dim=1).float()
