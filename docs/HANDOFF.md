@@ -16,6 +16,22 @@ git log -1 --oneline
 3. 原工作区用本机私有脚本连接。额外的远端命令可用 `& .\runs\handoff\Connect-Project.ps1 -Command 'ls work/runs/full768-v1'`。它在服务器项目根目录执行。原始资料索引、历次报告和导出的联合权重在本机 `runs/blue17`、`runs/full512-v1` 和 `runs/full768-v1`。这些目录由 Git 忽略。
 4. 如仅有新克隆，代码、汇总和流程可以从 Git 恢复。连接信息和训练产物需要原电脑或已获授权的服务器。进入服务器项目根目录可直接执行 `bash work/scripts/run768.sh status`。
 
+### 评测结束后如何取回对照结果
+
+确认状态为 `complete`，再执行下列 PowerShell 命令。比较工具在服务器容器中检查类别、条数、真值总数、匹配计数与阈值，输出只含汇总指标的 Markdown。本机已有文件时先检查当前内容，避免覆盖个人编辑。只同步审阅后的代码和汇总，配置、原始 JSON 和权重保留在原位置。
+
+```powershell
+$connect = '.\runs\handoff\Connect-Project.ps1'
+& $connect -Command 'tools/container env CUDA_VISIBLE_DEVICES= python scripts/compare_runs.py'
+New-Item -ItemType Directory -Force -Path .\runs\full768-v1 | Out-Null
+& $connect -Download work/runs/full768-v1/COMPARISON.md -Destination .\runs\full768-v1\
+& $connect -Download work/runs/full768-v1/validation -Destination .\runs\full768-v1\
+& $connect -Download work/runs/full768-v1/pilot-validation -Destination .\runs\full768-v1\
+& $connect -Download work/runs/full768-v1/final -Destination .\runs\full768-v1\
+```
+
+本机 PowerShell 脚本默认只读查状态，另外支持 `-Command`、`-Download` 和 `-Upload`。它读取本机配置，临时文件在命令结束时清理。原 Windows 工作区的 Git 远端为 `boringzly/qwen-mapping`，默认分支为 `main`。多账号环境下可在单次 Git 命令中使用 `-c credential.https://github.com.username=boringzly` 指定已有授权账号，无须更改全局配置。
+
 给新会话的一句话
 
 > 继续这个 Qwen 遥感解译项目，先读 AGENTS.md 和 docs/HANDOFF.md，核对服务器状态与实验记录，保留已有权重和划分，从当前进度继续，不要重复启动训练。
