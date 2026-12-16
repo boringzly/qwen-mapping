@@ -100,7 +100,7 @@ def empty_counts():
     return dict(n=0, routed=0, tp=0, fp=0, fn=0, empty=0, empty_errors=0)
 
 
-def count(item, correct, tp, positives, predicted):
+def count(item, correct, tp, positives, predicted, valid_pixels=None):
     item["n"] += 1
     item["routed"] += int(correct)
     item["tp"] += tp
@@ -109,6 +109,9 @@ def count(item, correct, tp, positives, predicted):
     if not positives:
         item["empty"] += 1
         item["empty_errors"] += int(not correct or predicted != 0)
+        if valid_pixels is not None:
+            item["empty_pixels"] = item.get("empty_pixels", 0) + valid_pixels
+            item["empty_fp"] = item.get("empty_fp", 0) + predicted
 
 
 def summarize(shards):
@@ -119,7 +122,7 @@ def summarize(shards):
     for counts, matrix, phrases in shards:
         for group, item in counts.items():
             for name, n in item.items():
-                totals[group][name] += n
+                totals[group][name] = totals[group].get(name, 0) + n
         for task in TASKS:
             for pred in TASKS:
                 confusion[task][pred] += matrix[task][pred]
@@ -137,7 +140,13 @@ def summarize(shards):
         else:
             row["foreground_iou"] = tp/max(tp+fp+fn, 1)
             row["foreground_f1"] = 2*tp/max(2*tp+fp+fn, 1)
-        report[section][group] = row
+            if row.get("empty_pixels"):
+                # A routing failure counts as an image error, never a clean negative.
+                row["empty_image_error_rate"] = row["empty_errors"]/row["empty"]
+                row["empty_false_pixel_rate"] = row["empty_fp"]/row["empty_pixels"]
+                if row["n"] > row["empty"]:
+                    row["positive_only_iou"] = tp/max(tp+fp-row["empty_fp"]+fn, 1)
+        report.setdefault(section, {})[group] = row
     mistakes = [dict(prompt=p, expected=t, predicted=v) for (t, p), v in sorted(wordings.items()) if t != v]
     return dict(**report, true_by_predicted=confusion, distinct_prompts=len(wordings),
                 prompt_accuracy=1-len(mistakes)/len(wordings), route_errors=mistakes)
@@ -160,6 +169,7 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=()):
         wordings[(task, r["prompt"])] = pred["task"]
         correct = pred["task"] == task
         group = task + "/" + r["variant"]
+        valid_pixels = None
         if task == "detect":
             # A lower NMS cutoff admits later candidates, never suppressing higher-scoring boxes.
             boxes = decode(pred, r["size"], levels[0]) if correct else []
@@ -178,9 +188,22 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=()):
             mask = mask & valid
             tp = (gold & mask).sum().item()
             positives, predicted = gold.sum().item(), mask.sum().item()
-        count(totals["metrics", group], correct, tp, positives, predicted)
+            if not positives:
+                valid_pixels = valid.sum().item()
+        count(totals["metrics", group], correct, tp, positives, predicted, valid_pixels)
         if "source" in r:
-            count(totals["by_source", group + "/" + str(r["source"])], correct, tp, positives, predicted)
+            count(totals["by_source", group + "/" + str(r["source"])], correct, tp, positives,
+                  predicted, valid_pixels)
+        if task == "change" and r["variant"] == "default":
+            # Diagnostic strata only. Keep model inputs and mask threshold unchanged.
+            area = valid_pixels if valid_pixels is not None else valid.sum().item()
+            band = "empty" if not positives else ("le_1pct" if 100*positives <= area else "gt_1pct")
+            key = str(r.get("source", "change")) + "/" + band
+            item = totals["change_by_area", key]
+            count(item, correct, tp, positives, predicted, valid_pixels)
+            if not positives:
+                for name, scale in (("fp_ge_0.1pct", 1000), ("fp_ge_1pct", 100)):
+                    item[name] = item.get(name, 0) + int(predicted*scale >= area)
     local = (dict(totals), confusion, wordings)
     if world == 1:
         return summarize([local])
