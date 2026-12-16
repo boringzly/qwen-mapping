@@ -27,15 +27,38 @@ def encode(boxes, size, shape, device):
     return centers, regression
 
 
-def loss(output, boxes, size):
+def center_giou(pred, target, pos):
+    """Sum 1-GIoU at occupied cells in normalized image coordinates."""
+    rows, cols = pos.shape
+    scale = pred.new_tensor([cols, rows])
+    # The integer grid translation cancels for a matched pair of centers.
+    def corners(values):
+        offset, extent = values.permute(1, 2, 0)[pos].split(2, dim=-1)
+        center = offset / scale
+        return center - extent * .5, center + extent * .5
+
+    lo, hi = corners(pred)
+    gt_lo, gt_hi = corners(target)
+    inter = (torch.minimum(hi, gt_hi) - torch.maximum(lo, gt_lo)).clamp_min(0).prod(-1)
+    union = (hi-lo).prod(-1) + (gt_hi-gt_lo).prod(-1) - inter
+    enclosing = (torch.maximum(hi, gt_hi) - torch.minimum(lo, gt_lo)).prod(-1)
+    return (1 - inter / union.clamp_min(1e-9)
+            + (enclosing - union).clamp_min(0) / enclosing.clamp_min(1e-9)).sum()
+
+
+def loss(output, boxes, size, iou_weight=0., center_weight=1.):
     center, target = encode(boxes, size, output.shape[-2:], output.device)
     z = output[0, 0]
     p = z.sigmoid()
     pos = center.eq(1)
-    focal = torch.where(pos, -(1-p).square()*F.logsigmoid(z),
+    focal = torch.where(pos, -center_weight*(1-p).square()*F.logsigmoid(z),
                         -(1-center).pow(4)*p.square()*F.logsigmoid(-z))
-    reg = (output[0, 1:].sigmoid()-target).abs() * pos
-    return (focal.sum() + reg[:2].sum() + 5*reg[2:].sum()) / pos.sum().clamp_min(1)
+    pred = output[0, 1:].sigmoid()
+    reg = (pred-target).abs() * pos
+    total = focal.sum() + reg[:2].sum() + 5*reg[2:].sum()
+    if iou_weight and boxes:
+        total = total + iou_weight * center_giou(pred, target, pos)
+    return total / pos.sum().clamp_min(1)
 
 
 @torch.no_grad()

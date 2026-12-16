@@ -41,6 +41,8 @@ class TrainerTest(unittest.TestCase):
             def train(name, epochs, *args):
                 cmd = [sys.executable, str(Path(__file__).with_name("mapping.py")), "train",
                        "--smoke", "moe", "--size", "64", "--expert-layers", "1",
+                       "--vision-layers", "1", "--vision-lr", "1e-5", "--balance-sources",
+                       "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
                 env = dict(os.environ, HF_HUB_OFFLINE="1", USE_SWIFT_V5="0", OMP_NUM_THREADS="2")
@@ -51,13 +53,16 @@ class TrainerTest(unittest.TestCase):
             # Resume in the middle of the same schedule, before the cosine LR reaches zero.
             reference = train("run1", 2)
             first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))
+            opt = torch.load(root/"run1"/"checkpoint-3"/"optimizer.pt", weights_only=True, map_location="cpu")
+            self.assertEqual({g["initial_lr"] for g in opt["param_groups"]}, {2e-4, 1e-5})
             self.assertTrue(any(v.count_nonzero() for k, v in first.items() if k.endswith("v_proj.up.weight")))
             second = train("run2", 2, "--resume", str(root/"run1"/"checkpoint-3"))
             self.assertTrue((root/"run2"/"checkpoint-6"/"trainer_state.json").exists())
             for part in ["heads.segment.", "heads.change.", "heads.detect.", "router.",
-                         "layers.1.mlp.experts.", "v_proj.up.weight"]:
+                         "layers.1.mlp.experts.", "v_proj.up.weight", "visual.blocks.1."]:
                 self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items() if part in k), part)
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
+            self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "visual.blocks.0." in k))
             torch.testing.assert_close(reference, second, rtol=1e-5, atol=1e-6)
 
 

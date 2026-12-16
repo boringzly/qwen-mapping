@@ -1,6 +1,7 @@
 """Supervised instruction records. No teacher and no generated text labels."""
 import json
 import random
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -90,6 +91,19 @@ def records(root, split):
     return result
 
 
+def source_key(row, task):
+    return task, str(row.get("dataset", row["task"]))
+
+
+def spatial_weights(items):
+    """Soften task and dataset imbalance without dropping or repeating any query."""
+    counts = Counter(source_key(row, task) for row, task, *_ in items)
+    sources = Counter(task for task, _ in counts)
+    raw = {key: (sources[key[0]] * count) ** -.5 for key, count in counts.items()}
+    mean = sum(raw[key] * count for key, count in counts.items()) / len(items)
+    return {key: value / mean for key, value in raw.items()}
+
+
 class Instructions(Dataset):
     def __init__(self, root, split, side):
         self.root, self.split, self.side = Path(root), split, side
@@ -107,6 +121,7 @@ class Instructions(Dataset):
             raise ValueError(f"Incorrect image size for {row['id']}")
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
         return dict(images=x, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
+                    source=source_key(row, task)[1],
                     target=read_target(self.root, row, variant, size))
 
 

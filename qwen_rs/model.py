@@ -55,14 +55,14 @@ class Interpreter(nn.Module):
         return {"task": name, "route": logits, "output": self.heads[name](x)}
 
     @staticmethod
-    def losses(pred, target, size, pos_weight=1.):
+    def losses(pred, target, size, pos_weight=1., iou_weight=0., center_weight=1.):
         name, z = pred["task"], pred["output"]
         if z is None:
             raise ValueError("Number of images incompatible with supervised task")
         label = torch.tensor([TASKS.index(name)], device=z.device)
         routing = F.cross_entropy(pred["route"], label)
         if name == "detect":
-            spatial = detection.loss(z, target, size)
+            spatial = detection.loss(z, target, size, iou_weight, center_weight)
         else:
             z = F.interpolate(z, size[::-1], mode="bilinear", align_corners=False)
             target = target.to(z.device)

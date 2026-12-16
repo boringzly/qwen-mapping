@@ -2,6 +2,7 @@
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 
 import torch
@@ -29,13 +30,24 @@ def cli():
     t.add_argument("--expert-layers", type=int, default=0)
     t.add_argument("--checkpoint-text", action=argparse.BooleanOptionalAction, default=True)
     t.add_argument("--lr", type=float, default=2e-4)
+    t.add_argument("--vision-lr", type=float, help="Learning rate for unfrozen visual blocks (default 0.05 x lr)")
+    t.add_argument("--warmup-ratio", type=float, default=0.)
+    t.add_argument("--save-steps", type=int, default=0, help="Periodic recovery checkpoints, 0 for epoch only")
+    t.add_argument("--workers", type=int, default=0)
+    t.add_argument("--balance-sources", action="store_true", help="Weight spatial losses by task and source frequency")
+    t.add_argument("--box-iou-weight", type=float, default=0., help="Auxiliary GIoU loss for matched centers")
+    t.add_argument("--center-pos-weight", type=float, default=1., help="Positive center focal loss multiplier")
     t.add_argument("--segment-pos-weight", type=float, default=1., help="Segmentation BCE positive weight")
     t.add_argument("--change-pos-weight", type=float, default=1., help="Change BCE positive weight")
     t.add_argument("--accumulate", type=int, default=4)
     t.add_argument("--seed", type=int, default=42)
-    t.add_argument("--resume")
+    start = t.add_mutually_exclusive_group()
+    start.add_argument("--resume")
+    start.add_argument("--init-from", type=Path, help="Warm start from an adapter, without optimizer state")
     e = commands.add_parser("evaluate")
     e.add_argument("--split", choices=["val", "test"], default="val")
+    e.add_argument("--extra-thresholds", type=float, nargs="+", default=[],
+                   help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
     r.add_argument("--images", type=Path, required=True, nargs="+")
@@ -54,9 +66,18 @@ def cli():
         a.size = a.size or (96 if a.smoke else 512)
         if a.size < 32 or a.size % 32 or min(a.accumulate, a.epochs) < 1 or a.lr <= 0:
             p.error("Invalid training size, accumulation, learning rate or epoch count")
-        if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight)):
+        if a.vision_lr is not None and not a.vision_layers:
+            p.error("--vision-lr requires --vision-layers")
+        if a.vision_lr is None:
+            a.vision_lr = a.lr * .05
+        if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
+            p.error("Invalid warmup ratio, worker count or checkpoint interval")
+        if not math.isfinite(a.box_iou_weight) or a.box_iou_weight < 0:
+            p.error("GIoU weight must be finite and non-negative")
+        if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
+                                                        a.center_pos_weight, a.vision_lr, a.lr)):
             p.error("Positive weights must be finite and greater than zero")
-    elif not 0 <= a.threshold <= 1:
+    elif any(not 0 <= x <= 1 for x in (a.threshold, *getattr(a, "extra_thresholds", []))):
         p.error("--threshold must be between 0 and 1")
     return a
 
@@ -72,7 +93,10 @@ def inference(a):
         _, val, test = datasets(a.data, meta["size"])
         if a.split == "test" and test is None:
             raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
-        report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device, a.threshold))
+        report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device,
+                                               a.threshold, a.extra_thresholds))
+        if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
+            return
         a.out.mkdir(parents=True, exist_ok=False)
     else:
         x, size = read_images(a.images, meta["size"])
@@ -96,5 +120,13 @@ if __name__ == "__main__":
     if args.action == "train":
         from qwen_rs.swift_trainer import train
         train(args)
+    elif args.action == "evaluate" and int(os.getenv("WORLD_SIZE", "1")) > 1:
+        if torch.cuda.is_available():
+            torch.cuda.set_device(int(os.environ["LOCAL_RANK"]))
+        torch.distributed.init_process_group("nccl" if torch.cuda.is_available() else "gloo")
+        try:
+            inference(args)
+        finally:
+            torch.distributed.destroy_process_group()
     else:
         inference(args)

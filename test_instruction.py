@@ -11,9 +11,9 @@ from PIL import Image
 
 from qwen_rs import detection
 from qwen_rs.backbone import FAMILIES, Tuning, tiny_config, load_weights
-from qwen_rs.data import datasets, read_target
+from qwen_rs.data import datasets, read_target, spatial_weights
 from qwen_rs.model import TASKS, Interpreter, decode
-from qwen_rs.runtime import build, evaluate, open_checkpoint, save
+from qwen_rs.runtime import build, evaluate, open_checkpoint, save, warm_start
 
 
 CPU = torch.device("cpu")
@@ -93,6 +93,71 @@ class JointTests(unittest.TestCase):
         self.assertEqual(detection.decode(blank, size), [])
         detection.loss(blank, [], size).backward()
         self.assertGreater(blank.grad.norm().item(), 0)
+
+    def test_center_giou_and_confidence(self):
+        size = (640, 320)
+        boxes = [[155., 42., 169., 55.], [300., 100., 420., 220.]]
+        heat, target = detection.encode(boxes, size, (8, 16), CPU)
+        pos = heat.eq(1)
+        self.assertAlmostEqual(float(detection.center_giou(target, target, pos)), 0, places=5)
+        shifted = target.clone()
+        shifted[0] += .5
+        self.assertGreater(float(detection.center_giou(shifted, target, pos)), 0)
+        z = torch.zeros(1, 5, 8, 16, requires_grad=True)
+        penalty = detection.loss(z, boxes, size, iou_weight=1., center_weight=2.)
+        self.assertGreater(penalty.item(), detection.loss(z, boxes, size).item())
+        penalty.backward()
+        self.assertTrue(torch.isfinite(z.grad).all())
+        self.assertGreater(z.grad[0, 1:, pos].abs().sum().item(), 0.)
+        self.assertEqual(detection.loss(z, [], size, 1., 2.), detection.loss(z, [], size))
+
+    def test_source_balancing_keeps_every_query(self):
+        items = [({"task": t, "dataset": d}, t) for t, d, n in
+                 [("segment", 3, 100), ("segment", 35, 4), ("change", 1, 4)]
+                 for _ in range(n)]
+        weights = spatial_weights(items)
+        self.assertAlmostEqual(sum(weights[(t, str(r["dataset"]))] for r, t in items), len(items))
+        self.assertAlmostEqual(weights[("segment", "35")] / weights[("segment", "3")], 5.)
+        self.assertGreater(weights[("change", "1")], weights[("segment", "35")])
+
+    def test_detector_diagnostics_keep_primary_threshold(self):
+        size = (128, 128)
+        gold = [[28., 16., 49., 36.]]
+        heat, offsets = detection.encode(gold, size, (12, 12), CPU)
+        logits = torch.logit(torch.cat([heat[None]*.2, offsets]).clamp(1e-5, 1-1e-5))[None]
+
+        class Fixed(torch.nn.Module):
+            def forward(self, *args):
+                return dict(task="detect", output=logits)
+
+        row = dict(task="detect", variant="default", source="S", images=torch.zeros(1),
+                   size=size, prompt="框出风机", target=gold)
+        report = evaluate(Fixed(), [row], CPU, .3, [.15, .25])
+        primary = report["metrics"]["detect/default"]
+        self.assertEqual(primary["fn"], 1)
+        self.assertEqual(primary, report["detector_thresholds"]["0.3"])
+        self.assertEqual(primary, report["by_source"]["detect/default/S"])
+        self.assertEqual(report["detector_thresholds"]["0.15"]["tp"], 1)
+
+    def test_warm_start_expands_only_visual_tail(self):
+        with tempfile.TemporaryDirectory() as path:
+            # Save trainable-only tensors as on a CUDA run, with an offline backbone.
+            old = Tuning()
+            model = build("tiny-dense", old, CPU)
+            settings = dict(model="offline", tuning=asdict(old), smoke=False, size=64)
+            save(model, path, settings)
+            new = Tuning(vision_layers=1)
+            expanded = build("tiny-dense", new, CPU)
+            visual = expanded.backbone.net.visual.blocks[-1].attn.qkv.weight
+            original = visual.detach().clone()
+            current = dict(settings, tuning=asdict(new), size=96)
+            warm_start(expanded, path, current)
+            torch.testing.assert_close(visual, original)
+            torch.testing.assert_close(model.router[-1].weight, expanded.router[-1].weight)
+            with self.assertRaisesRegex(ValueError, "rank"):
+                warm_start(expanded, path, dict(current, tuning=asdict(Tuning(rank=1))))
+            with self.assertRaisesRegex(ValueError, "model"):
+                warm_start(expanded, path, dict(current, model="other"))
 
     def test_paired_targets(self):
         boxes = {"boxes": [{"xyxy": [0, 0, 2, 2], "truncated": True},

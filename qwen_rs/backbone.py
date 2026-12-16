@@ -1,5 +1,6 @@
 """One causal sequence per request: user text, visual tokens, assistant prefix."""
 from dataclasses import dataclass
+from contextlib import nullcontext
 
 import torch
 from torch import nn
@@ -101,7 +102,10 @@ class Backbone(nn.Module):
                     setattr(attn, name, LoRALinear(getattr(attn, name), tune.rank))
         if tune.vision_layers:
             for block in blocks[-tune.vision_layers:]:
-                block.requires_grad_(True)
+                # Keep master weights and Adam moments in FP32. Small visual updates
+                # can disappear when applied directly to BF16 parameters.
+                block.float().requires_grad_(True)
+        self.train_vision = bool(tune.vision_layers)
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:
@@ -143,8 +147,10 @@ class Backbone(nn.Module):
         blocks = self.net.visual.blocks
         hooks = [blocks[i].register_forward_hook(capture) for i in (len(blocks)//2-1, -1)]
         try:
-            states = self.net(input_ids=ids, pixel_values=pixels, image_grid_thw=grid,
-                              use_cache=False, return_dict=True).last_hidden_state
+            mixed = self.train_vision and images.is_cuda and pixels.dtype in (torch.float16, torch.bfloat16)
+            with torch.autocast("cuda", dtype=pixels.dtype) if mixed else nullcontext():
+                states = self.net(input_ids=ids, pixel_values=pixels, image_grid_thw=grid,
+                                  use_cache=False, return_dict=True).last_hidden_state
         finally:
             for hook in hooks:
                 hook.remove()

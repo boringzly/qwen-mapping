@@ -78,6 +78,26 @@ CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 mapping.py tra
 
 前景稀少时，可通过 `--segment-pos-weight` 和 `--change-pos-weight` 分别调整语义分割与变化检测的二元交叉熵正样本权重。两者默认均为 1，不影响 Dice 项和检测损失。增大权重可能带来更多误报，请固定验证集与阈值比较前景 IoU。
 
+### 从小规模试训扩展到 512 分辨率
+
+已有同底座的小规模联合检查点时，以下命令从该权重开始一个新训练阶段。训练集来自 `data/full/instructions_train.jsonl`，验证集来自 `data/full/instructions_val.jsonl`。请先确认旧检查点没有使用本次验证影像训练。从原始底座开始时去掉 `--init-from` 即可。
+
+```bash
+torchrun --standalone --nproc-per-node=2 mapping.py train \
+  --model /models/Qwen3-VL-4B-Instruct --init-from runs/pilot/final \
+  --data data/full --size 512 --epochs 1 --accumulate 2 --workers 2 \
+  --vision-layers 2 --vision-lr 5e-6 --lr 1.5e-4 --warmup-ratio 0.03 \
+  --segment-pos-weight 2 --change-pos-weight 8 --balance-sources \
+  --box-iou-weight 1 --center-pos-weight 2 --no-checkpoint-text \
+  --save-steps 500 --out runs/full512
+```
+
+- `--init-from` 加载已训练的参数，重新建立优化器和学习率计划。允许修改分辨率和增加解冻的视觉块。底座路径、LoRA 秩、语言层数、专家层数须匹配。新增的视觉块从底座初始化。若同一次训练中断，用 `--resume runs/full512/checkpoint-N` 替换 `--init-from runs/pilot/final`，保持其他训练参数和数据不变。
+- 解冻的视觉块保留 FP32 参数，CUDA 前向使用混合精度。视觉学习率默认是主学习率的 5%，两组使用同一预热和衰减计划。示例关闭语言层梯度检查点以加速，显存紧张时可删除 `--no-checkpoint-text`。
+- 每条指令可用 `dataset` 指定来源。启用 `--balance-sources` 后，空间损失权重与「任务内来源数 × 该来源的指令数」的平方根成反比，按全训练集均值归一化。缺少来源字段时按原始任务名分组。此项只影响训练损失，保留所有指令，验证按原始计数汇总。
+- `--box-iou-weight` 增加正样本中心处的 GIoU 损失，默认 0。`--center-pos-weight` 缩放检测中心正样本的 focal loss，默认 1。二者不改变推理阈值。
+- `--save-steps` 按优化器步数保存可恢复检查点，最近两份自动保留。训练结束后另存 `final`。调整卡数时，可通过梯度累积控制每步的总指令数。
+
 ### 自然语言推理与评测
 
 推理时只提供检查点、指令和影像，无需任务 ID。各命令使用新的输出目录。
@@ -97,6 +117,14 @@ python mapping.py evaluate --checkpoint "$CKPT" --data data/full --split val --o
 
 训练日志中的验证损失使用真实任务选择解码器。单独执行 `evaluate` 才会按预测任务走完整路径，统计按不同措辞去重的指令准确率、错误指令、混淆矩阵、前景 IoU/F1、检测 F1@0.5 及空图错误数。评测按任务和指令变体分别汇总。建议按验证集表现选检查点和检测阈值，最后用 `--split test` 评测。
 
+多卡评测按记录序号分片，末尾不足时不补重复样本。各进程汇总命中、误报和漏报计数后再计算指标。`by_source` 提供分来源结果，`detector_thresholds` 可额外比较多个检测阈值，`metrics` 始终使用 `--threshold` 指定的主阈值。
+
+```bash
+torchrun --standalone --nproc-per-node=2 mapping.py evaluate \
+  --checkpoint runs/full512/final --data data/full --split val \
+  --threshold 0.3 --extra-thresholds 0.15 0.2 0.25 0.4 --out runs/full512/validation
+```
+
 ## 模型和扩展点
 
 1. `qwen_rs/backbone.py` 先加载完整官方检查点，再取图文主干。前向顺序为用户文字、影像、助手前缀。视觉编码器只运行一次，保留中间层和末层合并前的空间特征。Qwen 的图像 token 同时保留指令上下文。
@@ -105,4 +133,4 @@ python mapping.py evaluate --checkpoint "$CKPT" --data data/full --split val --o
 4. 切换 MoE 时用 `--model /models/Qwen3-VL-30B-A3B-Instruct` 开始新训练。模型根据 `config.json` 选择 Dense 或 MoE 实现并推导维度。MoE 默认参与前向，`--expert-layers 1` 额外解冻最后一个稀疏层的整组专家参数，专家门控保持冻结。不同底座的适配器不能直接互换。当前多卡采用数据并行，每卡需要容纳底座副本，未配置跨卡参数分片。请根据单卡显存实测。
 5. `pixels.py` 和 `wind.py` 保留为[独立基线](BASELINES.md)。联合模型直接训练像素与目标框，不需要生成描述文本。
 
-CPU 测试覆盖缩小版 Dense 和 MoE 的联合训练、梯度、保存和恢复。尚未在真实 4B 或 30B 权重上验证精度、吞吐量和多卡显存。
+CPU 测试覆盖缩小版 Dense 和 MoE 的联合训练、梯度、保存和恢复。真实 4B 权重已在双卡上跑通联合训练、视觉层更新与断点恢复。30B MoE 尚未进行实机训练验证。

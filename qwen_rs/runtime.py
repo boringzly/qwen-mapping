@@ -4,6 +4,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import torch
+import torch.distributed as dist
 from safetensors.torch import load_file, save_file
 from torchvision.ops import box_iou
 
@@ -36,15 +37,37 @@ def save(model, folder, settings):
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
 
-def restore(model, folder, settings):
+def restore(model, folder, settings, *, new_visual_blocks=()):
     folder = Path(folder)
     if (settings["spec"] != model.backbone.spec or settings["version"] != 1
             or list(settings["tasks"]) != list(TASKS)):
         raise ValueError("Incompatible architecture. Train a fresh adapter on the selected base.")
     updates = load_file(str(folder/"rs.safetensors"))
-    if updates.keys() != params(model, settings["smoke"]).keys():
+    expected = set(params(model, settings["smoke"]))
+    if new_visual_blocks and not settings["smoke"]:
+        prefixes = tuple(f"backbone.net.visual.blocks.{i}." for i in new_visual_blocks)
+        expected = {k for k in expected if not k.startswith(prefixes)}
+    if updates.keys() != expected:
         raise ValueError("Missing or unexpected checkpoint tensors")
     model.load_state_dict(updates, strict=settings["smoke"])
+
+
+def warm_start(model, folder, settings):
+    """Reuse all prior trainable tensors. New visual blocks keep pretrained weights."""
+    folder = Path(folder)
+    old = json.loads((folder / "rs.json").read_text(encoding="utf8"))
+    for key in ("model", "smoke"):
+        if old[key] != settings[key]:
+            raise ValueError(f"Warm start mismatch: {key}")
+    previous, current = old["tuning"], settings["tuning"]
+    for key in ("rank", "text_layers", "expert_layers"):
+        if previous[key] != current[key]:
+            raise ValueError(f"Warm start mismatch: {key}")
+    depth = model.backbone.spec["depth"]
+    if not 0 <= previous["vision_layers"] <= current["vision_layers"] <= depth:
+        raise ValueError("Warm start only supports keeping or increasing vision_layers")
+    extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
+    restore(model, folder, old, new_visual_blocks=extra)
 
 
 def open_checkpoint(folder, device, model_name=None):
@@ -67,26 +90,81 @@ def matches(boxes, gold):
     return count
 
 
-@torch.no_grad()
-def evaluate(model, dataset, device, threshold):
-    """Evaluate free routing. Report empty-image and intent errors separately."""
-    model.eval()
-    totals = defaultdict(lambda: dict(n=0, routed=0, tp=0, fp=0, fn=0, empty=0, empty_errors=0))
+def empty_counts():
+    return dict(n=0, routed=0, tp=0, fp=0, fn=0, empty=0, empty_errors=0)
+
+
+def count(item, correct, tp, positives, predicted):
+    item["n"] += 1
+    item["routed"] += int(correct)
+    item["tp"] += tp
+    item["fp"] += predicted-tp
+    item["fn"] += positives-tp
+    if not positives:
+        item["empty"] += 1
+        item["empty_errors"] += int(not correct or predicted != 0)
+
+
+def summarize(shards):
+    """Merge integer counts before computing ratios, even with uneven shards."""
+    totals = defaultdict(empty_counts)
     confusion = {t: {s: 0 for s in TASKS} for t in TASKS}
     wordings = {}
-    for r in dataset:
+    for counts, matrix, phrases in shards:
+        for group, item in counts.items():
+            for name, n in item.items():
+                totals[group][name] += n
+        for task in TASKS:
+            for pred in TASKS:
+                confusion[task][pred] += matrix[task][pred]
+        wordings.update(phrases)
+    if not wordings:
+        raise ValueError("Empty evaluation set")
+    report = dict(metrics={}, by_source={}, detector_thresholds={})
+    for (section, group), row in sorted(totals.items()):
+        tp, fp, fn = row["tp"], row["fp"], row["fn"]
+        row["route_accuracy"] = row["routed"]/row["n"]
+        if group.startswith("detect/") or section == "detector_thresholds":
+            row["f1_at_50"] = 2*tp/max(2*tp+fp+fn, 1)
+            row["precision_at_50"] = tp/max(tp+fp, 1)
+            row["recall_at_50"] = tp/max(tp+fn, 1)
+        else:
+            row["foreground_iou"] = tp/max(tp+fp+fn, 1)
+            row["foreground_f1"] = 2*tp/max(2*tp+fp+fn, 1)
+        report[section][group] = row
+    mistakes = [dict(prompt=p, expected=t, predicted=v) for (t, p), v in sorted(wordings.items()) if t != v]
+    return dict(**report, true_by_predicted=confusion, distinct_prompts=len(wordings),
+                prompt_accuracy=1-len(mistakes)/len(wordings), route_errors=mistakes)
+
+
+@torch.no_grad()
+def evaluate(model, dataset, device, threshold, extra_thresholds=()):
+    """Free routing. Each rank evaluates a disjoint, unpadded slice."""
+    model.eval()
+    totals = defaultdict(empty_counts)
+    confusion = {t: {s: 0 for s in TASKS} for t in TASKS}
+    wordings = {}
+    rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
+    levels = sorted({threshold, *extra_thresholds})
+    stream = dataset if world == 1 else (dataset[i] for i in range(rank, len(dataset), world))
+    for r in stream:
         pred = model(r["images"].to(device), r["prompt"])
         task, truth = r["task"], r["target"]
         confusion[task][pred["task"]] += 1
         wordings[(task, r["prompt"])] = pred["task"]
         correct = pred["task"] == task
-        item = totals[task + "/" + r["variant"]]
-        item["n"] += 1
-        item["routed"] += int(correct)
+        group = task + "/" + r["variant"]
         if task == "detect":
-            boxes = decode(pred, r["size"], threshold) if correct else []
-            tp = matches(boxes, truth)
-            positives, predicted = len(truth), len(boxes)
+            # A lower NMS cutoff admits later candidates, never suppressing higher-scoring boxes.
+            boxes = decode(pred, r["size"], levels[0]) if correct else []
+            positives = len(truth)
+            for level in levels:
+                selected = [b for b in boxes if b["score"] >= level]
+                hits = matches(selected, truth)
+                if level == threshold:
+                    tp, predicted = hits, len(selected)
+                if extra_thresholds:
+                    count(totals["detector_thresholds", str(level)], correct, hits, positives, len(selected))
         else:
             valid = truth[0, 0] >= 0
             gold = truth[0, 0] > 0
@@ -94,20 +172,12 @@ def evaluate(model, dataset, device, threshold):
             mask = mask & valid
             tp = (gold & mask).sum().item()
             positives, predicted = gold.sum().item(), mask.sum().item()
-        item["tp"] += tp
-        item["fp"] += predicted-tp
-        item["fn"] += positives-tp
-        if not positives:
-            item["empty"] += 1
-            item["empty_errors"] += int(not correct or predicted != 0)
-    for group, row in totals.items():
-        tp, fp, fn = row["tp"], row["fp"], row["fn"]
-        row["route_accuracy"] = row["routed"]/row["n"]
-        if group.startswith("detect/"):
-            row["f1_at_50"] = 2*tp/max(2*tp+fp+fn, 1)
-        else:
-            row["foreground_iou"] = tp/max(tp+fp+fn, 1)
-            row["foreground_f1"] = 2*tp/max(2*tp+fp+fn, 1)
-    mistakes = [dict(prompt=p, expected=t, predicted=v) for (t, p), v in wordings.items() if t != v]
-    return dict(metrics=dict(totals), true_by_predicted=confusion, distinct_prompts=len(wordings),
-                prompt_accuracy=1-len(mistakes)/len(wordings), route_errors=mistakes)
+        count(totals["metrics", group], correct, tp, positives, predicted)
+        if "source" in r:
+            count(totals["by_source", group + "/" + str(r["source"])], correct, tp, positives, predicted)
+    local = (dict(totals), confusion, wordings)
+    if world == 1:
+        return summarize([local])
+    shards = [None] * world
+    dist.all_gather_object(shards, local)
+    return summarize(shards)

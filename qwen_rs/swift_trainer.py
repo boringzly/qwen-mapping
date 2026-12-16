@@ -11,9 +11,25 @@ from swift.trainers import Trainer, TrainingArguments
 from transformers import set_seed
 
 from .backbone import Tuning
-from .data import datasets
+from .data import datasets, spatial_weights
 from .model import Interpreter, TASKS
-from .runtime import build, restore, save
+from .runtime import build, restore, save, warm_start
+
+
+def split_vision_groups(optimizer, model, lr):
+    """Keep Trainer's decay/no-decay groups and separate the visual learning rate."""
+    visual = {id(p) for p in model.backbone.net.visual.parameters() if p.requires_grad}
+    if not visual:
+        return
+    groups = []
+    for group in optimizer.param_groups:
+        regular = [p for p in group["params"] if id(p) not in visual]
+        vision = [p for p in group["params"] if id(p) in visual]
+        if regular:
+            groups.append(dict(group, params=regular))
+        if vision:
+            groups.append(dict(group, params=vision, lr=lr, initial_lr=lr))
+    optimizer.param_groups[:] = groups
 
 
 class SpatialTemplate(Template):
@@ -49,6 +65,18 @@ class SpatialTrainer(Trainer):
         self.model_accepts_loss_kwargs = False
         counts = Counter(item[1] for item in self.train_dataset.items)
         self.route_weights = {k: len(self.train_dataset)/(len(TASKS)*n) for k, n in counts.items()}
+        self.source_weights = spatial_weights(self.train_dataset.items) if settings["balance_sources"] else {}
+
+    def create_optimizer_and_scheduler(self, num_training_steps):
+        if not self.settings["tuning"]["vision_layers"]:
+            return super().create_optimizer_and_scheduler(num_training_steps)
+        optimizer = self.create_optimizer()
+        split_vision_groups(optimizer, self.model, self.settings["vision_lr"])
+        if self.args.should_save:
+            print("Optimizer groups (lr, decay, parameters):",
+                  [(g["lr"], g["weight_decay"], sum(p.numel() for p in g["params"]))
+                   for g in optimizer.param_groups], flush=True)
+        self.create_scheduler(num_training_steps, optimizer)
 
     def _prepare_gradient_checkpointing(self, model):
         # Keep visual hooks outside checkpoint recomputation. Non-reentrant mode supports frozen inputs.
@@ -59,9 +87,11 @@ class SpatialTrainer(Trainer):
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"])
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
-        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], positive)
+        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], positive,
+                                            self.settings["box_iou_weight"], self.settings["center_pos_weight"])
         # Rare requests must still train the language-only router.
-        loss = self.route_weights[inputs["task"]]*route + spatial
+        weight = self.source_weights.get((inputs["task"], inputs["source"]), 1.) if model.training else 1.
+        loss = self.route_weights[inputs["task"]]*route + weight*spatial
         if not torch.isfinite(loss):
             raise FloatingPointError(f"Nonfinite objective for {inputs['id']}")
         mode = "train" if model.training else "eval"
@@ -103,23 +133,30 @@ def train(a):
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers)
     settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
                     pos_weights={"segment": a.segment_pos_weight, "change": a.change_pos_weight},
+                    vision_lr=a.vision_lr, lr=a.lr, warmup_ratio=a.warmup_ratio,
+                    balance_sources=a.balance_sources, box_iou_weight=a.box_iou_weight,
+                    center_pos_weight=a.center_pos_weight, init_from=str(a.init_from) if a.init_from else None,
                     checkpoint_text=a.checkpoint_text, seed=a.seed)
     args = TrainingArguments(
         output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,
         per_device_train_batch_size=1, per_device_eval_batch_size=1,
         gradient_accumulation_steps=a.accumulate, learning_rate=a.lr, weight_decay=.01,
-        save_strategy="epoch", eval_strategy="epoch", save_total_limit=2,
+        save_strategy="steps" if a.save_steps else "epoch", save_steps=a.save_steps or 500,
+        warmup_ratio=a.warmup_ratio, eval_strategy="epoch", save_total_limit=2,
         gradient_checkpointing=False, vit_gradient_checkpointing=False, remove_unused_columns=False,
         gradient_checkpointing_kwargs={"use_reentrant": False},
         check_model=False, ddp_find_unused_parameters=True, report_to=[], logging_steps=5,
-        dataloader_num_workers=0, dataloader_pin_memory=not tiny, use_cpu=tiny, seed=a.seed,
+        dataloader_num_workers=a.workers, dataloader_pin_memory=not tiny, use_cpu=tiny, seed=a.seed,
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size)
     model = build(a.model, tuning, args.device)
+    if a.init_from:
+        warm_start(model, a.init_from, settings)
     if args.process_index == 0:
         print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
               "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)
+        print("Instructions", len(train_set), len(valid), "settings", settings, flush=True)
     trainer = SpatialTrainer(model, settings, args=args, train_dataset=train_set, eval_dataset=valid)
     trainer.train(resume_from_checkpoint=a.resume)
     trainer.save_model(str(a.out/"final"))
