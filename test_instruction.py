@@ -12,8 +12,8 @@ from PIL import Image
 from qwen_rs import detection
 from qwen_rs.backbone import FAMILIES, Tuning, tiny_config, load_weights
 from qwen_rs.data import datasets, read_target
-from qwen_rs.model import TASKS, decode
-from qwen_rs.runtime import build, open_checkpoint, save
+from qwen_rs.model import TASKS, Interpreter, decode
+from qwen_rs.runtime import build, evaluate, open_checkpoint, save
 
 
 CPU = torch.device("cpu")
@@ -132,6 +132,31 @@ class JointTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 open_checkpoint(folder, CPU, "tiny-moe")
 
+    def test_multiclass_ignored_pixels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            Image.fromarray(np.array([[0, 1], [2, 255]], dtype=np.uint8)).save(root/"m.png")
+            row = dict(mask="m.png", foreground=2, class_ids=[0, 1, 2], ignore_index=255)
+            y = read_target(root, row, "default", (2, 2))
+            torch.testing.assert_close(y[0, 0], torch.tensor([[0., 0.], [1., -1.]]))
+            self.assertEqual(read_target(root, row, "inverse", (2, 2))[0, 0, 1, 1], -1)
+            with self.assertRaisesRegex(ValueError, "Unexpected mask"):
+                read_target(root, dict(row, class_ids=[0, 2]), "default", (2, 2))
+            z = torch.tensor([[[[-1., -1.], [1., 1.]]]], requires_grad=True)
+            pred = dict(task="segment", route=torch.zeros(1, 3), output=z)
+            loss = Interpreter.losses(pred, y, (2, 2))[1]
+            weighted = Interpreter.losses(pred, y, (2, 2), pos_weight=3.)[1]
+            torch.testing.assert_close(weighted - loss, 2 * torch.nn.functional.softplus(-z[0, 0, 1, 0]) / 3)
+            loss.backward()
+            self.assertEqual(z.grad[0, 0, 1, 1], 0)
+            self.assertNotEqual(z.grad[0, 0, 1, 0], 0)
+            class Fixed(torch.nn.Module):
+                def forward(self, *args):
+                    return pred
+            batch = [dict(task="segment", target=y, images=z, prompt="分割", size=(2, 2), variant="default")]
+            result = evaluate(Fixed(), batch, CPU, .3)
+            self.assertEqual(result["metrics"]["segment/default"]["foreground_iou"], 1)
+
     def test_manifest_and_leak_detection(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -148,6 +173,12 @@ class JointTests(unittest.TestCase):
             p = root/"instructions_test.jsonl"
             p.write_text(p.read_text().replace("testa.png", "traina.png"), encoding="utf8")
             with self.assertRaisesRegex(ValueError, "Shared source"):
+                datasets(root, 64)
+            p.unlink()
+            train, val, test = datasets(root, 64)
+            self.assertEqual((len(train), len(val), test), (3, 3, None))
+            (root/"instructions_val.jsonl").unlink()
+            with self.assertRaisesRegex(ValueError, "train and val"):
                 datasets(root, 64)
 
 

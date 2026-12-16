@@ -49,10 +49,21 @@ def read_target(root, row, variant, size):
         if m.size != size or m.mode != "L":
             raise ValueError("Mask must be aligned to the source image and single-channel")
         a = np.array(m)
-    if not np.isin(a, [0, row["foreground"]]).all():
-        raise ValueError("Unexpected mask value. Map ignored pixels explicitly before training")
-    mask = a == row["foreground"]
-    return torch.from_numpy(~mask if variant == "inverse" else mask).float()[None, None]
+    foreground = row["foreground"]
+    classes = row.get("class_ids", [0, foreground])
+    ignore = row.get("ignore_index")
+    if foreground not in classes or ignore in classes:
+        raise ValueError("Foreground must be a valid class and ignore_index must be distinct")
+    allowed = classes if ignore is None else [*classes, ignore]
+    if not np.isin(a, allowed).all():
+        raise ValueError("Unexpected mask value. Declare the class IDs and ignored pixels")
+    mask = a == foreground
+    target = (~mask if variant == "inverse" else mask).astype(np.float32)
+    if ignore is not None:
+        if (a == ignore).all():
+            raise ValueError("No labelled pixels in mask")
+        target[a == ignore] = -1
+    return torch.from_numpy(target)[None, None]
 
 
 def records(root, split):
@@ -101,9 +112,11 @@ class Instructions(Dataset):
 
 def datasets(root, side):
     files = [Path(root)/f"instructions_{s}.jsonl" for s in ("train", "val", "test")]
-    if any(p.exists() for p in files) and not all(p.exists() for p in files):
-        raise ValueError("Provide all three instruction manifests together")
-    parts = [Instructions(root, s, side) for s in ("train", "val", "test")]
+    custom = any(p.exists() for p in files)
+    if custom and not all(p.exists() for p in files[:2]):
+        raise ValueError("Provide both train and val instruction manifests")
+    splits = ("train", "val") if custom and not files[2].exists() else ("train", "val", "test")
+    parts = [Instructions(root, s, side) for s in splits]
     seen = set()
     for part in parts:
         keys = set()
@@ -115,4 +128,4 @@ def datasets(root, side):
         seen.update(keys)
     if set(task for _, task, *_ in parts[0].items) != set(TASKS):
         raise ValueError("Training requires examples for each of the three routes")
-    return parts
+    return parts if len(parts) == 3 else [*parts, None]

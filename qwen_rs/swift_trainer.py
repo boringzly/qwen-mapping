@@ -58,7 +58,8 @@ class SpatialTrainer(Trainer):
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"])
-        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"])
+        positive = self.settings["pos_weights"].get(inputs["task"], 1.)
+        route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], positive)
         # Rare requests must still train the language-only router.
         loss = self.route_weights[inputs["task"]]*route + spatial
         if not torch.isfinite(loss):
@@ -101,6 +102,7 @@ def train(a):
     set_seed(a.seed)
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers)
     settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
+                    pos_weights={"segment": a.segment_pos_weight, "change": a.change_pos_weight},
                     checkpoint_text=a.checkpoint_text, seed=a.seed)
     args = TrainingArguments(
         output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,

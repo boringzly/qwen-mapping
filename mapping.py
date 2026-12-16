@@ -1,6 +1,7 @@
 """Joint train, evaluate and predict with one Qwen3-VL checkpoint."""
 import argparse
 import json
+import math
 from pathlib import Path
 
 import torch
@@ -28,6 +29,8 @@ def cli():
     t.add_argument("--expert-layers", type=int, default=0)
     t.add_argument("--checkpoint-text", action=argparse.BooleanOptionalAction, default=True)
     t.add_argument("--lr", type=float, default=2e-4)
+    t.add_argument("--segment-pos-weight", type=float, default=1., help="Segmentation BCE positive weight")
+    t.add_argument("--change-pos-weight", type=float, default=1., help="Change BCE positive weight")
     t.add_argument("--accumulate", type=int, default=4)
     t.add_argument("--seed", type=int, default=42)
     t.add_argument("--resume")
@@ -51,6 +54,8 @@ def cli():
         a.size = a.size or (96 if a.smoke else 512)
         if a.size < 32 or a.size % 32 or min(a.accumulate, a.epochs) < 1 or a.lr <= 0:
             p.error("Invalid training size, accumulation, learning rate or epoch count")
+        if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight)):
+            p.error("Positive weights must be finite and greater than zero")
     elif not 0 <= a.threshold <= 1:
         p.error("--threshold must be between 0 and 1")
     return a
@@ -65,6 +70,8 @@ def inference(a):
     report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}
     if a.action == "evaluate":
         _, val, test = datasets(a.data, meta["size"])
+        if a.split == "test" and test is None:
+            raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
         report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device, a.threshold))
         a.out.mkdir(parents=True, exist_ok=False)
     else:

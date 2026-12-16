@@ -88,8 +88,10 @@ def evaluate(model, dataset, device, threshold):
             tp = matches(boxes, truth)
             positives, predicted = len(truth), len(boxes)
         else:
-            gold = truth[0, 0].bool()
+            valid = truth[0, 0] >= 0
+            gold = truth[0, 0] > 0
             mask = decode(pred, r["size"]).cpu() if correct else torch.zeros_like(gold)
+            mask = mask & valid
             tp = (gold & mask).sum().item()
             positives, predicted = gold.sum().item(), mask.sum().item()
         item["tp"] += tp

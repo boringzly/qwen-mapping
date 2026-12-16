@@ -12,14 +12,21 @@
 
 ## 快速开始
 
-用 Python 3.11 建立独立环境，先安装与设备匹配的 PyTorch 和 torchvision。CPU 验证版本为 torch 2.8.0、torchvision 0.23.0。以下命令从仓库根目录运行。仓库不含用户影像、标注、模型权重或训练结果。
+以下命令从仓库根目录运行。仓库不含用户影像、标注、模型权重或训练结果。使用已包含 CUDA、PyTorch、torchvision 和 uv 的基础镜像构建训练镜像。将 `BASE_IMAGE` 设为该镜像的名称和标签。构建时只向 Docker 传递 Dockerfile，不会把本地样本放进镜像。
 
 ```bash
-python -m pip install -r requirements-swift.txt
-python -m unittest -v test_instruction test_swift_training
+docker build --build-arg BASE_IMAGE="${BASE_IMAGE:?}" -t qwen-mapping:4b - < Dockerfile
+mkdir -p runs
+run_mapping() {
+  docker run --rm --gpus all --network none --shm-size 4g --cap-drop ALL \
+    -v "$PWD:/project:ro" -v "$PWD/runs:/project/runs" -v "${MODELS_DIR:?}:/models:ro" \
+    -e PYTHONDONTWRITEBYTECODE=1 -w /project qwen-mapping:4b "$@"
+}
+export MODELS_DIR=/path/to/models
+run_mapping python -m unittest -v test_instruction test_swift_training
 ```
 
-集成测试在临时目录创建合成影像、三类指令和小型 MoE，实际启动 MS-SWIFT 训练、恢复检查点并验证参数更新。无需下载预训练权重。旧版数据测试使用 `python -m unittest -v test_pipeline`。
+下文的 Python 与 torchrun 命令在容器内执行，在宿主机可用上面的 Bash 函数 `run_mapping` 作为命令前缀。准备数据时还需单独挂载原始数据目录和可写的输出目录。训练与推理使用本地模型目录。集成测试会在临时目录创建合成影像、三类指令和小型 MoE，验证 MS-SWIFT 的训练、恢复检查点和参数更新。无需下载预训练权重。旧版数据测试使用 `python -m unittest -v test_pipeline`。
 
 ### 准备训练集
 
@@ -35,7 +42,7 @@ python prepare.py /path/to/archives --wind 0 --water 0 --change 0 \
 
 内置样本在读取时生成不同措辞。同图监督包含水体与非水体、变化与未变化、全部风机与仅完整风机。反选只适用于完整标注且没有忽略像素的二值掩膜。验证和测试使用保留措辞。自定义记录可以精确控制每条指令对应的标签。
 
-**自定义 JSONL**。在 `--data` 目录提供 `instructions_train.jsonl`、`instructions_val.jsonl` 和 `instructions_test.jsonl`。若提供这三个文件，将优先读取它们。每行一个样本。训练集必须含三种任务，三份文件的 split 分别填 train、val、test。
+**自定义 JSONL**。在 `--data` 目录提供 `instructions_train.jsonl` 和 `instructions_val.jsonl`。有独立测试集时再提供 `instructions_test.jsonl`，此时可用 `--split test`。每行一个样本，split 与文件名中的 train、val、test 一致。训练集必须含三种任务。
 
 ```jsonl
 {"id":"s1","group":"scene-1","split":"train","task":"segment","instruction":"提取水体","images":["img/s1.png"],"size":[512,512],"mask":"label/s1.png","foreground":1}
@@ -43,7 +50,8 @@ python prepare.py /path/to/archives --wind 0 --water 0 --change 0 \
 {"id":"d1","group":"scene-3","split":"train","task":"detect","instruction":"框出全部风机","images":["img/d1.png"],"size":[512,512],"boxes":[{"xyxy":[64,128,256,384]}]}
 ```
 
-- 路径相对数据目录，size 顺序为宽、高。影像为 8 位 RGB，掩膜为单通道 8 位图，背景是 0，前景取 foreground。存在无效区的影像请先裁去无效区。
+- 路径相对数据目录，size 顺序为宽、高。影像为 8 位 RGB，掩膜为单通道 8 位图。默认背景为 0，前景取 foreground。
+- 同一多类掩膜可以按指令查询不同类别。例如 `"class_ids":[0,1,2],"foreground":2,"ignore_index":255` 将 2 作为目标，0 和 1 作为背景，255 不计入损失和指标。请列全合法编码，未声明的值会报错。
 - 框按原图像素边界给出，右下边界可等于图宽、图高。空目标用空数组。当前为单指令查询检测，框的类别由指令限定。
 - 同一原景或同一区域切出的样本应使用同一 group。程序检查跨集合的组名和路径重复。相邻区域、重命名副本和两期配准仍需单独核查。
 - 同一影像可以对应多条不同指令，每条指令应提供自己的真值。建议按场景划分后再扩写指令，加入无目标、无变化和难区样本。
@@ -67,6 +75,8 @@ CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node=2 mapping.py tra
 ```
 
 单卡把 `torchrun --standalone --nproc-per-node=2` 换成 `python`。`--size` 表示输入长边，按 32 的倍数缩放并尽量保持宽高比。小目标或微小变化需要对比更高分辨率。默认保存最近两个 epoch 检查点和末轮 `final`。续训使用同一训练参数并增加 `--resume runs/4b/checkpoint-N`，其中 N 替换为实际步数。Windows 无法创建符号链接时，直接使用编号目录。正式检查点只保存可训练参数，推理时需要同一底座。`final` 用于推理，带优化器状态的编号目录用于续训。
+
+前景稀少时，可通过 `--segment-pos-weight` 和 `--change-pos-weight` 分别调整语义分割与变化检测的二元交叉熵正样本权重。两者默认均为 1，不影响 Dice 项和检测损失。增大权重可能带来更多误报，请固定验证集与阈值比较前景 IoU。
 
 ### 自然语言推理与评测
 

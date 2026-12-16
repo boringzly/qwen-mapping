@@ -130,10 +130,10 @@ def predict(visual, head, batch, device):
     return F.interpolate(head(x), y.shape[-2:], mode="bilinear", align_corners=False), y
 
 
-def objective(logits, y, prob=None, weight=0.3):
+def objective(logits, y, prob=None, weight=0.3, pos_weight=1.):
     p = logits.sigmoid()
     dice = 1 - ((2*(p*y).sum((2, 3))+1)/(p.sum((2, 3))+y.sum((2, 3))+1)).mean()
-    loss = F.binary_cross_entropy_with_logits(logits, y) + dice
+    loss = F.binary_cross_entropy_with_logits(logits, y, pos_weight=logits.new_tensor(pos_weight)) + dice
     if prob is not None:
         loss = loss + weight * F.binary_cross_entropy_with_logits(logits, prob)
     return loss

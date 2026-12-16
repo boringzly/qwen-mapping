@@ -55,7 +55,7 @@ class Interpreter(nn.Module):
         return {"task": name, "route": logits, "output": self.heads[name](x)}
 
     @staticmethod
-    def losses(pred, target, size):
+    def losses(pred, target, size, pos_weight=1.):
         name, z = pred["task"], pred["output"]
         if z is None:
             raise ValueError("Number of images incompatible with supervised task")
@@ -65,7 +65,11 @@ class Interpreter(nn.Module):
             spatial = detection.loss(z, target, size)
         else:
             z = F.interpolate(z, size[::-1], mode="bilinear", align_corners=False)
-            spatial = objective(z, target.to(z.device))
+            target = target.to(z.device)
+            valid = target >= 0
+            # The microbatch contains one query. Exclude NoData from both BCE and Dice.
+            spatial = objective(z[valid].view(1, 1, 1, -1), target[valid].view(1, 1, 1, -1),
+                                pos_weight=pos_weight)
         return routing, spatial
 
 
