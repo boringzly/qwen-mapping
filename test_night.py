@@ -14,6 +14,7 @@ from qwen_rs.runtime import build, evaluate, open_checkpoint, save, warm_start
 from scripts.ratio_data import matched, stratum
 from scripts.night import FLAGS, LANES, arm, consensus, train_args
 from scripts.label_audit import describe
+from scripts.night_analysis import paired_iou
 
 
 class NightTests(unittest.TestCase):
@@ -111,6 +112,18 @@ class NightTests(unittest.TestCase):
             consensus([rows, rows[:1]])
         with self.assertRaises(ValueError):
             consensus([rows, rows[::-1]])
+
+    def test_paired_iou_uses_total_pixels_and_the_same_draws(self):
+        tp = np.array([[1, 1, 1], [2, 2, 3]])
+        union = np.array([[1, 1, 1], [9, 9, 9]])
+        delta, lo, hi = paired_iou(tp, union, 257)
+        np.testing.assert_allclose(delta, [0, 0, 10])
+        np.testing.assert_array_equal(lo[:2], [0, 0])
+        np.testing.assert_array_equal(hi[:2], [0, 0])
+        np.testing.assert_allclose(hi[2], 100/9)
+        np.testing.assert_allclose(paired_iou(tp, union, 257), (delta, lo, hi))
+        with self.assertRaises(ValueError):
+            paired_iou(tp, union[:-1])
 
     def test_audit_counts_pairs_once_and_separates_polarity(self):
         def sample(pair, label):

@@ -73,6 +73,19 @@
 
 ## 运行和接续
 
+八组训练和固定子集评测于 12 月 16 日完成。训练代码为 [50fc5ee](https://github.com/boringzly/qwen-mapping/commit/50fc5ee5533d93574c2e56d2d63c3556be5c7201)。每组均在 1,300 步导出，已核对权重与最后检查点一致、参数均为有限值。下表耗时为单卡的训练器计时，不含推理评测。参数量仅统计增量，短哈希取 rs.safetensors 的 SHA-256 前 12 位。
+
+| 组别 | 增量参数 | 单卡峰值 GiB | 训练秒数 | 短哈希 |
+|---|---:|---:|---:|---|
+| equal | 52,100,893 | 17.15 | 1214 | `bc01186f784a` |
+| double | 52,100,893 | 17.15 | 1161 | `2bd67f73984d` |
+| match | 52,111,206 | 17.15 | 1219 | `99641128f4d4` |
+| detail | 52,110,115 | 17.15 | 1218 | `2cc8f01883a3` |
+| presence | 52,101,151 | 17.15 | 1155 | `5c27e8641a44` |
+| deep | 102,485,789 | 18.43 | 1212 | `39ba35d5493b` |
+| temporal | 52,111,464 | 17.15 | 1225 | `87e816995450` |
+| combined | 52,120,686 | 17.15 | 1154 | `12a89d8d5b2d` |
+
 在服务器项目根目录执行，沿用 Docker 包装器。先检查状态，已运行的队列无需再启动。
 
 ```bash
@@ -92,6 +105,8 @@ nohup bash work/scripts/run_night.sh start >logs/night-v1.launch.log 2>&1 </dev/
 ```
 
 服务端 [启动脚本](../scripts/run_night.sh) 依次等待全量索引、清单校验、原 768 完整变化验证和两张空闲显卡。每张卡在离线容器内运行四组。每组训练后立即做 pilot，再分批执行 legacy 和 change。单组报错会记录并继续其他组。检查 `logs/night-v1.state`、`logs/night-v1.{0,1}.log`、`work/runs/night-v1/lane-*.state` 和各阶段日志。汇总路径为 `work/runs/night-v1/REPORT.md`。
+
+全部验证核对成功后，运行 `tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.night_analysis --save` 可重算配对差异，在同一目录生成 `ANALYSIS.md`。只对八组采用相同逐图记录的模型做配对重采样。基线仅有汇总计数，不参与重采样。复核候选文件、逐图明细、完整日志和权重均不上传 Git。
 
 若队列异常停止，核对具体错误、锁、显卡及检查点，处理不完整输出后使用下列命令。相同配置下跳过已完成的训练和评测，恢复点必须包含模型、优化器、调度器和随机状态。禁止覆盖未核实的目录。
 
