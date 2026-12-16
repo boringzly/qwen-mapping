@@ -10,11 +10,11 @@
 
 两组 538 步续训、四次 688 条评测与混合组原 9,412 条完整评测均已完成，勿重复启动。本机 `runs/cd-{positive,mixed}-v1/final` 和服务器副本已核对，四份 `validation/result.json` 和 `runs/cd-mixed-v1/legacy-validation/result.json` 已取回。混合组在新增变化验证集的 IoU 最高，原完整验证中旧变化和检测有回退。保留通用基线，尚未执行新增全量联合训练。
 
-原 Windows 工作区默认状态命令已包含 `bash work/scripts/run_change.sh status`。手动在服务器项目目录执行也可以。先看 `logs/change-index-v1.log` 末行的来源、累计位置和总数。分段日志中的 Counter 只计算当前段。索引按 val、train、单列正负的固定前缀开始，再完成剩余各段，不能据最后一行的 Counter 推算总量。
+原 Windows 工作区默认状态命令已包含 `bash work/scripts/run_change.sh status` 和夜间队列检查。四个目录的索引及全量清单校验均已完成，整理版保留 200,190 对可训练影像。分段日志中的 Counter 只计算当前段，统计使用 `data/cd-full-v1/audit.json` 和 `data/cd-ratio-v1/audit.json`。
 
 - `data/change-index-v1` 存放完整像素索引和训练缓存。只有 `complete.json` 生成才表示四个目录已遍历。原始数据通过私有包装脚本只读挂载。勿再次拷贝压缩包或把索引提交 Git。
 - `data/cd-baseline-v1` 与 `data/cd-pilot-v2/{positive,mixed}` 使用同一份 688 条验证清单。弃用没有同图配对的 `cd-pilot-v1`。四份评测在 `work/runs/cd-{512,768,positive,mixed}-v1/validation/result.json`。两个续训版本各有独立的 `final`，不要覆盖原版。
-- 服务器已安排索引结束后由 `tools/finish-change` 生成 `data/cd-full-v1`，状态见 `logs/cd-full-v1.prepare.log`。完整清单生成和 SHA-256 校验均成功后输出 `complete`。该任务不会自动启动全量训练。若异常中断，先确认进程、源文件和索引锁，参考 [复现命令](CHANGE.md#复现) 处理缺失步骤，避免覆盖已完成的目录。
+- `tools/finish-change` 已生成 `data/cd-full-v1`，`logs/cd-full-v1.prepare.log` 显示 `complete`。本轮八组使用 `data/cd-ratio-v1/{equal,double}`，均已通过校验。勿覆盖这些输入或重复准备。
 - 单列正样本包含旧版全部 2,000 对，禁止直接拼接。使用全量清单前先看 `audit.json`，按任务及正负比例设计抽样。保留原 9,412 条验证及新诊断清单分开评测。
 
 ## 同一台电脑换 AI 账号

@@ -6,12 +6,14 @@ from dataclasses import asdict
 from pathlib import Path
 
 import torch
+import numpy as np
 
 from qwen_rs.backbone import Tuning
 from qwen_rs.model import Interpreter, LocalMatch
 from qwen_rs.runtime import build, evaluate, open_checkpoint, save, warm_start
 from scripts.ratio_data import matched, stratum
 from scripts.night import FLAGS, LANES, arm, consensus, train_args
+from scripts.label_audit import describe
 
 
 class NightTests(unittest.TestCase):
@@ -109,6 +111,19 @@ class NightTests(unittest.TestCase):
             consensus([rows, rows[:1]])
         with self.assertRaises(ValueError):
             consensus([rows, rows[::-1]])
+
+    def test_audit_counts_pairs_once_and_separates_polarity(self):
+        def sample(pair, label):
+            return dict(hashes=list(pair), size=[2, 2], label_hash=label, pixels=label.count("1"))
+        rows = [sample("ab", "1000"), sample("ba", "1100"), sample("ab", "1100"),
+                sample("cd", "0000"), sample("cd", "0100"), sample("ef", "1000"),
+                sample("ef", "1000"), dict(error="shape")]
+        result = describe(rows, lambda r: np.array(list(r["label_hash"])) == "1")
+        self.assertEqual(result["different_masks_rows"], 3)
+        self.assertEqual(result["different_masks_groups"], 1)
+        self.assertEqual(result["empty_vs_positive_groups"], 1)
+        self.assertEqual(result["opposite_order_groups"], 1)
+        self.assertEqual(result["min_pair_iou_median"], .5)
 
     def test_lanes_are_disjoint_with_fixed_budget(self):
         self.assertEqual(set(FLAGS), set(LANES[0]) | set(LANES[1]))
