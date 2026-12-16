@@ -1,6 +1,17 @@
 # 新会话接手指南
 
-更新时间为 2026 年 12 月 16 日。**两轮 4B 全量联合训练和评测均已完成**。最新实验为 `full768-v1`，上一轮为 `full512-v1`。保留两套结果，尚未启动下一轮训练。请先查阅 [512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。训练与评测进程由服务器独立运行，关闭客户端或切换 AI 账号不会终止它们。
+更新时间为 2026 年 12 月 16 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。新增 [变化检测正负样本实验](CHANGE.md)。请同时查阅 [512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
+
+## 变化检测接续
+
+两组 538 步续训与全部四次 688 条评测均已完成，勿重复启动。本机 `runs/cd-{positive,mixed}-v1/final` 和服务器副本已核对，四份 `validation/result.json` 也已取回。正负混合组在新增变化验证集的 IoU 最高，原检测子集有回退。保留通用基线，尚未执行新增全量联合训练。
+
+原 Windows 工作区默认状态命令已包含 `bash work/scripts/run_change.sh status`。手动在服务器项目目录执行也可以。先看 `logs/change-index-v1.log` 末行的来源、累计位置和总数。分段日志中的 Counter 只计算当前段。索引按 val、train、单列正负的固定前缀开始，再完成剩余各段，不能据最后一行的 Counter 推算总量。
+
+- `data/change-index-v1` 存放完整像素索引和训练缓存。只有 `complete.json` 生成才表示四个目录已遍历。原始数据通过私有包装脚本只读挂载。勿再次拷贝压缩包或把索引提交 Git。
+- `data/cd-baseline-v1` 与 `data/cd-pilot-v2/{positive,mixed}` 使用同一份 688 条验证清单。弃用没有同图配对的 `cd-pilot-v1`。四份评测在 `work/runs/cd-{512,768,positive,mixed}-v1/validation/result.json`。两个续训版本各有独立的 `final`，不要覆盖原版。
+- 服务器已安排索引结束后由 `tools/finish-change` 生成 `data/cd-full-v1`，状态见 `logs/cd-full-v1.prepare.log`。完整清单生成和 SHA-256 校验均成功后输出 `complete`。该任务不会自动启动全量训练。若异常中断，先确认进程、源文件和索引锁，参考 [复现命令](CHANGE.md#复现) 处理缺失步骤，避免覆盖已完成的目录。
+- 单列正样本包含旧版全部 2,000 对，禁止直接拼接。使用全量清单前先看 `audit.json`，按任务及正负比例设计抽样。保留原 9,412 条验证及新诊断清单分开评测。
 
 ## 同一台电脑换 AI 账号
 
@@ -14,7 +25,7 @@ git log -1 --oneline
 ```
 
 3. 原工作区用本机私有脚本连接。额外的远端命令可用 `& .\runs\handoff\Connect-Project.ps1 -Command 'ls work/runs/full768-v1'`。它在服务器项目根目录执行。原始资料索引、历次报告和导出的联合权重在本机 `runs/blue17`、`runs/full512-v1` 和 `runs/full768-v1`。这些目录由 Git 忽略。
-4. 如仅有新克隆，代码、汇总和流程可以从 Git 恢复。连接信息和训练产物需要原电脑或已获授权的服务器。进入服务器项目根目录可直接执行 `bash work/scripts/run768.sh status`。
+4. 如仅有新克隆，代码、汇总和流程可以从 Git 恢复。连接信息和训练产物需要原电脑或已获授权的服务器。进入服务器项目根目录可直接执行 `bash work/scripts/run768.sh status` 和 `bash work/scripts/run_change.sh status`。
 
 ### 评测结束后如何取回对照结果
 
