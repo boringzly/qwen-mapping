@@ -89,7 +89,8 @@ class SpatialTrainer(Trainer):
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
                      paired_prompt=inputs.get("paired_prompt"))
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
-        weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"])
+        weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"],
+                   self.settings.get("presence_weight", 0.))
         route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], *weights)
         logits = pred["route"]
         n = 1
@@ -131,6 +132,10 @@ class SpatialTrainer(Trainer):
         meta = json.loads((path/"rs.json").read_text(encoding="utf8"))
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
+        for name in ("local_match", "detail_gate", "presence"):
+            meta["tuning"].setdefault(name, False)
+        if self.settings["presence_weight"] != meta.get("presence_weight", 0.):
+            raise ValueError("Resume mismatch: presence_weight")
         meta.setdefault("pair_queries", False)
         for k in ("model", "tuning", "size", "smoke", "pair_queries"):
             if self.settings[k] != meta[k]:
@@ -151,14 +156,15 @@ def train(a):
     if not a.resume and a.out.exists() and any(a.out.iterdir()):
         raise ValueError("Use a fresh output directory or --resume checkpoint-directory")
     set_seed(a.seed)
-    tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale)
+    tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale,
+                    local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0)
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)
     settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
                     pos_weights={"segment": a.segment_pos_weight, "change": a.change_pos_weight},
                     vision_lr=a.vision_lr, lr=a.lr, warmup_ratio=a.warmup_ratio,
-                    pair_queries=a.pair_queries, pair_weight=a.pair_weight,
+                    pair_queries=a.pair_queries, pair_weight=a.pair_weight, presence_weight=a.presence_weight,
                     balance_sources=a.balance_sources, box_iou_weight=a.box_iou_weight,
                     center_pos_weight=a.center_pos_weight, init_from=str(a.init_from) if a.init_from else None,
                     checkpoint_text=a.checkpoint_text, seed=a.seed)

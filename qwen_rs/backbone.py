@@ -22,6 +22,9 @@ class Tuning:
     expert_layers: int = 0
     multiscale: bool = False
     explicit_mask: bool = True
+    local_match: bool = False
+    detail_gate: bool = False
+    presence: bool = False
 
 
 class LoRALinear(nn.Module):
@@ -110,6 +113,9 @@ class Backbone(nn.Module):
         self.train_vision = bool(tune.vision_layers)
         self.multiscale = tune.multiscale
         self.explicit_mask = tune.explicit_mask
+        self.local_match = tune.local_match
+        self.detail_gate = tune.detail_gate
+        self.presence = tune.presence
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:

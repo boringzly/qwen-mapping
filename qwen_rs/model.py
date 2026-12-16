@@ -41,6 +41,64 @@ class SpatialPyramid(nn.Module):
         return detail + resize(tokens, detail) + self.scale * self.mix(fused)
 
 
+class LocalMatch(nn.Module):
+    """Bidirectional 3x3 feature matching at stride 16, with masked padding."""
+    def __init__(self):
+        super().__init__()
+        self.project = nn.Conv2d(64, 32, 1, bias=False)
+        self.bias = nn.Parameter(torch.zeros(1, 1, 9, 1, 1))
+        self.delta = nn.Conv2d(128, 64, 1)
+        nn.init.zeros_(self.delta.weight)
+        nn.init.zeros_(self.delta.bias)
+
+    def forward(self, a, b):
+        source = torch.cat((a, b))
+        h, w = source.shape[-2:]
+
+        def windows(t):
+            return F.unfold(t, 3, padding=1).reshape(t.shape[0], t.shape[1], 9, h, w)
+
+        q = F.normalize(self.project(source), dim=1)
+        score = 8 * (q.unsqueeze(2) * windows(q.flip(0))).sum(1, keepdim=True) + self.bias
+        valid = windows(source.new_ones(1, 1, h, w)).bool()
+        attention = score.masked_fill(~valid, -torch.inf).softmax(2)
+        aligned = (windows(source.flip(0)) * attention).sum(2)
+        residual = (source-aligned).abs().mean(0, keepdim=True)
+        return self.delta(torch.cat([(a-b).abs(), residual], dim=1))
+
+
+class DetailGate(nn.Module):
+    """Select fine detail and dilated context independently at each location."""
+    def __init__(self):
+        super().__init__()
+        self.local = nn.Conv2d(64, 64, 5, padding=2, groups=64)
+        self.wide = nn.Conv2d(64, 64, 7, padding=9, dilation=3, groups=64)
+        self.gate = nn.Conv2d(2, 2, 7, padding=3)
+        self.out = nn.Conv2d(64, 64, 1)
+        nn.init.zeros_(self.out.weight)
+        nn.init.zeros_(self.out.bias)
+
+    def forward(self, x):
+        fine = self.local(x)
+        wide = self.wide(fine)
+        context = torch.cat([fine, wide], 1)
+        summary = torch.cat([context.mean(1, keepdim=True), context.amax(1, keepdim=True)], 1)
+        a, b = self.gate(summary).softmax(1).chunk(2, dim=1)
+        return x + self.out(a*fine+b*wide)
+
+
+class Presence(nn.Module):
+    """Learn one image-pair logit by attention pooling, without vetoing the pixel mask."""
+    def __init__(self):
+        super().__init__()
+        self.pool = nn.Conv2d(64, 1, 1)
+        self.score = nn.Sequential(nn.LayerNorm(64), nn.Linear(64, 1))
+
+    def forward(self, x):
+        weights = self.pool(x).flatten(2).softmax(-1)
+        return self.score((weights*x.flatten(2)).sum(-1)).flatten()
+
+
 def pair_ranking(first, second, target, other, size):
     """At exclusive foreground pixels or centers prefer the matching instruction."""
     a, b = first["output"], second["output"]
@@ -82,6 +140,9 @@ class Interpreter(nn.Module):
             detector[-1].bias.copy_(torch.tensor([-3., 0., 0., -2., -2.]))
         self.heads["detect"] = detector
         self.pyramid = SpatialPyramid() if backbone.multiscale else None
+        self.local_match = LocalMatch() if backbone.local_match else None
+        self.detail_gate = DetailGate() if backbone.detail_gate else None
+        self.presence = Presence() if backbone.presence else None
 
     def forward(self, images, prompt, supervise=None, paired_prompt=None):
         if not 1 <= len(images) <= 2:
@@ -100,20 +161,26 @@ class Interpreter(nn.Module):
             x = self.pyramid(detail, tokens)
         else:
             x = detail + F.interpolate(tokens, detail.shape[-2:], mode="bilinear", align_corners=False)
+        if self.detail_gate is not None:
+            x = self.detail_gate(x)
         if name == "change":
             a, b = x.chunk(2)
             x = self.temporal(torch.cat([(a-b).abs(), (a+b)*.5], 1))
+            if self.local_match is not None:
+                x = x + self.local_match(a, b)
         # Instruction and multimodal context modulate every output channel.
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
         out = self.heads[name](x)
         result = {"task": name, "route": logits[:1], "output": out[:1]}
+        if name == "change" and self.presence is not None:
+            result["presence"] = self.presence(x)
         if paired_prompt is not None:
             result["paired"] = {"task": name, "route": logits[1:], "output": out[1:]}
         return result
 
     @staticmethod
-    def losses(pred, target, size, pos_weight=1., iou_weight=0., center_weight=1.):
+    def losses(pred, target, size, pos_weight=1., iou_weight=0., center_weight=1., presence_weight=0.):
         name, z = pred["task"], pred["output"]
         if z is None:
             raise ValueError("Number of images incompatible with supervised task")
@@ -128,6 +195,10 @@ class Interpreter(nn.Module):
             # The microbatch contains one query. Exclude NoData from both BCE and Dice.
             spatial = objective(z[valid].view(1, 1, 1, -1), target[valid].view(1, 1, 1, -1),
                                 pos_weight=pos_weight)
+            if name == "change" and presence_weight:
+                has_change = (target > 0).any().float().reshape(1)
+                spatial = spatial + presence_weight * F.binary_cross_entropy_with_logits(
+                    pred["presence"], has_change)
         return routing, spatial
 
 

@@ -28,6 +28,9 @@ def cli():
     t.add_argument("--text-layers", type=int, default=4)
     t.add_argument("--vision-layers", type=int, default=0)
     t.add_argument("--multiscale", action="store_true", help="Fuse fine, middle and coarse features")
+    t.add_argument("--local-match", action="store_true", help="Bidirectional local matching of the two dates")
+    t.add_argument("--detail-gate", action="store_true", help="Gated fine and dilated spatial context")
+    t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
     t.add_argument("--external-eval", action="store_true", help="Skip trainer loss evaluation; run evaluate separately")
@@ -49,6 +52,7 @@ def cli():
     start.add_argument("--resume")
     start.add_argument("--init-from", type=Path, help="Warm start from an adapter, without optimizer state")
     e = commands.add_parser("evaluate")
+    e.add_argument("--review-change", action="store_true", help="Save private per-pair counts for label review")
     e.add_argument("--split", choices=["val", "test"], default="val")
     e.add_argument("--extra-thresholds", type=float, nargs="+", default=[],
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
@@ -76,8 +80,8 @@ def cli():
             a.vision_lr = a.lr * .05
         if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
-        if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight)):
-            p.error("GIoU and ranking weights must be finite and non-negative")
+        if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
+            p.error("GIoU, ranking and presence weights must be finite and non-negative")
         if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
                                                         a.center_pos_weight, a.vision_lr, a.lr)):
             p.error("Positive weights must be finite and greater than zero")
@@ -98,10 +102,14 @@ def inference(a):
         if a.split == "test" and test is None:
             raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
         report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device,
-                                               a.threshold, a.extra_thresholds))
+                                               a.threshold, a.extra_thresholds, review=a.review_change))
         if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
             return
         a.out.mkdir(parents=True, exist_ok=False)
+        if a.review_change:
+            with (a.out/"review.jsonl").open("x", encoding="utf8") as stream:
+                for row in report.pop("review"):
+                    stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
         x, size = read_images(a.images, meta["size"])
         pred = model(x.to(device), a.prompt)

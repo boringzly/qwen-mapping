@@ -2,6 +2,10 @@
 
 更新时间为 2026 年 12 月 16 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。新增 [变化检测正负样本实验](CHANGE.md)。请同时查阅 [512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 夜间实验接续
+
+2026 年 12 月 16 日已启动 [4B 八组对照](NIGHT.md)，使用完整清洗池按任务配额抽样。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。先看队列锁和 `logs/night-v1.state`。等索引时为 wait-index，等基线时为 wait-baseline，等显卡时为 wait-gpus。不要因前一轮的 complete 重启新队列。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`。训练后还要等 pilot、legacy、change 验证完成。汇总查看 `tools/container env CUDA_VISIBLE_DEVICES= python -m scripts.night status`。只有全部核验结束才有 `work/runs/night-v1/complete`。不要上传私有逐样本复核文件。
+
 ## 变化检测接续
 
 两组 538 步续训、四次 688 条评测与混合组原 9,412 条完整评测均已完成，勿重复启动。本机 `runs/cd-{positive,mixed}-v1/final` 和服务器副本已核对，四份 `validation/result.json` 和 `runs/cd-mixed-v1/legacy-validation/result.json` 已取回。混合组在新增变化验证集的 IoU 最高，原完整验证中旧变化和检测有回退。保留通用基线，尚未执行新增全量联合训练。

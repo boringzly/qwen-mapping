@@ -37,21 +37,21 @@ def save(model, folder, settings):
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
 
-def restore(model, folder, settings, *, new_visual_blocks=(), add_pyramid=False):
+def restore(model, folder, settings, *, new_visual_blocks=(), new_modules=()):
     folder = Path(folder)
     if (settings["spec"] != model.backbone.spec or settings["version"] != 1
             or list(settings["tasks"]) != list(TASKS)):
         raise ValueError("Incompatible architecture. Train a fresh adapter on the selected base.")
     updates = load_file(str(folder/"rs.safetensors"))
     expected = set(params(model, settings["smoke"]))
-    if add_pyramid:
-        expected = {k for k in expected if not k.startswith("pyramid.")}
+    if new_modules:
+        expected = {k for k in expected if not k.startswith(tuple(f"{m}." for m in new_modules))}
     if new_visual_blocks and not settings["smoke"]:
         prefixes = tuple(f"backbone.net.visual.blocks.{i}." for i in new_visual_blocks)
         expected = {k for k in expected if not k.startswith(prefixes)}
     if updates.keys() != expected:
         raise ValueError("Missing or unexpected checkpoint tensors")
-    model.load_state_dict(updates, strict=settings["smoke"] and not add_pyramid)
+    model.load_state_dict(updates, strict=settings["smoke"] and not new_modules)
 
 
 def warm_start(model, folder, settings):
@@ -69,10 +69,13 @@ def warm_start(model, folder, settings):
     if not 0 <= previous["vision_layers"] <= current["vision_layers"] <= depth:
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
-    if previous.get("multiscale", False) and not current.get("multiscale", False):
-        raise ValueError("Warm start must keep the existing multiscale module")
-    restore(model, folder, old, new_visual_blocks=extra,
-            add_pyramid=current.get("multiscale", False) and not previous.get("multiscale", False))
+    added = []
+    for key in ("multiscale", "local_match", "detail_gate", "presence"):
+        if previous.get(key) and not current.get(key):
+            raise ValueError(f"Warm start must keep the existing {key} module")
+        if current.get(key) and not previous.get(key):
+            added.append("pyramid" if key == "multiscale" else key)
+    restore(model, folder, old, new_visual_blocks=extra, new_modules=added)
 
 
 def open_checkpoint(folder, device, model_name=None):
@@ -153,12 +156,13 @@ def summarize(shards):
 
 
 @torch.no_grad()
-def evaluate(model, dataset, device, threshold, extra_thresholds=()):
+def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False):
     """Free routing. Each rank evaluates a disjoint, unpadded slice."""
     model.eval()
     totals = defaultdict(empty_counts)
     confusion = {t: {s: 0 for s in TASKS} for t in TASKS}
     wordings = {}
+    cases = []
     rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
     levels = sorted({threshold, *extra_thresholds})
     stream = dataset if world == 1 else (dataset[i] for i in range(rank, len(dataset), world))
@@ -190,6 +194,16 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=()):
             positives, predicted = gold.sum().item(), mask.sum().item()
             if not positives:
                 valid_pixels = valid.sum().item()
+            if review and task == "change":
+                confident_fp = 0
+                if correct and predicted > tp:
+                    raw = torch.nn.functional.interpolate(pred["output"], r["size"][::-1],
+                                                           mode="bilinear", align_corners=False)
+                    confident = raw[0, 0].sigmoid().cpu() >= .9
+                    confident_fp = int((confident & valid & ~gold).sum())
+                cases.append(dict(id=r["id"], source=r["source"], routed=correct, size=r["size"],
+                                  pixels=int(valid.sum()), positive=positives, tp=tp, fp=predicted-tp,
+                                  fn=positives-tp, confident_fp=confident_fp))
         count(totals["metrics", group], correct, tp, positives, predicted, valid_pixels)
         if "source" in r:
             count(totals["by_source", group + "/" + str(r["source"])], correct, tp, positives,
@@ -205,8 +219,15 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=()):
                 for name, scale in (("fp_ge_0.1pct", 1000), ("fp_ge_1pct", 100)):
                     item[name] = item.get(name, 0) + int(predicted*scale >= area)
     local = (dict(totals), confusion, wordings)
-    if world == 1:
-        return summarize([local])
-    shards = [None] * world
-    dist.all_gather_object(shards, local)
-    return summarize(shards)
+    shards = [local]
+    if world > 1:
+        shards = [None] * world
+        dist.all_gather_object(shards, local)
+    report = summarize(shards)
+    if review:
+        if world > 1:
+            chunks = [None] * world
+            dist.all_gather_object(chunks, cases)
+            cases = [row for chunk in chunks for row in chunk]
+        report["review"] = sorted(cases, key=lambda c: c["id"])
+    return report
