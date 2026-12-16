@@ -1,10 +1,14 @@
 # 新会话接手指南
 
-更新时间为 2026 年 12 月 16 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。新增 [变化检测正负样本实验](CHANGE.md)。请同时查阅 [512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
+更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
 ## 夜间实验接续
 
-2026 年 12 月 16 日已启动 [4B 八组对照](NIGHT.md)，使用完整清洗池按任务配额抽样。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。先看队列锁和 `logs/night-v1.state`。等索引时为 wait-index，等基线时为 wait-baseline，等显卡时为 wait-gpus。不要因前一轮的 complete 重启新队列。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`。训练后还要等 pilot、legacy、change 验证完成。汇总查看 `tools/container env CUDA_VISIBLE_DEVICES= python -m scripts.night status`。只有全部核验结束才有 `work/runs/night-v1/complete`。不要上传私有逐样本复核文件。
+2026 年 12 月 17 日，[4B 八组对照](NIGHT.md) 已完成，见[完整结果](NIGHT_RESULTS.md)。每组从完整清洗池按配额抽取 6,000 条指令。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。队列的 `complete` 标记和八组各三份通过校验的结果均已确认，无需重复启动。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`，汇总表在 `work/runs/night-v1/ANALYSIS.md`。不要上传私有逐样本复核文件。
+
+本机已取回并校验 `runs/night-v1/{equal,deep}/final`。服务器保留全部八份候选权重。deep 在新变化验证上最优，equal 为下轮统一对照，原 768 保留作旧变化和分割对照。优先做小变化原生分辨率局部裁窗试验与人工复核。用户随后可能补充语义分割样本，确认目录和类别含义后另建清单，保持现有评测不变。
+
+八组同图换指令复查也已完成。原工作区的 `runs/night-v1/` 已取回并校验 24 份评测结果、8 份 `query-check.json` 和离线对照表 `4B-comparison.html`。同目录的 `ANALYSIS.md` 含配对重采样和按面积分组的漏检统计。服务器副本位于 `work/runs/night-v1/`。无需重复训练或评测，报告可按[复现命令](NIGHT.md#同图换指令与离线报告)重新生成。
 
 ## 变化检测接续
 

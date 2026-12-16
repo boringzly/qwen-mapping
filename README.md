@@ -1,6 +1,6 @@
 # Qwen 遥感指令解译
 
-[新账号与新会话接手指南](docs/HANDOFF.md) · [4B 八组对照](docs/NIGHT.md) · [变化检测正负样本实验](docs/CHANGE.md) · [512 与 768 对照](docs/COMPARISON.md) · [实验配置和结果](docs/EXPERIMENTS.md) · [768 全量运行脚本](scripts/run768.sh)
+[新账号与新会话接手指南](docs/HANDOFF.md) · [4B 八组实测](docs/NIGHT_RESULTS.md) · [夜间实验配置](docs/NIGHT.md) · [变化检测正负样本实验](docs/CHANGE.md) · [512 与 768 对照](docs/COMPARISON.md) · [实验记录](docs/EXPERIMENTS.md) · [768 全量运行脚本](scripts/run768.sh)
 
 一个模型接收中文指令和影像，输出二值掩膜或矩形框。默认底座为 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)。训练直接使用已有标注，无需教师模型。训练入口使用 [MS-SWIFT](https://github.com/modelscope/ms-swift) 4.6.2 的 Python Trainer，推理只依赖 PyTorch、Transformers 和图像处理库。
 

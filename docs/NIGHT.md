@@ -1,5 +1,7 @@
 # Qwen3-VL-4B 夜间对照实验
 
+八组训练和三份验证均完成。查看[完整对照、重采样结果与共同漏检分析](NIGHT_RESULTS.md)。
+
 2026 年 12 月 16 日启动。目标是区分采样比例、局部时相匹配、整图监督、细节融合和可训练容量对三个遥感任务的影响。人工筛选的标注作为监督真值。原始标注保持不变，没有引入教师服务。各组独立导出一份联合增量，推理时一份权重处理三种指令。
 
 ## 实验组
@@ -115,3 +117,20 @@ nohup bash work/scripts/run_night.sh resume >>logs/night-v1.launch.log 2>&1 </de
 ```
 
 新语义分割样本到位后另行检查类别表、无效值、波段、配对关系和场景划分。冻结本轮的训练与验证清单，便于对照。
+
+## 同图换指令与离线报告
+
+核对 GPU 和队列状态后，在服务器项目根目录执行下列命令。原 768 和八组实验都使用同一份原验证清单。以下命令逐个补齐缺失的同图评测，已有完整结果时只生成报告。
+
+```bash
+set -e
+for run in full768-v1 night-v1/{equal,double,match,detail,presence,deep,temporal,combined}; do
+  if [[ ! -s work/runs/$run/query-check.json ]]; then
+    tools/container env CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=2 \
+      python scripts/check_queries.py --run "runs/$run" --data /data/blue17
+  fi
+done
+tools/container env CUDA_VISIBLE_DEVICES= python -m scripts.night_report
+```
+
+[报告脚本](../scripts/night_report.py) 核对主结果表、同图验证的样本数与评测配置后，在 `work/runs/night-v1/4B-comparison.html` 生成可离线打开的对照表。三个页签分别汇总新变化、原三任务和同图换指令。打印时会显示全部表格。
