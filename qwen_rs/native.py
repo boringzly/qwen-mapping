@@ -40,11 +40,13 @@ class NativeFusion(nn.Module):
         fine = self.stem(F.pad(rgb, (0, w % 2, 0, h % 2), mode="replicate"))
         return fine + resize(self.context(fine), fine.shape[-2:])
 
-    def forward(self, native, global_map, decoded, task, return_features=False):
+    def forward(self, native, global_map, decoded, task, return_features=False, align=None):
         local = self.local_features(native)
         if task == "change":
             a, b = local.chunk(2)
             local = self.temporal(torch.cat([(a-b).abs(), (a+b)*.5], dim=1))
+            if align is not None:
+                local = local + align(a, b)
         # Broadcast a single shared image across different category queries.
         grid = local.shape[-2:]
         guide = resize(self.global_map(global_map), grid) + resize(self.query(decoded), grid)
@@ -58,6 +60,66 @@ class NativeFusion(nn.Module):
             h, w = native.shape[-2:]
             residual = F.pixel_shuffle(z, 2)[..., :h, :w]
         return (residual, features) if return_features else residual
+
+
+class TemporalAlign(nn.Module):
+    """Bidirectional correspondence at native stride 4, retaining the original unaligned signal."""
+    def __init__(self):
+        super().__init__()
+        self.project = nn.Conv2d(24, 8, 1, bias=False)
+        self.mix = block(17)
+        self.delta = nn.Conv2d(24, 24, 1)
+        nn.init.zeros_(self.delta.weight)
+        nn.init.zeros_(self.delta.bias)
+
+    @staticmethod
+    def match(q):
+        n, c, h, w = q.shape
+        other = F.unfold(q.flip(0), 3, padding=1).view(n, c, 9, h, w)
+        valid = F.unfold(q.new_ones(1, 1, h, w), 3, padding=1).view(1, 9, h, w).bool()
+        similarity = (q.unsqueeze(2) * other).sum(1)
+        weight = (similarity*10).masked_fill(~valid, -torch.inf).softmax(1)
+        aligned = (weight[:, None] * other).sum(2)
+        return (q-aligned).abs().mean(0, keepdim=True), weight[:, 4:5].mean(0, keepdim=True)
+
+    def forward(self, a, b):
+        source = F.avg_pool2d(torch.cat((a, b)), 2, ceil_mode=True)
+        q = F.normalize(self.project(source), dim=1, eps=1e-5)
+        diff, center = self.match(q)
+        raw = (q[:1] - q[1:]).abs()
+        delta = self.delta(self.mix(torch.cat((raw, diff, center), 1)))
+        return resize(delta, a.shape[-2:])
+
+
+class ContourRefine(nn.Module):
+    """Predict a boundary and a gated pixel correction from instruction-conditioned features."""
+    def __init__(self):
+        super().__init__()
+        self.encode = nn.Sequential(block(49), block(24))
+        self.edge = nn.Conv2d(24, 4, 1)
+        self.delta = nn.Conv2d(24, 4, 1)
+        nn.init.zeros_(self.delta.weight)
+        nn.init.zeros_(self.delta.bias)
+
+    def forward(self, features, logits):
+        h, w = logits.shape[-2:]
+        high = features - F.avg_pool2d(features, 3, 1, 1, count_include_pad=False)
+        coarse = resize(logits.detach().sigmoid(), features.shape[-2:])
+        hidden = self.encode(torch.cat((features, high, coarse), 1))
+        edge = F.pixel_shuffle(self.edge(hidden), 2)[..., :h, :w]
+        correction = F.pixel_shuffle(self.delta(hidden), 2)[..., :h, :w]
+        return logits + edge.sigmoid()*correction, edge
+
+
+def contour_loss(logits, target):
+    """Balance thin contours without treating image borders or ignored pixels as transitions."""
+    valid = target >= 0
+    gold = boundaries(target[0, 0] > 0, valid[0, 0])[None, None].float()
+    weight = (valid.sum() / gold.sum().clamp_min(1)).clamp(1, 12)
+    bce = F.binary_cross_entropy_with_logits(logits, gold, reduction="none", pos_weight=weight)
+    probability = logits.sigmoid()*valid
+    dice = 1 - (2*(probability*gold).sum()+1)/(probability.sum()+gold.sum()+1)
+    return (bce*valid).sum()/valid.sum().clamp_min(1) + dice*(gold.sum() > 0)
 
 
 class AdaptiveFusion(nn.Module):

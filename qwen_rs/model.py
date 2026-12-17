@@ -6,7 +6,8 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
-from .native import AdaptiveFusion, NativeFusion, SmallHead, focus_loss, resize
+from .native import (AdaptiveFusion, ContourRefine, NativeFusion, SmallHead, TemporalAlign,
+                     contour_loss, focus_loss, resize)
 
 TASKS = ("segment", "change", "detect")
 
@@ -148,6 +149,8 @@ class Interpreter(nn.Module):
         self.native_fusion = NativeFusion() if backbone.native_fusion else None
         self.adaptive_fusion = AdaptiveFusion(d) if backbone.adaptive_fusion else None
         self.small_head = SmallHead() if backbone.small_head else None
+        self.contour_refine = ContourRefine() if backbone.contour_refine else None
+        self.temporal_align = TemporalAlign() if backbone.temporal_align else None
 
     def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None):
         if not 1 <= len(images) <= 2:
@@ -182,14 +185,16 @@ class Interpreter(nn.Module):
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
         head = self.heads[name]
         small = None
+        contour = None
         if self.native_fusion is None:
             out = head(x)
         else:
             decoded = head[:-1](x)
             out = head[-1](decoded)
             specialist = name == "detect" and self.small_head is not None
-            need_features = specialist or self.adaptive_fusion is not None
-            args = (native, x, decoded, name, need_features)
+            refine = self.contour_refine is not None and name == "segment"
+            need_features = specialist or self.adaptive_fusion is not None or refine
+            args = (native, x, decoded, name, need_features, self.temporal_align)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:
@@ -202,6 +207,8 @@ class Interpreter(nn.Module):
             else:
                 residual = local
             out = resize(out, residual.shape[-2:]) + residual
+            if refine:
+                out, contour = self.contour_refine(features, out)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
@@ -213,6 +220,10 @@ class Interpreter(nn.Module):
             result["small"] = small[:1]
             if paired_prompt is not None:
                 result["paired"]["small"] = small[1:]
+        if contour is not None:
+            result["contour"] = contour[:1]
+            if paired_prompt is not None:
+                result["paired"]["contour"] = contour[1:]
         return result
 
     @staticmethod
@@ -237,6 +248,8 @@ class Interpreter(nn.Module):
                                 pos_weight=pos_weight)
             if focus_weight:
                 spatial = spatial + focus_weight * focus_loss(z, target, name)
+            if "contour" in pred:
+                spatial = spatial + .15 * contour_loss(pred["contour"], target)
             if name == "change" and presence_weight:
                 has_change = (target > 0).any().float().reshape(1)
                 spatial = spatial + presence_weight * F.binary_cross_entropy_with_logits(

@@ -14,9 +14,11 @@ ACTIVE = ("replay", "adaptive")
 HISTORY = ("equal", "deep", "native", "focus", "half", "fresh")
 LABELS = {"equal": "全局基准", "deep": "视觉八层", "native": "原图融合", "focus": "局部加权",
           "half": "上轮混合", "fresh": "上轮全替换", "replay": "扩量原结构", "adaptive": "指令自适应",
-          "before": "扩充前", "fixed": "补充 · 固定尺寸", "mixed": "补充 · 混合尺寸"}
+          "before": "扩充前", "fixed": "补充 · 固定尺寸", "mixed": "补充 · 混合尺寸",
+          "contour": "分割边界细化", "align": "局部时相匹配"}
 STAGES = dict(waiting="等待启动", train="联合训练", scenes="新场景验证", pilot="子集验证",
-              legacy="原三任务验证", change="全量变化验证", queries="同图换指令", complete="已完成")
+              legacy="原三任务验证", change="全量变化验证", queries="同图换指令", stress="错位与小区域验证",
+              complete="已完成")
 
 
 def progress(root, name, budget=3245):

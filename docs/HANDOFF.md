@@ -2,6 +2,10 @@
 
 更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 晚间分割和变化研究
+
+用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。已提交等待队列，固定与混合尺寸实验成功发布后继续 contour、align，使用相同 fixed 训练清单与预算。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
+
 ## 十类补充样本
 
 已核对[十类补充样本与多尺寸对照](OBJECTS.md)。服务器队列 `scripts/queue_objects.sh` 在上一轮评测和私有判读包完成后部署已核验的代码并自动开跑。先查队列进程与 `logs/objects-queue.log`，等待期间日志可能为空。部署后查 `bash work/scripts/run_objects.sh status`、`logs/objects-v1.log` 和 `logs/objects-dashboard.log`。不要重复启动。两组从 adaptive 的同一检查点继续，使用同一清单。保留冻结的私有回放位置和测试划分。新判读只在新轮次中处理。只有通过完整评测校验才发布结果。

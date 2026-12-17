@@ -71,7 +71,7 @@ details{font-size:13px;color:var(--light);margin:12px 0}summary{cursor:pointer}
 <div id="caseInfo"></div></div>
 <div class="flex" id="switches">
 <div class="tools">
-<select id="mode" aria-label="图层"><option value="overlay">叠加结果</option><option value="raw">独立掩膜</option><option value="error">漏检与误报</option><option value="all">地类全图</option></select>
+<select id="mode" aria-label="图层"><option value="overlay">叠加结果</option><option value="raw">独立掩膜</option><option value="error">标注与预测差异</option><option value="all">地类全图</option></select>
 <button id="phase">切换时相</button>
 <label>透明度<input id="alpha" type="range" min="5" max="100" value="60"></label>
 <select id="zoom" aria-label="联动缩放"><option value="1">全图</option><option value="2">2 倍</option><option value="4">4 倍</option><option value="8">8 倍</option></select>
@@ -85,6 +85,10 @@ details{font-size:13px;color:var(--light);margin:12px 0}summary{cursor:pointer}
 <div class="tools" id="grades"></div><div id="flags"></div></fieldset>
 <fieldset><legend>② 两份预测哪份更好</legend>
 <div class="tools" id="votes"></div>
+<div id="cd-context" hidden>
+<p>目前以建设用地标注为主。差异模式中红色表示预测超出标注，可能存在未标出的林、草、耕地或水体变化。确认遗漏时可勾选「漏标」。点下面的地类可在备注中标记，重复点击取消。</p>
+<div class="flex" id="cd-types"></div>
+</div>
 <textarea id="note" aria-label="判读说明" maxlength="1000" placeholder="可选，记录需要复核的地物、误判位置或原因"></textarea>
 </fieldset></div>
 <div id="foot" class="flex"><span id="status" role="status"></span><div class="tools"><button id="skip">下一个未判读</button><button id="advance" class="primary">记录并下一条</button></div></div>
@@ -224,12 +228,24 @@ if(active)toggleBtns('votes',votes,v=>{
  update({prefs:next});
 });else $('votes').textContent='等待模型评测。现在可以先判断样本和标注质量。';
 $('note').oninput=()=>update({note:$('note').value});
+for (const name of ['建设用地','林地','草地','耕地','水体','季节差异','配准偏移','确认未变化','其他变化']){
+ const b=document.createElement('button');b.type='button';b.textContent=name;
+ b.onclick=()=>{
+  if(item.task!=='change')return;
+  const text=$('note').value,tag='【'+name+'】',next=text.includes(tag)?text.replaceAll(tag,''):tag+text;
+  if(next.length>1000){status('备注已达到长度限制。',true);return;}
+  $('note').value=next;update({note:next});
+ };
+ $('cd-types').appendChild(b);
+}
 function paintForm(){
  const r=currentRecord();markBtn('grades',r.grade);
  for(const el of $('flags').querySelectorAll('input'))el.checked=(r.tags||[]).includes(el.value);
  const [a,b]=compare();
  if(active)markBtn('votes',choice((r.prefs||[]).find(x=>samePair(x,a,b)),a));
  if($('note').value!==(r.note||''))$('note').value=r.note||'';
+ $('cd-context').hidden=item.task!=='change';
+ for(const b of $('cd-types').children)b.setAttribute('aria-pressed',String((r.note||'').includes('【'+b.textContent+'】')));
  $('warning').textContent=(item.split==='val'?'验证集只用于分析，不进入训练。':'训练样本的判读需复核后再应用。')+(r.unblinded?'　此样本已显示过模型名。':'')+(!storage?'　当前浏览器不支持持久保存。':'');
 }
 function filter(preferred=null){
@@ -264,7 +280,7 @@ document.addEventListener('keydown',e=>{
 function openItem(row){
  item=row;$('jump').value=row.key;state.current=row.key;when=row.task==='change'?1:0;
  if(!blind&&active&&!only)state.records[row.key]={...currentRecord(),unblinded:true,modified:Date.now()};
- $('badge').textContent=title[row.task]+' · '+row.band;
+ $('badge').textContent=title[row.task]+' · '+(row.band==='无变化'?'无变化标注':row.band);
  $('prompt').textContent=row.prompt;
  $('caseInfo').textContent=(row.split==='train'?'训练':'验证')+'　'+row.size.join(' × ')+'　#'+row.key.slice(0,10);
  const pair=rows.find(r=>r.key!==row.key&&r.images[0]===row.images[0]&&r.split===row.split&&r.task===row.task);
@@ -357,7 +373,7 @@ function summary(result){
  const {tp,fp,fn}=result;
  if(item.task==='detect')return '命中 '+tp+'　多报 '+fp+'　漏检 '+fn;
  if(!tp&&!fp&&!fn)return '标注与预测均为空';
- return 'IoU '+(100*tp/(tp+fp+fn)).toFixed(1)+'% · 多报 '+fp+' / 漏检 '+fn+' 像素';
+ return 'IoU '+(100*tp/(tp+fp+fn)).toFixed(1)+'% · 标注外 '+fp+' / 标注未命中 '+fn+' 像素';
 }
 function render(){
  const token=++epoch;
@@ -395,7 +411,7 @@ async function draw(token){
  paint(gold,truth,null,mode,all);
  preds.forEach((pred,i)=>{if(pred)paint(overlays[i],truth,pred,mode,null);});
  const guide=mode==='all'?item.present.map(k=>[colors[k],data.labels[k]]):mode==='error'?
- [['#00f5ba','标注 / 命中'],['#ff5267','多报'],['#ffd03b','漏检']]:mode==='raw'?
+ [['#00f5ba','标注 / 命中'],['#ff5267','仅预测'],['#ffd03b','仅标注']]:mode==='raw'?
  [['#ffffff','前景'],['#000000','背景']]:[['#00f5ba','标注'],['#49c6ff','预测']];
  if(item.classes)guide.push(['#7f9198','忽略区']);legend(guide);
 }

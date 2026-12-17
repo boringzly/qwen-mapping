@@ -19,13 +19,14 @@ ROOT = Path("runs/objects-v1")
 PARENT = PREVIOUS/"adaptive"
 INIT = "e71a628447f58a53b528a1529f71a1b148e313bf480ee69fb4199fd862b7e11f"
 ARMS = ("fixed", "mixed")
+MASK_ARMS = {"contour": "--contour-refine", "align": "--temporal-align"}
 PROBES = {"new768": (768, False), "new512": (512, False), "wording": (768, True)}
 DIGEST = "f0d8655250a2c6f43288a77d86f2001de8a9ca16c65ce20fd52364d0f7060c3a"
 VALID = "34a7930388a5379f6c6b5c68c87ff0085154185ca9a54c0918b202d5f3dfe257"
 PAIRS, UNITS = 826, 12536
 
 def arguments(name, resume=None):
-    require(name in ARMS, "Unknown arm")
+    require(name in (*ARMS, *MASK_ARMS), "Unknown arm")
     args = base_args("adaptive", resume)
     if not resume:
         args[args.index("--init-from")+1] = str(PARENT/"final")
@@ -33,6 +34,8 @@ def arguments(name, resume=None):
     args[args.index("--data")+1] = str(DATA)
     if name == "mixed":
         args.extend(("--train-sizes", "512", "640", "768"))
+    if name in MASK_ARMS:
+        args.append(MASK_ARMS[name])
     return args
 
 
@@ -89,8 +92,19 @@ def train(name):
     info = check_weights("equal", folder=folder, native=True, pairs=PAIRS, units=UNITS)
     config = parse(folder/"final/rs.json")
     require(config.get("train_sizes", []) == ([512, 640, 768] if name == "mixed" else []), "Wrong scales")
-    require(config["tuning"]["adaptive_fusion"] and config["tuning"]["small_head"]
-            and info["parameters"] == 52269550, "Wrong model architecture")
+    require(config["tuning"]["adaptive_fusion"] and config["tuning"]["small_head"], "Wrong model architecture")
+    extra = 0
+    for arm, flag in MASK_ARMS.items():
+        key = flag[2:].replace("-", "_")
+        require(config["tuning"].get(key, False) == (name == arm), "Incorrect mask branch")
+        if name == arm:
+            from safetensors.torch import load_file
+            from qwen_rs.native import ContourRefine, TemporalAlign
+            module = ContourRefine() if arm == "contour" else TemporalAlign()
+            extra = sum(p.numel() for p in module.parameters())
+            state = load_file(str(folder/"final/rs.safetensors"))
+            require(bool(torch.count_nonzero(state[key+".delta.weight"])), "Inactive mask branch")
+    require(info["parameters"] == 52269550 + extra, "Wrong parameter count")
     atomic(folder/"checked.json", json.dumps(info))
     print(name, info, flush=True)
 
@@ -159,7 +173,7 @@ def novel(name):
 
 
 def run(name, phase):
-    require(name in ARMS or (name, phase) == ("before", "new"), "Invalid stage")
+    require(name in (*ARMS, *MASK_ARMS) or (name, phase) == ("before", "new"), "Invalid stage")
     if phase == "train":
         train(name)
     elif phase == "new":
@@ -183,7 +197,7 @@ def run(name, phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", choices=(*ARMS, "before", "verify"))
+    parser.add_argument("name", choices=(*ARMS, *MASK_ARMS, "before", "verify"))
     parser.add_argument("phase", nargs="?", choices=("train", "new", "scenes", *PHASES, "queries"))
     args = parser.parse_args()
     ROOT.mkdir(parents=True, exist_ok=True)

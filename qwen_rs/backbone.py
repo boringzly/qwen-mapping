@@ -28,8 +28,12 @@ class Tuning:
     native_fusion: bool = False
     adaptive_fusion: bool = False
     small_head: bool = False
+    contour_refine: bool = False
+    temporal_align: bool = False
 
     def __post_init__(self):
+        if (self.contour_refine or self.temporal_align) and not self.native_fusion:
+            raise ValueError("Contour and temporal refinement require native RGB features")
         if (self.adaptive_fusion or self.small_head) and not self.native_fusion:
             raise ValueError("Adaptive fusion and the small-object head require native RGB features")
 
@@ -126,6 +130,8 @@ class Backbone(nn.Module):
         self.native_fusion = tune.native_fusion
         self.adaptive_fusion = tune.adaptive_fusion
         self.small_head = tune.small_head
+        self.contour_refine = tune.contour_refine
+        self.temporal_align = tune.temporal_align
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:

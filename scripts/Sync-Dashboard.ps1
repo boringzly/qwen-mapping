@@ -26,7 +26,9 @@ do {
 </section>
 '@
             $page = $page.Replace("default-src 'none';","default-src 'none'; frame-src 'self' file:;")
-            $page = $page.Replace('<!--PRIVATE_REVIEW-->', $section)
+            $scope = '<p class="small">变化标注以建设用地为主，林、草、耕地、水体样本较少。空标注图中的预测是待核实的差异。判读变化时可直接在备注区选地类。</p>'
+            $page = $page.Replace('<!--PRIVATE_REVIEW-->', $scope + $section)
+            $page = $page.Replace('负图误报面积 ↓','空标注图预测占比 ↓').Replace('误报面积汇总 12,603 对无变化图幅，越低越好。','12,603 对空标注图的预测面积按像素汇总，标注外的变化有待复核。')
             $page = $page.Replace('<!--PRIVATE_LINK-->','<a style="color:#a0ead7" href="#private-review">影像判读</a>')
             $page = $page.Replace('本页离线可用，无外部请求。用浏览器打印可保存 PDF。仅展示指标，不含训练影像、标注、私有路径或逐样本记录。','私有离线版含影像和真值，请勿公开。训练期间刷新可获取最近的本机快照。')
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))

@@ -35,6 +35,8 @@ def cli():
     t.add_argument("--native-fusion", action="store_true", help="Fuse original RGB details with Qwen context")
     t.add_argument("--adaptive-fusion", action="store_true", help="Weight native detail by prompt and location")
     t.add_argument("--small-head", action="store_true", help="Add a stride-two head for small objects")
+    t.add_argument("--contour-refine", action="store_true", help="Supervise and refine native segmentation boundaries")
+    t.add_argument("--temporal-align", action="store_true", help="Use bidirectional local correspondence at stride 4")
     t.add_argument("--native-lr", type=float, help="Learning rate for new local branch (defaults to --lr)")
     t.add_argument("--focus-weight", type=float, default=0., help="Extra spatial supervision for small and boundary pixels")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
@@ -87,8 +89,9 @@ def cli():
             p.error("--vision-lr requires --vision-layers")
         if a.vision_lr is None:
             a.vision_lr = a.lr * .05
-        if (a.native_lr is not None or a.adaptive_fusion or a.small_head) and not a.native_fusion:
-            p.error("--native-lr, --adaptive-fusion and --small-head require --native-fusion")
+        if (a.native_lr is not None or a.adaptive_fusion or a.small_head or a.contour_refine
+                or a.temporal_align) and not a.native_fusion:
+            p.error("Native branch options require --native-fusion")
         if a.native_lr is None:
             a.native_lr = a.lr
         if not math.isfinite(a.native_lr) or a.native_lr <= 0 or not math.isfinite(a.focus_weight) or a.focus_weight < 0:

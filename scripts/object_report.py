@@ -13,10 +13,10 @@ MODELS = ("before", *ARMS)
 PROTOCOL = {"new768": "长边 768", "new512": "长边 512", "wording": "长边 768 改写指令"}
 
 
-def new_results(done):
+def new_results(done, models=MODELS):
     population = None
     records = {}
-    for name in MODELS:
+    for name in models:
         folder = PARENT if name == "before" else ROOT/name
         if not (folder/"checked.json").is_file():
             require(not done, "Missing checkpoint")
