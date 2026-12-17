@@ -48,6 +48,7 @@ class TrainerTest(unittest.TestCase):
                        "--multiscale", "--pair-queries", "--pair-weight", ".25",
                        "--local-match", "--detail-gate", "--presence-weight", ".15",
                        "--native-fusion", "--native-lr", ".0004", "--focus-weight", ".25",
+                       "--adaptive-fusion", "--small-head",
                        "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
@@ -66,7 +67,8 @@ class TrainerTest(unittest.TestCase):
             self.assertTrue((root/"run2"/"checkpoint-6"/"trainer_state.json").exists())
             for part in ["heads.segment.", "heads.change.", "heads.detect.", "router.",
                          "layers.1.mlp.experts.", "v_proj.up.weight", "visual.blocks.1.", "pyramid.gate",
-                         "local_match.delta.", "detail_gate.out.", "presence.score.", "native_fusion.stem."]:
+                         "local_match.delta.", "detail_gate.out.", "presence.score.", "native_fusion.stem.",
+                         "adaptive_fusion.instruction.", "small_head.refine."]:
                 self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items() if part in k), part)
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "visual.blocks.0." in k))

@@ -67,12 +67,12 @@ def verify():
         print(name, "verified", len(diff), "substitutions", flush=True)
 
 
-def scene_eval(name):
+def scene_eval(name, *, run_root=None):
     import torch
     from qwen_rs.data import Instructions
     from qwen_rs.runtime import evaluate as score, open_checkpoint
-    folder = FOLDERS[name]
-    dest = ROOT/name/"scenes"
+    folder = FOLDERS[name] if run_root is None else run_root/name
+    dest = (run_root or ROOT)/name/"scenes"
     check_val(DATA/"half", HASHES["val"])
     model_hash = checksum(folder/"final/rs.safetensors")
     require(model_hash == parse(folder/"checked.json")["sha256"], "Unverified weights")

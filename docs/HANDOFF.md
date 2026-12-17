@@ -2,6 +2,10 @@
 
 更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 自适应局部融合实验
+
+[4B 指令门控和小框实验](ADAPTIVE.md)沿用 half 作为两组起点。已冻结 `data/adaptive-v1`。优先执行 `bash work/scripts/run_adaptive.sh status`。原工作区的默认状态命令已包含这一项。检查 `logs/adaptive-v1.log`、两组的状态和 `work/runs/adaptive-v1/complete`，任务已提交，运行中或已完成时不要重复启动。保持原组 half、fresh 和 native 及原始验证集。
+
 ## 新整景分割实验
 
 2026 年 12 月 17 日补充的[整景分割数据](SCENES.md)已清点为 186 对。按用户确认的蓝绿红近红外顺序读取。两组训练、六组新场景评测、两组原三份评测、同图复查和关闭局部修正测试均已完成，不要重启。见[完整对照](SCENE_RESULTS.md)。使用 `bash work/scripts/run_scenes.sh status` 核对服务器，`work/runs/seg-scenes-v1/` 下有 `controls.complete`、`train.complete`、`RESULTS.md`、`4B-scenes.html`。本机已同步 `runs/seg-scenes-v1/{half,fresh}/final`、对照表和汇总指标。

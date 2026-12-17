@@ -79,6 +79,9 @@ class SpatialTrainer(Trainer):
         split_vision_groups(optimizer, self.model, self.settings["vision_lr"])
         if self.model.native_fusion is not None:
             split_groups(optimizer, self.model.native_fusion, self.settings["native_lr"])
+            for branch in (self.model.adaptive_fusion, self.model.small_head):
+                if branch is not None:
+                    split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
             print("Optimizer groups (lr, decay, parameters):",
                   [(g["lr"], g["weight_decay"], sum(p.numel() for p in g["params"]))
@@ -138,7 +141,7 @@ class SpatialTrainer(Trainer):
         meta = json.loads((path/"rs.json").read_text(encoding="utf8"))
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
-        for name in ("local_match", "detail_gate", "presence", "native_fusion"):
+        for name in ("local_match", "detail_gate", "presence", "native_fusion", "adaptive_fusion", "small_head"):
             meta["tuning"].setdefault(name, False)
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
@@ -168,7 +171,7 @@ def train(a):
     set_seed(a.seed)
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale,
                     local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
-                    native_fusion=a.native_fusion)
+                    native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head)
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)

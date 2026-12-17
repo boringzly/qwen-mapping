@@ -67,21 +67,31 @@ def loss(output, boxes, size, iou_weight=0., center_weight=1., focus_weight=0.):
     return total / pos.sum().clamp_min(1)
 
 
-@torch.no_grad()
-def decode(output, size, threshold=.3, nms_iou=.5, limit=300):
+def candidates(output, size, threshold, small_only=False):
     width, height = size
     _, _, h, w = output.shape
     heat = output[0, :1].sigmoid()
     peak = (heat == F.max_pool2d(heat, 3, stride=1, padding=1)) & (heat >= threshold)
     y, x = torch.where(peak[0])
-    if not len(x):
-        return []
     score = heat[0, y, x]
     dx, dy, bw, bh = output[0, 1:, y, x].sigmoid()
     cx, cy = (x+dx)/w, (y+dy)/h
     boxes = torch.stack((cx-bw/2, cy-bh/2, cx+bw/2, cy+bh/2), dim=1).clamp(0, 1)
     boxes *= boxes.new_tensor([width, height, width, height])
-    valid = (boxes[:, 2:] > boxes[:, :2]).all(-1)
-    boxes, score = boxes[valid], score[valid]
+    extents = boxes[:, 2:] - boxes[:, :2]
+    valid = (extents > 0).all(-1)
+    if small_only:
+        valid &= extents.prod(-1) <= 32**2
+    return boxes[valid], score[valid]
+
+
+@torch.no_grad()
+def decode(output, size, threshold=.3, nms_iou=.5, limit=300, *, small=None):
+    boxes, score = candidates(output, size, threshold)
+    if small is not None:
+        extra, confidence = candidates(small, size, threshold, small_only=True)
+        boxes, score = torch.cat((boxes, extra)), torch.cat((score, confidence))
+    if len(score) == 0:
+        return []
     keep = nms(boxes, score, nms_iou)[:limit]
     return [{"xyxy": b, "score": s} for b, s in zip(boxes[keep].tolist(), score[keep].tolist())]

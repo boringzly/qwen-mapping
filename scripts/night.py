@@ -52,14 +52,14 @@ def train_args(name, resume=None):
             "--epochs", "1", "--out", str(OUT/name), *FLAGS[name]]
 
 
-def check_weights(name, *, folder=None, native=False):
+def check_weights(name, *, folder=None, native=False, pairs=800, units=5200):
     import torch
     from safetensors.torch import load_file
     folder = folder or OUT/name
     meta = parse(folder/"final/rs.json")
     tune = meta["tuning"]
-    require(not meta["smoke"] and meta["size"] == 768 and meta["pairs"] == 800
-            and meta["train_units"] == 5200 and meta["seed"] == 42, "Unexpected training budget")
+    require(not meta["smoke"] and meta["size"] == 768 and meta["pairs"] == pairs
+            and meta["train_units"] == units and meta["seed"] == 42, "Unexpected training budget")
     require(tune["vision_layers"] == (8 if name == "deep" else 4) and tune["multiscale"]
             and tune.get("native_fusion", False) == native
             and tune["local_match"] == ("--local-match" in FLAGS[name])
@@ -67,7 +67,7 @@ def check_weights(name, *, folder=None, native=False):
             and tune["presence"] == ("--presence-weight" in FLAGS[name]), "Model flags changed")
     path = folder/"final/rs.safetensors"
     sha = checksum(path)
-    require(sha == checksum(folder/"checkpoint-1300/rs.safetensors"), "Not the last checkpoint")
+    require(sha == checksum(folder/f"checkpoint-{units//4}/rs.safetensors"), "Not the last checkpoint")
     weights = load_file(str(path))
     require(all(torch.isfinite(t).all().item() for t in weights.values()), "Non-finite weights")
     if native:
@@ -152,8 +152,8 @@ def invoke(log, args, timeout):
                        stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
 
 
-def train_run(folder, digest, arguments):
-    provenance = dict(args=arguments(None), init=BASE_HASH, train=digest)
+def train_run(folder, digest, arguments, *, init_hash=BASE_HASH):
+    provenance = dict(args=arguments(None), init=init_hash, train=digest)
     record = folder.with_suffix(".plan.json")
     if record.exists():
         require(parse(record) == provenance, "Training plan changed")

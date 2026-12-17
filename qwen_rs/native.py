@@ -40,7 +40,7 @@ class NativeFusion(nn.Module):
         fine = self.stem(F.pad(rgb, (0, w % 2, 0, h % 2), mode="replicate"))
         return fine + resize(self.context(fine), fine.shape[-2:])
 
-    def forward(self, native, global_map, decoded, task):
+    def forward(self, native, global_map, decoded, task, return_features=False):
         local = self.local_features(native)
         if task == "change":
             a, b = local.chunk(2)
@@ -49,12 +49,54 @@ class NativeFusion(nn.Module):
         grid = local.shape[-2:]
         guide = resize(self.global_map(global_map), grid) + resize(self.query(decoded), grid)
         guided = local * (1 + self.gate(guide).tanh())
-        z = self.readout[task](self.mix(torch.cat([guided, guide], dim=1)))
+        features = self.mix(torch.cat([guided, guide], dim=1))
+        z = self.readout[task](features)
         if task == "detect":
             # Preserve heatmap cell offsets and normalized extents of old checkpoints.
-            return resize(z, decoded.shape[-2:])
-        h, w = native.shape[-2:]
-        return F.pixel_shuffle(z, 2)[..., :h, :w]
+            residual = resize(z, decoded.shape[-2:])
+        else:
+            h, w = native.shape[-2:]
+            residual = F.pixel_shuffle(z, 2)[..., :h, :w]
+        return (residual, features) if return_features else residual
+
+
+class AdaptiveFusion(nn.Module):
+    """A dynamic 1x1 filter for each instruction plus a spatial term for each task."""
+    def __init__(self, width):
+        super().__init__()
+        self.instruction = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, 48), nn.GELU(),
+                                         nn.Linear(48, 25))
+        self.spatial = nn.ModuleDict({k: nn.Conv2d(25, 1, 1) for k in ("segment", "change", "detect")})
+        for layer in [self.instruction[-1], *self.spatial.values()]:
+            nn.init.zeros_(layer.weight)
+            nn.init.zeros_(layer.bias)
+
+    def forward(self, features, language, global_logits, task):
+        # Compute at local stride, before reading any labels. Zero logits preserve the previous sum.
+        weights = self.instruction(language)[:, :, None, None]
+        query = (features * weights[:, :24]).sum(1, keepdim=True) / (24 ** .5) + weights[:, 24:]
+        confidence = resize(global_logits[:, :1], features.shape[-2:]).sigmoid()
+        spatial = self.spatial[task](torch.cat((features, confidence), 1))
+        return 2 * (query + spatial).sigmoid()
+
+
+class SmallHead(nn.Module):
+    """Predict centers and extents on the original stride-2 grid, with a detached coarse prior."""
+    def __init__(self):
+        super().__init__()
+        self.refine = nn.Sequential(block(29), block(24), nn.Conv2d(24, 5, 1))
+        nn.init.zeros_(self.refine[-1].weight)
+        nn.init.zeros_(self.refine[-1].bias)
+
+    def forward(self, features, coarse, size):
+        h, w = size
+        prior = resize(coarse.detach(), features.shape[-2:])
+        area = prior[:, 3:].sigmoid().prod(1, keepdim=True) * (h*w)
+        heat = prior[:, :1] - 1.0 - 2 * (area / 1024).clamp_min(1).log()
+        # Offsets are cell-relative, so never interpolate them as a new target.
+        extents = prior[:, 3:].clamp(-8, -1)
+        init = torch.cat((heat, torch.zeros_like(extents), extents), 1)
+        return init + self.refine(torch.cat((features, prior.tanh()), 1))
 
 
 def focus_loss(logits, target, task):

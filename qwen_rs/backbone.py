@@ -26,6 +26,12 @@ class Tuning:
     detail_gate: bool = False
     presence: bool = False
     native_fusion: bool = False
+    adaptive_fusion: bool = False
+    small_head: bool = False
+
+    def __post_init__(self):
+        if (self.adaptive_fusion or self.small_head) and not self.native_fusion:
+            raise ValueError("Adaptive fusion and the small-object head require native RGB features")
 
 
 class LoRALinear(nn.Module):
@@ -118,6 +124,8 @@ class Backbone(nn.Module):
         self.detail_gate = tune.detail_gate
         self.presence = tune.presence
         self.native_fusion = tune.native_fusion
+        self.adaptive_fusion = tune.adaptive_fusion
+        self.small_head = tune.small_head
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:

@@ -6,7 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
-from .native import NativeFusion, focus_loss, resize
+from .native import AdaptiveFusion, NativeFusion, SmallHead, focus_loss, resize
 
 TASKS = ("segment", "change", "detect")
 
@@ -146,6 +146,8 @@ class Interpreter(nn.Module):
         self.detail_gate = DetailGate() if backbone.detail_gate else None
         self.presence = Presence() if backbone.presence else None
         self.native_fusion = NativeFusion() if backbone.native_fusion else None
+        self.adaptive_fusion = AdaptiveFusion(d) if backbone.adaptive_fusion else None
+        self.small_head = SmallHead() if backbone.small_head else None
 
     def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None):
         if not 1 <= len(images) <= 2:
@@ -179,21 +181,38 @@ class Interpreter(nn.Module):
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
         head = self.heads[name]
+        small = None
         if self.native_fusion is None:
             out = head(x)
         else:
             decoded = head[:-1](x)
             out = head[-1](decoded)
+            specialist = name == "detect" and self.small_head is not None
+            need_features = specialist or self.adaptive_fusion is not None
+            args = (native, x, decoded, name, need_features)
             if self.training and torch.is_grad_enabled():
-                residual = checkpoint(self.native_fusion, native, x, decoded, name, use_reentrant=False)
+                local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:
-                residual = self.native_fusion(native, x, decoded, name)
+                local = self.native_fusion(*args)
+            if need_features:
+                residual, features = local
+                if self.adaptive_fusion is not None:
+                    gate = self.adaptive_fusion(features, language, out, name)
+                    residual = residual * resize(gate, residual.shape[-2:])
+            else:
+                residual = local
             out = resize(out, residual.shape[-2:]) + residual
+            if specialist:
+                small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
         if name == "change" and self.presence is not None:
             result["presence"] = self.presence(x)
         if paired_prompt is not None:
             result["paired"] = {"task": name, "route": logits[1:], "output": out[1:]}
+        if small is not None:
+            result["small"] = small[:1]
+            if paired_prompt is not None:
+                result["paired"]["small"] = small[1:]
         return result
 
     @staticmethod
@@ -206,6 +225,9 @@ class Interpreter(nn.Module):
         routing = F.cross_entropy(pred["route"], label)
         if name == "detect":
             spatial = detection.loss(z, target, size, iou_weight, center_weight, focus_weight)
+            if "small" in pred:
+                boxes = [b for b in target if (b[2]-b[0])*(b[3]-b[1]) <= 32**2]
+                spatial = spatial + .35 * detection.loss(pred["small"], boxes, size, iou_weight, center_weight)
         else:
             z = F.interpolate(z, size[::-1], mode="bilinear", align_corners=False)
             target = target.to(z.device)
@@ -228,5 +250,5 @@ def decode(pred, size, threshold=.3):
         raise ValueError("The instruction and image count disagree. Change detection requires "
                          "two aligned images. Segmentation and detection require one.")
     if pred["task"] == "detect":
-        return detection.decode(z, size, threshold)
+        return detection.decode(z, size, threshold, small=pred.get("small"))
     return F.interpolate(z, size[::-1], mode="bilinear", align_corners=False)[0, 0] >= 0

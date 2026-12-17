@@ -72,7 +72,8 @@ def warm_start(model, folder, settings):
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
     added = []
-    for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion"):
+    for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion",
+                "adaptive_fusion", "small_head"):
         if previous.get(key) and not current.get(key):
             raise ValueError(f"Warm start must keep the existing {key} module")
         if current.get(key) and not previous.get(key):
