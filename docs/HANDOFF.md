@@ -4,7 +4,7 @@
 
 ## 晚间分割和变化研究
 
-用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。用户优先关心一级大类。列举的七类是例子，不限定类别总数。以[大类分割](LAND.md)为准。旧七类排队任务在开跑前已替换，使用 `land-v2` 的可扩展分组，加入园地、裸地和硬化地表。大类验证目录为 `broad`、`reword`。十类实验完成后，两张卡分别运行 repeat → contour 和 diverse → align，每组均从 fixed 出发。居民地暂以房屋建筑近似。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
+用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。用户优先关心一级大类。列举的七类是例子，不限定类别总数。以[大类分割](LAND.md)为准。旧七类排队任务在开跑前已替换，使用 `land-v2` 的可扩展分组，加入园地、裸地和硬化地表。大类验证目录为 `broad`、`reword`。十类实验完成后，两张卡分别运行 repeat → contour 和 diverse → align，每组均从 fixed 出发。居民地暂以房屋建筑近似。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。本轮旧看板进程会在起点模型小前景错分时退出，支持保留路由错误的新版看板已安排自动接续，先查 `logs/masks-reporter.log` 和 `logs/masks-v1.log`。双卡空闲后另有同图换类和内部覆盖复测，检查 `logs/land-audit.log`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
 
 ## 十类补充样本
 

@@ -9,6 +9,7 @@ from scripts.night import atomic, checksum, parse, require
 from scripts.object_experiment import ROOT
 from scripts.land_experiment import TRIALS, UNITS, plan
 from scripts.land_scores import aggregate, land_tables
+from scripts.land_audit import summaries, tables
 from scripts.object_report import new_results, update as prior
 
 
@@ -50,7 +51,7 @@ def update():
     if done:
         require(all(x["done"] for x in progress_rows.values()), "Wait for both lanes")
     d.update(done=done, masks=dict(state=progress_rows, stress=stress, probes=probes,
-                                   budget=UNITS//4, land=aggregate(ARMS, done)))
+                                   budget=UNITS//4, land=aggregate(ARMS, done), audit=summaries(d["labels"])))
     return d
 
 
@@ -106,6 +107,7 @@ def report(d):
              "全部变化压力测试去掉边缘 8 像素，真实变化标签固定在第一期坐标。这里的子集与主评测不能合并。",
              table(["版本", "小前景数", "分割路由正确", "小前景 IoU", "复制图误报面积", "复制图平移误报面积", "小变化 IoU",
                     "小变化平移 IoU", "大变化 IoU", "大变化平移 IoU"], subset),
+             *(tables(d["masks"]["audit"]) if d["masks"].get("audit") else []),
              "## 增量 SHA-256",
              *[f'- {n}  `{parse(ROOT/n/"checked.json")["sha256"]}`' for n in ARMS]]
     return "\n\n".join(lines)+"\n"

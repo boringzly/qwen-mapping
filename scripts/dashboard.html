@@ -100,6 +100,11 @@ details p{margin:.6em 0}
 <details><summary>多分出来的像素主要落在哪些地类？</summary>
 <p class="small">原指令下，每行列出占多分像素最多的标注类别及占比。背景地类分布会影响这个比例。其他标注包括未合入这些大类的有效像素。</p>
 <div class="scroll" id="land-spill"></div></details>
+<details id="land-audit" hidden><summary>同一张图换个指令，掩膜会变吗？大类里漏掉了哪些地物？</summary>
+<p class="small">两类都存在的 300 张图上，对比正确配对和交换真值的平均 IoU。胜出表示正确配对分数更高。</p>
+<div class="scroll" id="land-switch"></div>
+<p class="small">查询大类时各细类的像素召回率。大类分得过宽也可能有高召回，请结合精确率看。空间组统计仅计细类至少 512 像素的图，组数少时谨慎解读。</p>
+<div class="scroll" id="land-fine"></div></details>
 <div id="mask-table" class="scroll"></div>
 <p class="small">小前景为分割标注占有效区域不超过 1% 的非空请求。分割路由错误按空掩膜计分。小变化为变化标注不超过 1% 的正图对。以下压力测试不计入主结果。</p>
 <div id="stress-table" class="scroll"></div>
@@ -289,6 +294,14 @@ if(d.masks){
   })])));
  }
  $('landMetric').onchange=landTable;landTable();
+ if(m.audit){
+  $('land-audit').hidden=false;
+  $('land-switch').innerHTML=table(['版本','匹配 IoU','交换 IoU','胜出 / 300','持平'],ids.map(k=>{
+   const a=m.audit.switch[k];return row([names[k],pct(a.matched),pct(a.swapped),a.wins,a.ties]);
+  }));
+  $('land-fine').innerHTML=table(['大类指令','原标注','空间组',...Object.values(names)],
+   m.audit.fine.map(r=>row([esc(r.parent),esc(r.child),r.groups,...ids.map(k=>pct(r.recall[k]))])));
+ }
  $('mask-table').innerHTML=table(['结构','可训练参数','整景 IoU','整景边界 F1','新增分割 IoU','新增边界 F1','全量变化 IoU','小变化 IoU','空标注预测占比'],ids.map(k=>{
   const r=d.rows.find(a=>a.id===k),v=m.probes[k]?.new768;
   return row([names[k],m.stress[k]?.params?.toLocaleString('zh-CN')||'—',...[r.scene,r.edge,v?.seg,v?.edge,r.cd,r.minor,r.falseArea].map(pct)]);

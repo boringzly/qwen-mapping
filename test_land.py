@@ -7,9 +7,18 @@ from scripts.land_data import CATEGORIES, KEYS, jobs, remap
 from scripts.land_experiment import arguments, check_broad, VALID
 from scripts.land_manifest import requests
 from scripts.land_scores import collapse, macro_interval
+from scripts.land_audit import pair_metrics
 
 
 class LandTest(unittest.TestCase):
+    def test_query_exchange_and_tied_empty_masks(self):
+        x = np.array([True, False])
+        y = ~x
+        empty = np.zeros_like(x)
+        self.assertEqual(pair_metrics((x, x), (y, y)), (1., 0.))
+        self.assertEqual(pair_metrics((y, x), (x, y)), (0., 1.))
+        self.assertEqual(pair_metrics((empty, x), (empty, y)), (0., 0.))
+
     def test_land_codes_preserve_ignored_and_exclude_other_land(self):
         raw = np.array([0, 1, 2, 3, 6, 7, 10, 12, 13, 14, 17, 18, 19, 20, 21, 23, 24, 25, 30, 255])
         self.assertEqual(remap(raw).tolist(), [0, 1, 1, 8, 8, 2, 2, 2, 2, 4, 4, 5, 6, 0, 10, 0, 7, 3, 0, 255])
