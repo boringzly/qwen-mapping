@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN" data-status="__STATE__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>遥感解译实验室 · 4B 评测</title>
+<style>
+:root{--ink:#152c39;--muted:#546b77;--line:#dbe4e5;--sea:#087a72;--aqua:#19a18f;--fog:#f1f5f5;--red:#ab4723}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fog);color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#102e3c;color:white;position:relative;overflow:hidden}
+.topo{position:absolute;right:0;top:0;width:min(62%,770px);height:100%;opacity:.4}
+main,.wrap{width:min(1200px,93%);margin:auto;position:relative}
+.wrap{padding:25px 0 30px}
+.flex{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.kicker{color:#93e2cf;letter-spacing:.14em;font-weight:650;font-size:12px}
+.sub{color:#bfd2da;margin:0;font-size:14px}
+h1{font-weight:650;font-size:clamp(24px,3vw,36px);letter-spacing:.02em;margin:14px 0 4px}
+h2{font-size:19px;letter-spacing:.01em;margin:0}
+p{margin:7px 0}
+.small,footer{color:var(--muted);font-size:13px}
+.box,.card{background:white;border:1px solid var(--line);border-radius:14px}
+.box{margin:18px 0;padding:20px 23px}
+#lanes{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+.lane b{font-size:15px}
+.badge{font-size:12px;color:#00665a;background:#e4f6f1;font-weight:600;padding:4px 9px;border-radius:6px}
+.track{height:6px;border-radius:5px;background:#e9efef;overflow:hidden;margin-top:12px}
+.track i{display:block;height:100%;background:var(--aqua)}
+#compare{margin:28px 0 13px}
+label{font-size:13px;color:var(--muted)}
+select,button{font:inherit;color:var(--ink);background:white;border:1px solid #c6d4d7;border-radius:8px;padding:7px 10px;cursor:pointer}
+select{margin:2px 0 2px 6px}
+button:hover,select:hover{border-color:var(--sea)}
+button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
+.card{padding:18px}
+.num{font-size:clamp(23px,2.25vw,32px);font-weight:640;letter-spacing:-.03em;margin:5px 0}
+.good{color:var(--sea)}
+.bad{color:var(--red)}
+.neutral{color:var(--muted)}
+.delta{white-space:nowrap;font-size:13px;font-weight:600}
+.scroll{overflow-x:auto;margin:10px 0 -4px}
+table{white-space:nowrap;border-collapse:collapse;width:100%;text-align:right;font-size:14px}
+td,th{border-bottom:1px solid #e8eeee;padding:11px 12px;font-weight:450}
+thead th{color:var(--muted);font-size:13px;background:#f5f8f8}
+tbody tr:last-child>*{border-bottom:none}
+tr>:first-child{text-align:left;position:sticky;left:0;background:white;font-weight:600;z-index:1}
+thead tr>:first-child{background:#f5f8f8}
+tr.active>*{background:#e7f6f2;color:#075f58}
+tr.reference>*{background:#eef3fb}
+button+button{margin-left:5px}
+.rowlabel{font-size:12px;margin-left:7px;color:var(--muted);font-weight:400}
+.bar{position:relative;width:28%;min-width:108px;text-align:left}
+.bar i{display:inline-block;vertical-align:middle;width:var(--v);background:var(--aqua);height:10px;border-radius:2px}
+.bar .base{background:#94a9c1}
+details>summary{cursor:pointer;font-size:17px;font-weight:600}
+footer{padding:6px 0 32px}
+details p{margin:.6em 0}
+@media(max-width:820px){.cards{grid-template-columns:1fr 1fr}#lanes{grid-template-columns:1fr;gap:16px}.box{padding:16px}#tabs{display:flex;align-items:center;flex-wrap:wrap;gap:6px}button+button{margin:0}.flex{gap:8px}.topo{opacity:.18}.card{padding:13px}.cards{gap:9px}td,th{padding:10px 8px}.rowlabel{display:none}}
+@media(max-width:390px){.cards{grid-template-columns:1fr}.box{padding:11px}}
+@media print{body{background:white}.topo,#tabs{display:none}.box,.card{break-inside:avoid}.wrap{color:black}.sub,.kicker{color:#123}.scroll{overflow:visible}td,th{padding:4px;font-size:10px}}
+</style>
+</head>
+<body>
+<header>
+<svg class="topo" viewBox="0 0 720 180" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+<g id="lines" fill="none" stroke="#57bbaa" stroke-width=".9"></g>
+</svg>
+<div class="wrap">
+<div class="flex"><span class="kicker">QWEN MAPPING　/　4B</span><span class="sub" id="time"></span></div>
+<h1>遥感解译 · 实验对照</h1>
+<p class="sub">Qwen3-VL-4B　/　全局 768　/　同一份联合权重　/　自然语言自动选任务</p>
+</div>
+</header>
+<main>
+<noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section class="box"><div id="lanes"></div><p class="small" id="sync"></p></section>
+<div class="flex" id="compare">
+<h2>核心指标</h2>
+<div class="flex"><label>查看<select id="which"></select></label><label>对比<select id="against"></select></label></div>
+</div>
+<div class="cards" id="cards" aria-live="polite"></div>
+<p id="note" class="small"></p>
+<section class="box">
+<div class="flex"><h2>历次实验</h2><nav id="tabs" aria-label="切换指标"></nav></div>
+<p class="small" id="explain"></p>
+<div class="scroll" id="scores"></div>
+</section>
+<section id="ablation" class="box" hidden></section>
+<section class="box">
+<div class="flex"><h2>新场景 · 分地类 IoU</h2><label>排序<select id="order"><option value="count">样本从多到少</option><option value="gain">提升最多</option><option value="loss">回退最多</option></select></label></div>
+<p class="small">400 张切片，每张两条指令。仅列验证区出现的 26 类。样本量按指令计，少量样本的百分比波动较大。</p>
+<div id="classes" class="scroll"></div>
+</section>
+<details class="box"><summary>数据、训练与指标说明</summary>
+<p>本轮两组从 half 出发，各训练 16,800 条指令。分割 9,600 条，检测与变化各 3,600 条。保留 300 个原窗口，新增 3,000 个不重复训练窗口，共 6,600 条整景指令。停机坪与跑道仅新增 2 条，验证区未覆盖该类。</p>
+<p>186 景按空间分组划为 153 景训练和 33 景验证，其中 122 景和 32 景符合双类别条件。四波段按蓝绿红近红外读取，取 3、2、1 波段。全局输入为 768，局部特征保留原始分辨率。</p>
+<p>所有模型均按自然语言自动选择任务。掩膜阈值 0.5，IoU 按前景像素汇总，边界 F1 容许两像素偏差。检测阈值 0.3，框匹配 IoU 至少 0.5。小框的原图面积不超过 1,024 平方像素。</p>
+<p>仅展示已校验的汇总指标。训练进度与模型质量独立。旧三任务验证 9,412 条，新增变化验证 22,248 对，子集不重复计数。不同任务指标不能取平均来判定最优模型。</p>
+</details>
+<footer>本页离线可用，无外部请求。用浏览器打印可保存 PDF。仅展示指标，不含训练影像、标注、私有路径或逐样本记录。</footer>
+</main>
+<script id="data" type="application/json">__RESULTS__</script>
+<script>
+'use strict';
+const d=JSON.parse(document.getElementById('data').textContent), $=id=>document.getElementById(id);
+const metrics={
+ '总览':[['scene','新场景 IoU'],['edge','新边界 F1'],['seg','原分割 IoU'],['det','检测 F1'],['hits','小框命中'],['cd','变化 IoU'],['minor','小变化 IoU']],
+ '分割':[['scene','新场景 IoU'],['macro','26 类均值'],['edge','新边界 F1'],['seg','原分割 IoU'],['oldedge','原边界 F1'],['crown','树冠边界 F1']],
+ '检测':[['det','检测 F1'],['precision','精确率'],['recall','召回率'],['fp','误报框'],['small','小框召回'],['hits','命中 / 914']],
+ '变化':[['cd','新增变化 IoU'],['minor','≤1% IoU'],['falseArea','负图误报面积 ↓'],['oldcd','原变化 IoU']],
+ '指令':[['query','分割 · 对应'],['swapped','分割 · 互换'],['vehicle','车辆 · 对应'],['other','车辆 · 互换']]
+};
+const explains={'总览':'绿色行是当前查看的实验，蓝灰行是对照。空白项尚未通过该项完整验证。','分割':'新场景验证 800 条。类别均值对 26 类等权，整体 IoU 按像素汇总。','检测':'小框以原图像素为准，关注命中数的同时核对总误报框和精确率。','变化':'变化面积占比不超过 1% 的正样本有 3,964 对。误报面积汇总 12,603 对无变化图幅，越低越好。','指令':'同一幅图请求两类，再交换真值评分。分割 400 对看 IoU，车辆 176 对看 F1。对应得分应高于互换得分。'};
+const pct=x=>x==null?'—':(100*x).toFixed(3)+'%';
+const fmt=(k,x)=>x==null?'—':['hits','fp'].includes(k)?x.toLocaleString('zh-CN'):pct(x);
+const diff=(x,y,count=false)=>{
+ if(x==null||y==null)return '<span class="neutral">待验证</span>';
+ const v=(x-y)*(count?1:100), amount=v.toFixed(count?0:3);
+ return '<span class="delta '+(+amount>0?'good':+amount<0?'bad':'neutral')+'">'+(+amount>0?'+':'')+amount+(count?' 个':' 个百分点')+'</span>';
+};
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function table(h,rows){
+ return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+$('lines').innerHTML=Array.from({length:30},(_,i)=>'<path transform="translate('+i*11+' '+(-i*3)+')" d="M 70 280 Q -30 140 160 150 T 342 96 Q 287 23 398 10 T 552 -86"/>').join('');
+$('time').textContent=d.updated+' · 北京时间';
+$('lanes').innerHTML=Object.entries(d.state).map(([k,v])=>'<div class="lane"><div class="flex"><b>'+(k==='adaptive'?'指令自适应 + 小目标头':'扩量 · 原结构')+'</b><span class="badge">'+v.stage+'</span><span>'+v.step.toLocaleString('zh-CN')+' / 3,245 步</span></div><div class="track"><i style="width:'+v.step/32.45+'%"></i></div></div>').join('');
+$('sync').textContent=d.done?'两组训练、固定验证与关闭单项复查均已完成。':Object.values(d.state).every(x=>x.done)?'固定验证已完成，待关闭单项复查。':'以上为最近同步的训练步数。训练结束后分别验证新场景、子集、原三任务、变化和同图指令。';
+const opts=d.rows.slice().reverse().map(r=>'<option value="'+r.id+'">'+r.name+' · '+r.id+'</option>').join('');
+$('which').innerHTML=$('against').innerHTML=opts;
+const ready=d.rows.some(r=>r.id==='adaptive'&&r.scene!=null);
+const primary=ready?'adaptive':'fresh',base=ready?'replay':'half';
+$('which').value=primary;$('against').value=base;
+let tab='总览';
+function draw(){
+ const a=d.rows.find(r=>r.id===$('which').value),b=d.rows.find(r=>r.id===$('against').value);
+ $('cards').innerHTML=[['scene','新场景 IoU'],['hits','小框命中 / 914'],['det','检测 F1'],['cd','变化 IoU']].map(([k,title])=>'<div class="card"><span>'+title+'</span><div class="num">'+fmt(k,a[k])+'</div>'+diff(a[k],b[k],k==='hits')+'<div class="small">对照　'+fmt(k,b[k])+'</div></div>').join('');
+ const pair=[a.id,b.id].sort().join('/');
+ $('note').textContent=a.id===b.id?'当前选择了同一实验。':pair==='adaptive/replay'?'两组起点、数据、步数和阈值一致。差值反映两项结构改动的合计影响，单次训练仍有波动。':pair==='fresh/half'?'上轮两组训练预算一致。half 用新场景替换一半的全分类请求，fresh 替换全部。':'跨轮次比较可能同时包含训练量、起点和样本构成差异。结构对照请选择 adaptive 和 replay。';
+ $('tabs').innerHTML=Object.keys(metrics).map(t=>'<button type="button" aria-pressed="'+(tab===t)+'">'+t+'</button>').join('');
+ $('explain').textContent=explains[tab];
+ $('scores').innerHTML=table(['实验',...metrics[tab].map(x=>x[1])],d.rows.slice().reverse().map(r=>'<tr class="'+(r===a?'active':r===b?'reference':'')+'"><th scope="row">'+r.name+'<span class="rowlabel">'+r.id+'</span></th>'+metrics[tab].map(([k])=>'<td>'+fmt(k,r[k])+'</td>').join('')+'</tr>'));
+ const classes=a.classes||b.classes;
+ if(!classes){$('classes').textContent='两组的新场景验证结果均待核验，可切换至上轮实验。';return;}
+ const order=$('order').value, val=(r,k)=>r.classes?.[k]?.[1],delta=k=>(val(a,k)||0)-(val(b,k)||0);
+ const ids=Object.keys(classes).sort((i,j)=>order==='count'?classes[j][0]-classes[i][0]:(delta(j)-delta(i))*(order==='gain'?1:-1));
+ function bars(r,k,style){
+  let x=val(r,k);return '<td>'+pct(x)+'</td><td class="bar"><i class="'+style+'" style="--v:'+100*(x||0)+'%"></i></td>';
+ }
+ $('classes').innerHTML=table(['类别','指令数',a.name,'',b.name,'','差值'],ids.map(k=>'<tr><th scope="row">'+esc(d.labels[k])+'</th><td>'+classes[k][0]+'</td>'+bars(a,k,'')+bars(b,k,'base')+'<td>'+diff(val(a,k),val(b,k))+'</td></tr>'));
+}
+$('tabs').onclick=e=>{if(e.target.tagName==='BUTTON'){tab=e.target.textContent;draw();}};
+for(const name of ['which','against','order']) $(name).onchange=draw;
+if(d.diagnostic){
+ const t=d.diagnostic;
+ $('ablation').hidden=false;
+ $('ablation').innerHTML='<h2>同一份 adaptive 权重 · 关闭单项复查</h2><p>新场景固定局部系数为 1 时 IoU 为 '+pct(t.fixed)+'，开启指令门控为 '+pct(t.gated)+'。关闭小目标头命中 '+t.mainHits+' 个小框，启用后命中 '+t.bothHits+' 个。总误报框从 '+t.mainFP+' 变为 '+t.bothFP+'。</p><p class="small">仅改变推理路径。训练期间两个分支已经共同影响了特征。</p>';
+}
+draw();
+if(!d.done && location.protocol==='file:'){
+ const age=Date.now()-Date.parse(d.updated.replace(' ','T')+':00+08:00');
+ if(age>300000)$('sync').textContent+=' 快照已超过 5 分钟，进度可能滞后。';
+ if(age<36000000)setInterval(()=>{if(!document.hidden && !window.scrollY && tab==='总览' && $('which').value===primary && $('against').value===base)location.reload();},120000);
+}
+</script>
+</body>
+</html>

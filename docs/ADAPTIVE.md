@@ -44,3 +44,16 @@ nohup bash work/scripts/run_adaptive.sh train >>logs/adaptive-v1.log 2>&1 </dev/
 ```
 
 服务器输入为 `data/adaptive-v1`，输出为 `work/runs/adaptive-v1/{replay,adaptive}`。两个 GPU 分别跑一个完整实验。清单、验证、起点和窗口哈希固定在 `scripts/adaptive_experiment.py`。保留旧实验文件。只把汇总结果写入 Git。
+
+## 结果、复查与离线页面
+
+固定入口为[实验看板](RESULTS.md)。原工作区打开 `runs/dashboard/index.html` 可离线选择任意两组模型、查看任务明细、按地类排序。快照含最近同步时间。页面不连接外网，Git 页面随提交更新。历史合计与新结果均使用校验后的评测文件。
+
+服务器首次启动复查时运行以下两个进程。已有相应进程时跳过。复查等待两组完成，随后在 GPU 0 上单独关闭小框头、固定门控，并生成 `work/runs/adaptive-v1/RESULTS.md` 和 `work/runs/dashboard/index.html`。再次生成报告时复用已有诊断。观察进程只在本轮运行期间使用，最长 8 小时。
+
+```bash
+nohup bash work/scripts/finish_adaptive.sh >>logs/adaptive-v1.report.log 2>&1 </dev/null &
+nohup flock -n logs/dashboard.lock tools/container env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -u -m scripts.dashboard --watch >>logs/dashboard.log 2>&1 </dev/null &
+```
+
+在原 Windows 项目用 PowerShell 7 执行 `& .\scripts\Sync-Dashboard.ps1` 拉取单个离线文件，参数 `-Watch` 每 75 秒同步一次，到完成或超时退出。保留原私有连接配置。重新生成时只提交汇总 Markdown 和完成版 HTML，不提交中间快照、连接信息、原图、日志或权重。
