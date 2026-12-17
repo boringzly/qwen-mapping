@@ -4,7 +4,7 @@
 
 ## 十类补充样本
 
-已核对[十类补充样本与多尺寸对照](OBJECTS.md)，先查 `bash work/scripts/run_objects.sh status` 及 `logs/objects-v1.log`。两组从 adaptive 的同一检查点继续，使用同一清单。保留冻结的私有回放位置和测试划分。新判读只在新轮次中处理。在两个固定验证流程及补充评测完成前不据训练损失发布结果。
+已核对[十类补充样本与多尺寸对照](OBJECTS.md)。服务器队列 `scripts/queue_objects.sh` 在上一轮评测和私有判读包完成后部署已核验的代码并自动开跑。先查队列进程与 `logs/objects-queue.log`，等待期间日志可能为空。部署后查 `bash work/scripts/run_objects.sh status`、`logs/objects-v1.log` 和 `logs/objects-dashboard.log`。不要重复启动。两组从 adaptive 的同一检查点继续，使用同一清单。保留冻结的私有回放位置和测试划分。新判读只在新轮次中处理。只有通过完整评测校验才发布结果。
 
 ## 自适应局部融合实验
 

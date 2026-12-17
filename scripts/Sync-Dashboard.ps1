@@ -31,6 +31,18 @@ do {
             $page = $page.Replace('本页离线可用，无外部请求。用浏览器打印可保存 PDF。仅展示指标，不含训练影像、标注、私有路径或逐样本记录。','私有离线版含影像和真值，请勿公开。训练期间刷新可获取最近的本机快照。')
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
+        $gallery = Join-Path $dir 'private-gallery.json'
+        if ($page.Contains('"objects":') -and $page.Contains('<!--PRIVATE_GALLERY-->') -and (Test-Path -LiteralPath $gallery)) {
+            $json = [IO.File]::ReadAllText($gallery)
+            $parsed = $json | ConvertFrom-Json -AsHashtable
+            if ($parsed.items.Count -ne 20 -or $parsed.manifest -ne '34a7930388a5379f6c6b5c68c87ff0085154185ca9a54c0918b202d5f3dfe257') {
+                throw 'Unexpected private gallery.'
+            }
+            $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'object_gallery.html'))
+            $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
+            $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))
+            [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
+        }
         [IO.File]::Move($temp, $target, $true)
         if ($page.Contains('data-status="done"')) {break}
     } catch {

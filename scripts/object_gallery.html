@@ -1,0 +1,47 @@
+<section class="box" id="ten-gallery">
+<div class="flex"><h2>十类抽查 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
+<p class="small">按清单顺序各取一张正图和一张负图。没有负图时取另一张正图。底图为本机预览，预测来自原图。所有模型均用 768 和同一条指令。</p>
+<div class="flex"><b id="gaPrompt"></b><label>覆盖强度 <input type="range" id="gaOpacity" min="0" max="100" value="62"></label></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;margin-top:16px" id="gaGrid"></div>
+<p class="small">青色为真值，橙色为各模型预测。覆盖强度调为零可单看原图。此处只展示样例，专家判读仍在下方原判读区保存。</p>
+</section>
+<script type="application/json" id="gaData">__GALLERY__</script>
+<script>
+(()=>{
+ const $=id=>document.getElementById(id),rows=JSON.parse($('gaData').textContent).items;
+ const labels={truth:'原始真值',before:'扩充前',fixed:'固定 768',mixed:'混合尺寸'};
+ const keys=Object.keys(labels);
+ const img=url=>new Promise((ok,fail)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=fail;im.src=url});
+ rows.forEach((r,i)=>$('gaSample').add(new Option(r.name+' · '+(r.empty?'负图':i%2?'正图 2':'正图 1'),i)));
+ $('gaGrid').innerHTML=keys.map(k=>'<div><b id="gaTitle'+k+'"></b><canvas style="display:block;margin-top:6px;width:100%;border-radius:7px" id="ga'+k+'"></canvas></div>').join('');
+ let generation=0;
+ async function show(){
+   const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
+   $('gaPrompt').textContent=r.prompt+'　'+w+' × '+h;
+   const [base,...layers]=await Promise.all([img(r.image),...keys.map(k=>typeof r[k]==='string'?img(r[k]):r[k])]);
+   if(n!==generation)return;
+   const overlays=layers.map((v,i)=>{
+    const c=document.createElement('canvas');c.width=w;c.height=h;
+    const ctx=c.getContext('2d'),color=i?[255,145,36]:[18,233,204];
+    if(Array.isArray(v)){
+     ctx.strokeStyle='rgb('+color.join(',')+')';ctx.lineWidth=Math.max(2,w/300);
+     for(const [x,y,u,t] of v)ctx.strokeRect(x,y,u-x,t-y);
+    }else if(v){
+     ctx.drawImage(v,0,0);const mask=ctx.getImageData(0,0,w,h),p=mask.data;
+     for(let j=0;j<p.length;j+=4){p[j+3]=p[j];p[j]=color[0];p[j+1]=color[1];p[j+2]=color[2]}
+     ctx.putImageData(mask,0,0);
+    }
+    return c;
+   });
+   function paint(){
+    keys.forEach((k,i)=>{
+     const c=$('ga'+k);c.width=w;c.height=h;const ctx=c.getContext('2d');
+     ctx.drawImage(base,0,0);ctx.globalAlpha=+$('gaOpacity').value/100;ctx.drawImage(overlays[i],0,0);
+     $('gaTitle'+k).textContent=labels[k]+(r[k]==null?' · 路由错误':Array.isArray(r[k])?' · '+r[k].length+' 框':'');
+    });
+   }
+   $('gaOpacity').oninput=paint;paint();
+ }
+ $('gaSample').onchange=show;show();
+})();
+</script>

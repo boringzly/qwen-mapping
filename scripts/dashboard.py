@@ -13,14 +13,15 @@ DEST = Path("runs/dashboard")
 ACTIVE = ("replay", "adaptive")
 HISTORY = ("equal", "deep", "native", "focus", "half", "fresh")
 LABELS = {"equal": "全局基准", "deep": "视觉八层", "native": "原图融合", "focus": "局部加权",
-          "half": "上轮混合", "fresh": "上轮全替换", "replay": "扩量原结构", "adaptive": "指令自适应"}
+          "half": "上轮混合", "fresh": "上轮全替换", "replay": "扩量原结构", "adaptive": "指令自适应",
+          "before": "扩充前", "fixed": "补充 · 固定尺寸", "mixed": "补充 · 混合尺寸"}
 STAGES = dict(waiting="等待启动", train="联合训练", scenes="新场景验证", pilot="子集验证",
               legacy="原三任务验证", change="全量变化验证", queries="同图换指令", complete="已完成")
 
 
-def progress(root, name):
+def progress(root, name, budget=3245):
     state = root/(name+".state")
-    stage = state.read_text().strip() if state.is_file() else "waiting"
+    stage = (state.read_text().strip() if state.is_file() else "") or "waiting"
     value = 0
     log = root/name/"logging.jsonl"
     if log.exists():
@@ -29,10 +30,10 @@ def progress(root, name):
                 step, total = map(int, json.loads(raw)["global_step/max_steps"].split("/"))
             except (ValueError, KeyError):
                 continue  # Last write may still be in progress.
-            require(0 <= step <= total == 3245, "Unexpected budget")
+            require(0 <= step <= total == budget, "Unexpected budget")
             value = step
             break
-    return dict(stage=STAGES[stage], step=value, done=stage == "complete")
+    return dict(stage="十类与改写验证" if stage == "new" else STAGES[stage], step=value, done=stage == "complete")
 
 
 def checked(path, phase, weight):
@@ -53,13 +54,13 @@ def checked(path, phase, weight):
     return data
 
 
-def collect(name):
-    folder = ROOT/name if name in ACTIVE else FOLDERS[name]
+def collect(name, study=None):
+    folder = study/name if study else (ROOT/name if name in ACTIVE else FOLDERS[name])
     row = {"id": name, "name": LABELS[name]}
     if not (folder/"checked.json").exists():
         return row
     sha = parse(folder/"checked.json")["sha256"]
-    scene = checked((ROOT if name in ACTIVE else OLD)/name/"scenes", "scenes", sha)
+    scene = checked((study or (ROOT if name in ACTIVE else OLD))/name/"scenes", "scenes", sha)
     if scene:
         classes = {key.split("/")[-1]: [v["n"], v["foreground_iou"]] for key, v in scene["by_source"].items()}
         row.update(scene=scene["metrics"]["segment/default"]["foreground_iou"],
