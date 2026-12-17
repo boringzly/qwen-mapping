@@ -70,6 +70,7 @@ do {
                     throw 'Unexpected land gallery.'
                 }
             }
+            $page=$page.Replace('<a style="color:#a0ead7" href="#private-review">影像判读</a>','<a style="color:#a0ead7" href="#ten-gallery">掩膜对照</a><a style="color:#a0ead7" href="#private-review">影像判读</a>')
             $template=$template.Replace('__LAND__', $landJson.Replace('<','\u003c'))
             $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
             $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))

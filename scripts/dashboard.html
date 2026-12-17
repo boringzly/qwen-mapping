@@ -134,10 +134,10 @@ details p{margin:.6em 0}
 </section>
 <section id="ablation" class="box" hidden></section>
 <section class="box" id="architecture">
-<div class="flex"><h2>模型结构 · 指令自适应版</h2><span class="badge">绿色为本轮新增模块</span></div>
+<div class="flex"><h2>模型结构 · 指令自适应版</h2><span class="badge">绿色为自适应版新增模块</span></div>
 <div class="modelstat">
 <div>总参数<b>4,439,700,462</b></div><div>参与训练 · 1.18%<b>52,269,550</b></div>
-<div>冻结参数<b>4,387,430,912</b></div><div>本轮新增<b class="good">141,020</b></div>
+<div>冻结参数<b>4,387,430,912</b></div><div>自适应版新增<b class="good">141,020</b></div>
 </div>
 <div class="scroll">
 <svg class="net" viewBox="0 0 1080 485" role="img" aria-label="一份 Qwen3-VL 共享主干，文本控制任务路由和局部融合，单图分割检测与双时相变化检测">
@@ -169,6 +169,12 @@ details p{margin:.6em 0}
 <rect class="added" x="861" y="356" width="210" height="67"/><text x="966" y="381">小目标头 · 仅检测<tspan x="966" dy="22">原图步幅 2 · ≤ 1,024 px²</tspan></text>
 <text x="539" y="462"><tspan>虚线为指令条件。小目标头使用门控前的共享局部特征，以及停止梯度的主头先验。</tspan></text>
 </svg></div>
+<div id="land-structure" hidden>
+<p>重复组和扩量组沿用上图。两种结构实验各自在扩量组的结构上增加一个分支，仍共享同一份底座和联合增量。</p>
+<div class="scroll"><table><thead><tr><th>版本</th><th>位置与计算</th><th>新增参数</th><th>可训练参数</th><th>总参数</th></tr></thead><tbody>
+<tr><th>边界细化</th><td>原图特征与掩膜 → 边界概率 → 局部修正</td><td>16,064</td><td>52,285,614</td><td>4,439,716,526</td></tr>
+<tr><th>时相匹配</th><td>两期特征 → 3×3 双向匹配 → 差异修正</td><td>4,512</td><td>52,274,062</td><td>4,439,704,974</td></tr>
+</tbody></table></div></div>
 <details><summary>展开各模块可训练参数</summary>
 <div class="scroll"><table><thead><tr><th>模块</th><th>可训练参数</th><th>说明</th></tr></thead><tbody>
 <tr><th>视觉编码器</th><td>50,384,896</td><td>第 21 至 24 层</td></tr>
@@ -192,7 +198,7 @@ details p{margin:.6em 0}
 <div id="classes" class="scroll"></div>
 </section>
 <details class="box"><summary>数据、训练与指标说明</summary>
-<p>本轮两组从 half 出发，各训练 16,800 条指令。分割 9,600 条，检测与变化各 3,600 条。保留 300 个原窗口，新增 3,000 个不重复训练窗口，共 6,600 条整景指令。停机坪与跑道仅新增 2 条，验证区未覆盖该类。</p>
+<p>早期 replay 和 adaptive 从 half 出发，各训练 16,800 条指令。分割 9,600 条，检测与变化各 3,600 条。保留 300 个原窗口，新增 3,000 个不重复训练窗口，共 6,600 条整景指令。</p>
 <p>186 景按空间分组划为 153 景训练和 33 景验证，其中 122 景和 32 景符合双类别条件。四波段按蓝绿红近红外读取，取 3、2、1 波段。全局输入为 768，局部特征保留原始分辨率。</p>
 <p>所有模型均按自然语言自动选择任务。掩膜阈值 0.5，IoU 按前景像素汇总，边界 F1 容许两像素偏差。检测阈值 0.3，框匹配 IoU 至少 0.5。小框的原图面积不超过 1,024 平方像素。</p>
 <p>仅展示已校验的汇总指标。训练进度与模型质量独立。旧三任务验证 9,412 条，新增变化验证 22,248 对，子集不重复计数。不同任务指标不能取平均来判定最优模型。</p>
@@ -237,7 +243,7 @@ function draw(){
  const a=d.rows.find(r=>r.id===$('which').value),b=d.rows.find(r=>r.id===$('against').value);
  $('cards').innerHTML=[['scene','新场景 IoU'],['hits','小框命中 / 914'],['det','检测 F1'],['cd','变化 IoU']].map(([k,title])=>'<div class="card"><span>'+title+'</span><div class="num">'+fmt(k,a[k])+'</div>'+diff(a[k],b[k],k==='hits')+'<div class="small">对照　'+fmt(k,b[k])+'</div></div>').join('');
  const pair=[a.id,b.id].sort().join('/');
- $('note').textContent=a.id===b.id?'当前选择了同一实验。':pair==='adaptive/replay'?'两组起点、数据、步数和阈值一致。差值反映两项结构改动的合计影响，单次训练仍有波动。':pair==='fresh/half'?'上轮两组训练预算一致。half 用新场景替换一半的全分类请求，fresh 替换全部。':'跨轮次比较可能同时包含训练量、起点和样本构成差异。结构对照请选择 adaptive 和 replay。';
+ $('note').textContent=pair==='diverse/repeat'?'重复组和扩量组的原景、类别对、正负配额及步数一致。区别在于同一原景看到多少不同窗口。':pair==='contour/diverse'||pair==='align/diverse'?'从同一权重出发，使用同一训练清单。比较扩量组和单项结构改动。':a.id===b.id?'当前选择了同一实验。':pair==='adaptive/replay'?'两组起点、数据、步数和阈值一致。差值反映两项结构改动的合计影响，单次训练仍有波动。':pair==='fresh/half'?'上轮两组训练预算一致。half 用新场景替换一半的全分类请求，fresh 替换全部。':'跨轮次比较可能同时包含训练量、起点和样本构成差异。边界细化与时相匹配均以扩量组为对照。';
  $('tabs').innerHTML=Object.keys(metrics).map(t=>'<button type="button" aria-pressed="'+(tab===t)+'">'+t+'</button>').join('');
  $('explain').textContent=explains[tab];
  $('scores').innerHTML=table(['实验',...metrics[tab].map(x=>x[1])],d.rows.slice().reverse().map(r=>'<tr class="'+(r===a?'active':r===b?'reference':'')+'"><th scope="row">'+r.name+'<span class="rowlabel">'+r.id+'</span></th>'+metrics[tab].map(([k])=>'<td>'+fmt(k,r[k])+'</td>').join('')+'</tr>'));
@@ -279,6 +285,9 @@ if(d.objects){
 if(d.masks){
  const m=d.masks,names={fixed:'起点 768',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'},ids=Object.keys(names);
  $('masks').hidden=false;
+ $('land-structure').hidden=false;
+ $('lanes').innerHTML=Object.entries(m.state).map(([k,v])=>'<div class="lane"><div class="flex"><b>'+names[k]+'</b><span class="badge">'+v.stage+'</span><span>'+v.step.toLocaleString('zh-CN')+' / '+m.budget.toLocaleString('zh-CN')+' 步</span></div><div class="track"><i style="width:'+100*v.step/m.budget+'%"></i></div></div>').join('');
+ $('sync').textContent=d.done?'大类联合训练和固定验证已完成。':'大类联合实验正在进行，以下为最近同步的核验结果。';
  $('mask-stage').textContent=Object.keys(m.state).map(k=>names[k]+' · '+m.state[k].stage+(m.state[k].stage==='联合训练'?' '+m.state[k].step+' / '+m.budget:'')).join('　　 ');
  const row=xs=>'<tr>'+xs.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
  function landTable(){

@@ -2,9 +2,11 @@
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
 <p class="small">大类对照中，同一图号有两条不同地物指令。变化图可切换时相。十类补充样本按清单顺序各取一张正图和一张负图，没有负图时取另一张正图。预测使用原图，全局长边 768。</p>
 <label id="gaDates" hidden>底图时相<select id="gaDate"><option value="image">第二期</option><option value="earlier">第一期</option></select></label>
+<label id="gaModes">掩膜显示<select id="gaMode"><option value="error">与标注对比</option><option value="raw">独立预测</option></select></label>
+<p class="small" id="gaLegend"></p>
 <div class="flex"><b id="gaPrompt"></b><label>覆盖强度 <input type="range" id="gaOpacity" min="0" max="100" value="62"></label></div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;margin-top:16px" id="gaGrid"></div>
-<p class="small">青色为真值，橙色为各模型预测。覆盖强度调为零可单看原图。此处只展示样例，专家判读仍在下方原判读区保存。</p>
+<p class="small">覆盖强度调为零可单看原图。单图 IoU 按前景交并比计算，双方均空时不计。标注外的预测需复核。专家判读仍在下方原判读区保存。</p>
 </section>
 <script type="application/json" id="gaData">__GALLERY__</script>
 <script type="application/json" id="gaLand">__LAND__</script>
@@ -20,10 +22,15 @@
    const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
    const keys=Object.keys(labels).filter(k=>k in r);
    $('gaDates').hidden=!r.earlier;
+   $('gaModes').hidden=r.task==='detect';
+   const compare=r.task!=='detect' && $('gaMode').value==='error';
+   $('gaLegend').textContent=compare?'青色为原标注。预测图上，绿色为命中，橙红为标注外预测，蓝色为漏分。':'青色为原标注，橙色为模型预测。';
    $('gaGrid').innerHTML=keys.map(k=>'<div><b id="gaTitle'+k+'"></b><canvas style="display:block;margin-top:6px;width:100%;border-radius:7px" id="ga'+k+'"></canvas></div>').join('');
    $('gaPrompt').textContent=r.prompt+'　'+w+' × '+h;
    const [base,...layers]=await Promise.all([img(r.earlier?r[$('gaDate').value]:r.image),...keys.map(k=>typeof r[k]==='string'?img(r[k]):r[k])]);
    if(n!==generation)return;
+   let truth;
+   const scores={},hit=[43,211,118],extra=[255,79,29],miss=[48,125,255];
    const overlays=layers.map((v,i)=>{
     const c=document.createElement('canvas');c.width=w;c.height=h;
     const ctx=c.getContext('2d'),color=i?[255,145,36]:[18,233,204];
@@ -32,7 +39,17 @@
      for(const [x,y,u,t] of v)ctx.strokeRect(x,y,u-x,t-y);
     }else if(v){
      ctx.drawImage(v,0,0);const mask=ctx.getImageData(0,0,w,h),p=mask.data;
-     for(let j=0;j<p.length;j+=4){p[j+3]=p[j];p[j]=color[0];p[j+1]=color[1];p[j+2]=color[2]}
+     if(!i)truth=p.slice();
+     let tp=0,union=0;
+     for(let j=0;j<p.length;j+=4){
+      const yes=p[j]>127, gold=truth[j]>127;
+      if(yes&&gold)tp++;
+      if(yes||gold)union++;
+      const rgb=compare&&i?(yes?(gold?hit:extra):miss):color;
+      p[j+3]=(yes||(compare&&i&&gold))?255:0;
+      p[j]=rgb[0];p[j+1]=rgb[1];p[j+2]=rgb[2];
+     }
+     if(i)scores[keys[i]]=union?' · IoU '+(100*tp/union).toFixed(1)+'%':' · 均空';
      ctx.putImageData(mask,0,0);
     }
     return c;
@@ -41,11 +58,11 @@
     keys.forEach((k,i)=>{
      const c=$('ga'+k);c.width=w;c.height=h;const ctx=c.getContext('2d');
      ctx.drawImage(base,0,0);ctx.globalAlpha=+$('gaOpacity').value/100;ctx.drawImage(overlays[i],0,0);
-     $('gaTitle'+k).textContent=labels[k]+(r[k]==null?' · 路由错误':Array.isArray(r[k])?' · '+r[k].length+' 框':'');
+     $('gaTitle'+k).textContent=labels[k]+(r[k]==null?' · 路由错误':Array.isArray(r[k])?' · '+r[k].length+' 框':scores[k]||'');
     });
    }
    $('gaOpacity').oninput=paint;paint();
  }
- $('gaSample').onchange=show;$('gaDate').onchange=show;show();
+ $('gaSample').onchange=show;$('gaDate').onchange=show;$('gaMode').onchange=show;show();
 })();
 </script>
