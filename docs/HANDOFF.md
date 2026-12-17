@@ -1,14 +1,19 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
+更新于 2026 年 12 月 18 日。先读[最新实测和补样建议](LAND_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。两组补充训练和四组大类对照均已完成。已有任务无需重启，先查实际日志和状态。
 
-## 晚间分割和变化研究
+## 当前权重和数据
 
-用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。用户优先关心一级大类。列举的七类是例子，不限定类别总数。以[大类分割](LAND.md)为准。旧七类排队任务在开跑前已替换，使用 `land-v2` 的可扩展分组，加入园地、裸地和硬化地表。大类验证目录为 `broad`、`reword`。十类实验完成后，两张卡分别运行 repeat → contour 和 diverse → align，每组均从 fixed 出发。居民地暂以房屋建筑近似。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。本轮旧看板进程会在起点模型小前景错分时退出，支持保留路由错误的新版看板已安排自动接续，先查 `logs/masks-reporter.log` 和 `logs/masks-v1.log`。双卡空闲后另有同图换类和内部覆盖复测，检查 `logs/land-audit.log`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
+- 继续使用一个 Qwen3-VL-4B-Instruct 底座与一份联合增量。建议下一轮从 `work/runs/objects-v1/diverse/final` 出发，`align` 留作小变化专项对照。模型在训练服务器，容器中从项目目录读 `runs/objects-v1/diverse/final`。尚未替用户切换默认权重。历史 `full512-v1`、`full768-v1` 和其他对照仍保留。
+- 用户优先关心大类分割与变化，检测主要看保留情况。用户列举的七类是例子。当前按可用标注在 `land-v2` 增加园地、裸地、硬化地表。居民地以房屋建筑近似。原七类未独立训练，保留 700 条指令作为验证子集。参见[分类与切片](LAND.md)和[结构实验](MASKS.md)。改写指令和原指令目录为 `reword` 和 `broad`。
+- 变化标注以建设用地为主。不要把空标注图中出现的预测都当成误报。分开统计林草耕水变化的能力需要额外的分类核验。暂不引入异源开源数据。下一轮优先检查林草交界、果园与耕林相邻区、道路和硬化地表边界。大类均值提高，极小变化零命中数增加，需同时检查召回和空标注预测面积。
+- 十类补充样本见[清单与分组](OBJECTS.md)和[补充实验结果](OBJECTS_RESULTS.md)。水产养殖、高压线塔按蓝绿红近红外取第 3、2、1 波段。没有可靠配对关系的彩钢房依然隔离。已冻结的私有训练判读快照不覆盖，新增反馈进入下一轮。不要用验证反馈训练。
 
-## 十类补充样本
+## 服务端核验
 
-[十类补充样本与多尺寸对照](OBJECTS.md)训练、评测和私有图集均已完成。[汇总结果](OBJECTS_RESULTS.md)包含配对区间。服务器队列 `scripts/queue_objects.sh` 在上一轮评测和私有判读包完成后部署已核验的代码并自动开跑。先查队列进程与 `logs/objects-queue.log`，等待期间日志可能为空。部署后查 `bash work/scripts/run_objects.sh status`、`logs/objects-v1.log` 和 `logs/objects-dashboard.log`。不要重复启动。两组从 adaptive 的同一检查点继续，使用同一清单。保留冻结的私有回放位置和测试划分。新判读只在新轮次中处理。只有通过完整评测校验才发布结果。
+在训练服务器的项目目录执行 `bash work/scripts/run_masks.sh status`。主实验目录为 `work/runs/objects-v1`。四组为 repeat、diverse、contour、align。每组独立从 fixed 出发。在本机用 `& .\scripts\Sync-Dashboard.ps1 -ThroughMasks` 同步私有图集和看板。公开版只取服务器汇总页面，勿上传本机注入图像后的 HTML。
+
+检查 `masks-complete`、`MASKS.md` 和 `logs/land-audit.log`。旧看板进程曾因起点模型将大棚分割路由到检测而退出。已核对错误指令频次和预测矩阵，保留所有错误并按空掩膜计分。接续汇总见 `logs/masks-reporter.log` 和 `logs/masks-v1.log`。无需重跑训练。重新生成看板应在镜像内运行 `python -m scripts.mask_report`，避免用旧版报告覆盖。
 
 ## 自适应局部融合实验
 

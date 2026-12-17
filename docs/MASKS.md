@@ -27,6 +27,8 @@
 
 ## 接续与结果
 
+四组联合训练与全量评测已完成。[实测结果与补样建议](LAND_RESULTS.md)保留路由错误、空间组区间和极小变化零命中数。
+
 训练服务器项目目录中先执行 `bash work/scripts/run_masks.sh status`。检查 `logs/masks-v1.log`、`logs/masks-v1.dashboard.log`、`logs/masks-v1.{repeat,diverse,contour,align}.log` 和队列进程。队列等待固定尺寸与混合尺寸的验证和私有样例完成，再部署预先核验的代码。等待期间主日志可能为空。不要重复提交。检查点与验证结果分别在 `work/runs/objects-v1/{repeat,diverse,contour,align}`。脚本会检查已有训练计划，训练和验证分容器执行。确认无运行中的同轮进程且已部署之后，可用 `bash work/scripts/run_masks.sh train` 恢复。
 
 完整评测标记为 `work/runs/objects-v1/masks-complete`。汇总另查 `work/runs/objects-v1/MASKS.md`，运行 `scripts.mask_report` 可重新检查并生成汇总看板。手动检查时先看新分割、边界和变化，再看原任务保留。不得以单一任务的最大值替代共同权重的实测结果。

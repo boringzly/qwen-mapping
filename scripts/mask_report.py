@@ -66,12 +66,16 @@ def report(d):
     tiny = (positives > 0) & (positives*1000 <= pixels)
     small = (positives > 0) & (positives*100 <= pixels)
     require(tiny.sum() == 803 and small.sum() == 3964, "Area counts changed")
+    # Reuse the same checked case-level counts for the HTML, without publishing individual cases.
+    detail = {}
     for i, n in enumerate(ARMS):
         r, s, p = models[n], stress[n], probes[n]["new768"]
         overall.append([n, s["params"], r["scene"], r["macro"], r["edge"], r["seg"],
                         r["oldedge"], p["seg"], p["edge"], r["det"]])
         c = checked(ROOT/n, "change")["metrics"]["change/default"]
         t, f, miss = counts[tiny, i].sum(0)
+        detail[n] = dict(tiny=float(t/max(1, t+f+miss)), missed=int((tp[tiny, i] == 0).sum()),
+                         recall=c["tp"]/(c["tp"]+c["fn"]))
         change.append([n, r["cd"], c["tp"]/(c["tp"]+c["fn"]), r["minor"], t/max(1, t+f+miss),
                        int((tp[tiny, i] == 0).sum()), r["falseArea"], r["oldcd"]])
         subset.append([n, s["samples"], s["routed"], s["small"], s["same"], s["shifted"], s["minor"],
@@ -110,6 +114,7 @@ def report(d):
              *(tables(d["masks"]["audit"]) if d["masks"].get("audit") else []),
              "## 增量 SHA-256",
              *[f'- {n}  `{parse(ROOT/n/"checked.json")["sha256"]}`' for n in ARMS]]
+    d["masks"]["changeDetail"] = detail
     return "\n\n".join(lines)+"\n"
 
 

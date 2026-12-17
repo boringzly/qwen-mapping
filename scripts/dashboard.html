@@ -93,6 +93,8 @@ details p{margin:.6em 0}
 <section id="masks" class="box" hidden>
 <h2>大类地物 · 分割与变化</h2>
 <p id="mask-stage" class="small"></p>
+<div id="land-overview" class="cards"></div>
+<p id="land-advice" hidden>补样优先看林草交界、园地与耕林混杂区、道路与硬化地表相邻区，以及水田与水面交界。尽量换区域和季节。先检查细线标注宽度、房屋与居民地的定义，再决定新增切片量。</p>
 <p>以固定 768 权重为起点，四组各用 14,600 条指令训练 2,767 步。重复组用 1,400 张大类图各两次，扩量组用 2,800 张各一次。边界组和时相匹配组与扩量组使用同一清单。</p>
 <label>大类指标<select id="landMetric"><option value="iou">分割 IoU</option><option value="edge">边界 F1</option><option value="recall">召回率</option><option value="precision">精确率</option><option value="empty_area">空标注图预测占比</option><option value="reword">改写指令 IoU</option></select></label>
 <div class="scroll" id="land-table"></div>
@@ -106,6 +108,8 @@ details p{margin:.6em 0}
 <p class="small">查询大类时各细类的像素召回率。大类分得过宽也可能有高召回，请结合精确率看。空间组统计仅计细类至少 512 像素的图，组数少时谨慎解读。</p>
 <div class="scroll" id="land-fine"></div></details>
 <div id="mask-table" class="scroll"></div>
+<div id="tiny-table" class="scroll"></div>
+<p id="tiny-note" class="small" hidden>极小变化为正例中标注面积不超过 0.1% 的 803 对。零命中表示预测和标注完全没有相交像素。像素 IoU 提高时，零命中图对仍可能增加。空标注图共 12,603 对。</p>
 <p class="small">小前景为分割标注占有效区域不超过 1% 的非空请求。分割路由错误按空掩膜计分。小变化为变化标注不超过 1% 的正图对。以下压力测试不计入主结果。</p>
 <div id="stress-table" class="scroll"></div>
 <p class="small">复制同一张图作为两期，第二期原样保留或平移 4 个原图像素。该测试没有真实地物变化。真实两期标注以建设用地为主，林草耕水覆盖较少，空标注区域的预测需复核。</p>
@@ -286,10 +290,19 @@ if(d.masks){
  const m=d.masks,names={fixed:'起点 768',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'},ids=Object.keys(names);
  $('masks').hidden=false;
  $('land-structure').hidden=false;
+ if(m.changeDetail){
+  $('land-advice').hidden=false;
+  $('tiny-note').hidden=false;
+  const a=d.rows.find(r=>r.id==='diverse'),b=d.rows.find(r=>r.id==='fixed');
+  $('land-overview').innerHTML=[['大类等权 IoU',m.land.results.diverse.broad.macro,m.land.results.fixed.broad.macro],['变化 IoU',a.cd,b.cd],['小变化 IoU',a.minor,b.minor],['原 30 类整景 IoU',a.scene,b.scene]].map(([label,x,y])=>'<div class="card"><span>扩量组 · '+label+'</span><div class="num">'+pct(x)+'</div>'+diff(x,y)+'<div class="small">训练起点　'+pct(y)+'</div></div>').join('');
+ }
  $('lanes').innerHTML=Object.entries(m.state).map(([k,v])=>'<div class="lane"><div class="flex"><b>'+names[k]+'</b><span class="badge">'+v.stage+'</span><span>'+v.step.toLocaleString('zh-CN')+' / '+m.budget.toLocaleString('zh-CN')+' 步</span></div><div class="track"><i style="width:'+100*v.step/m.budget+'%"></i></div></div>').join('');
  $('sync').textContent=d.done?'大类联合训练和固定验证已完成。':'大类联合实验正在进行，以下为最近同步的核验结果。';
  $('mask-stage').textContent=Object.keys(m.state).map(k=>names[k]+' · '+m.state[k].stage+(m.state[k].stage==='联合训练'?' '+m.state[k].step+' / '+m.budget:'')).join('　　 ');
  const row=xs=>'<tr>'+xs.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+ if(m.changeDetail)$('tiny-table').innerHTML=table(['版本','全量变化像素召回率','极小变化 IoU','极小变化零命中 / 803'],ids.map(k=>{
+  const f=m.changeDetail[k];return row([names[k],pct(f.recall),pct(f.tiny),f.missed]);
+ }));
  function landTable(){
   const metric=$('landMetric').value||'iou',v=metric==='reword'?'reword':'broad',field=metric==='reword'?'iou':metric;
   const land=m.land,terms=land.categories;
