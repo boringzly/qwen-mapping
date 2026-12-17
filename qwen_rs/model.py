@@ -2,9 +2,11 @@
 import torch
 from torch import nn
 from torch.nn import functional as F
+from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
+from .native import NativeFusion, focus_loss, resize
 
 TASKS = ("segment", "change", "detect")
 
@@ -143,12 +145,17 @@ class Interpreter(nn.Module):
         self.local_match = LocalMatch() if backbone.local_match else None
         self.detail_gate = DetailGate() if backbone.detail_gate else None
         self.presence = Presence() if backbone.presence else None
+        self.native_fusion = NativeFusion() if backbone.native_fusion else None
 
-    def forward(self, images, prompt, supervise=None, paired_prompt=None):
+    def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None):
         if not 1 <= len(images) <= 2:
             raise ValueError("Supply one RGB image or a co-registered pair")
         if paired_prompt is not None and supervise not in ("segment", "detect"):
             raise ValueError("Paired queries are only for supervised single-image tasks")
+        if self.native_fusion is not None:
+            if (native is None or native.ndim != 4 or native.shape[:2] != images.shape[:2]
+                    or native.dtype != torch.uint8):
+                raise ValueError("Expected original uint8 RGB images for native fusion")
         language, context, tokens, patches = self.backbone(images, prompt, paired_prompt)
         logits = self.router(language)
         # Only training uses the labelled head. Prediction never receives a task ID.
@@ -171,7 +178,17 @@ class Interpreter(nn.Module):
         # Instruction and multimodal context modulate every output channel.
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
-        out = self.heads[name](x)
+        head = self.heads[name]
+        if self.native_fusion is None:
+            out = head(x)
+        else:
+            decoded = head[:-1](x)
+            out = head[-1](decoded)
+            if self.training and torch.is_grad_enabled():
+                residual = checkpoint(self.native_fusion, native, x, decoded, name, use_reentrant=False)
+            else:
+                residual = self.native_fusion(native, x, decoded, name)
+            out = resize(out, residual.shape[-2:]) + residual
         result = {"task": name, "route": logits[:1], "output": out[:1]}
         if name == "change" and self.presence is not None:
             result["presence"] = self.presence(x)
@@ -180,14 +197,15 @@ class Interpreter(nn.Module):
         return result
 
     @staticmethod
-    def losses(pred, target, size, pos_weight=1., iou_weight=0., center_weight=1., presence_weight=0.):
+    def losses(pred, target, size, pos_weight=1., iou_weight=0., center_weight=1., presence_weight=0.,
+               focus_weight=0.):
         name, z = pred["task"], pred["output"]
         if z is None:
             raise ValueError("Number of images incompatible with supervised task")
         label = torch.tensor([TASKS.index(name)], device=z.device)
         routing = F.cross_entropy(pred["route"], label)
         if name == "detect":
-            spatial = detection.loss(z, target, size, iou_weight, center_weight)
+            spatial = detection.loss(z, target, size, iou_weight, center_weight, focus_weight)
         else:
             z = F.interpolate(z, size[::-1], mode="bilinear", align_corners=False)
             target = target.to(z.device)
@@ -195,6 +213,8 @@ class Interpreter(nn.Module):
             # The microbatch contains one query. Exclude NoData from both BCE and Dice.
             spatial = objective(z[valid].view(1, 1, 1, -1), target[valid].view(1, 1, 1, -1),
                                 pos_weight=pos_weight)
+            if focus_weight:
+                spatial = spatial + focus_weight * focus_loss(z, target, name)
             if name == "change" and presence_weight:
                 has_change = (target > 0).any().float().reshape(1)
                 spatial = spatial + presence_weight * F.binary_cross_entropy_with_logits(

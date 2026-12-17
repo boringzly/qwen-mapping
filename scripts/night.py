@@ -52,15 +52,16 @@ def train_args(name, resume=None):
             "--epochs", "1", "--out", str(OUT/name), *FLAGS[name]]
 
 
-def check_weights(name):
+def check_weights(name, *, folder=None, native=False):
     import torch
     from safetensors.torch import load_file
-    folder = OUT/name
+    folder = folder or OUT/name
     meta = parse(folder/"final/rs.json")
     tune = meta["tuning"]
     require(not meta["smoke"] and meta["size"] == 768 and meta["pairs"] == 800
             and meta["train_units"] == 5200 and meta["seed"] == 42, "Unexpected training budget")
     require(tune["vision_layers"] == (8 if name == "deep" else 4) and tune["multiscale"]
+            and tune.get("native_fusion", False) == native
             and tune["local_match"] == ("--local-match" in FLAGS[name])
             and tune["detail_gate"] == ("--detail-gate" in FLAGS[name])
             and tune["presence"] == ("--presence-weight" in FLAGS[name]), "Model flags changed")
@@ -69,6 +70,10 @@ def check_weights(name):
     require(sha == checksum(folder/"checkpoint-1300/rs.safetensors"), "Not the last checkpoint")
     weights = load_file(str(path))
     require(all(torch.isfinite(t).all().item() for t in weights.values()), "Non-finite weights")
+    if native:
+        for task in ("segment", "change", "detect"):
+            key = f"native_fusion.readout.{task}.weight"
+            require(bool(torch.count_nonzero(weights[key])), "Inactive native readout for "+task)
     return dict(sha256=sha, parameters=sum(t.numel() for t in weights.values()))
 
 
@@ -147,10 +152,9 @@ def invoke(log, args, timeout):
                        stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
 
 
-def train(name, digest):
-    folder = OUT/name
-    provenance = dict(args=train_args(name), init=BASE_HASH, train=digest)
-    record = OUT/f"{name}.plan.json"
+def train_run(folder, digest, arguments):
+    provenance = dict(args=arguments(None), init=BASE_HASH, train=digest)
+    record = folder.with_suffix(".plan.json")
     if record.exists():
         require(parse(record) == provenance, "Training plan changed")
     else:
@@ -167,15 +171,20 @@ def train(name, digest):
                     resume = ckpt
                     break
             require(resume is not None, "No complete checkpoint. Inspect before restarting.")
-        invoke(OUT/f"{name}.train.log", train_args(name, resume), 7200)
+        invoke(folder.with_suffix(".train.log"), arguments(resume), 7200)
+
+
+def train(name, digest):
+    folder = OUT/name
+    train_run(folder, digest, lambda resume: train_args(name, resume))
     info = check_weights(name)
     atomic(folder/"checked.json", json.dumps(info))
     print(name, info, flush=True)
 
 
-def evaluate(name, phase):
-    folder = OUT/name
-    dest = folder/phase
+def evaluate(name, phase, *, root=OUT, weights_root=None, diagnostics=False):
+    folder = (weights_root or root)/name
+    dest = root/name/phase
     data, digest, _ = EVAL[phase]
     check_val(data, digest)
     require(checksum(folder/"final/rs.safetensors") == parse(folder/"checked.json")["sha256"],
@@ -185,7 +194,9 @@ def evaluate(name, phase):
         flags = ["--review-change"] if phase == "change" else []
         if phase == "legacy":
             flags += ["--extra-thresholds", ".15", ".2", ".25", ".4"]
-        invoke(OUT/f"{name}.{phase}.log", ["evaluate", "--checkpoint", str(folder/"final"),
+            if diagnostics:
+                flags.append("--spatial-diagnostics")
+        invoke(root/f"{name}.{phase}.log", ["evaluate", "--checkpoint", str(folder/"final"),
                "--data", str(data), "--split", "val", "--threshold", ".3", "--out", str(dest), *flags],
                14400)
     report = parse(dest/"result.json")

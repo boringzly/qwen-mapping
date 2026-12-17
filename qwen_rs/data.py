@@ -28,19 +28,33 @@ REQUESTS = {
 }
 
 
-def read_images(paths, side):
+def read_inputs(paths, side, native=False):
     if side < 32 or side % 32 or len(paths) not in (1, 2):
         raise ValueError("Expected 1 or 2 images and --size divisible by 32")
-    tensors, size = [], None
+    tensors, originals, size = [], [], None
     for path in paths:
         with Image.open(path) as im:
             if im.mode != "RGB" or (size and size != im.size):
                 raise ValueError(f"Expected same-sized RGB inputs: {path}")
             size = im.size
+            if native:
+                originals.append(torch.from_numpy(np.array(im)).permute(2, 0, 1))
             shape = tuple(32*max(1, round(x*side/max(size)/32)) for x in size)
             a = np.array(im.resize(shape, Image.Resampling.BICUBIC))
             tensors.append(torch.from_numpy(a).permute(2, 0, 1).float()/127.5 - 1)
-    return torch.stack(tensors), size
+    inputs = dict(images=torch.stack(tensors))
+    if native:
+        inputs["native"] = torch.stack(originals)
+    return inputs, size
+
+
+def read_images(paths, side):
+    inputs, size = read_inputs(paths, side)
+    return inputs["images"], size
+
+
+def model_inputs(sample, device):
+    return {k: sample[k].to(device) for k in ("images", "native") if k in sample}
 
 
 def read_target(root, row, variant, size):
@@ -105,8 +119,9 @@ def spatial_weights(items):
 
 
 class Instructions(Dataset):
-    def __init__(self, root, split, side):
+    def __init__(self, root, split, side, native=False):
         self.root, self.split, self.side = Path(root), split, side
+        self.native = native
         self.items = records(self.root, split)
         self.units = None
         if not self.items:
@@ -149,11 +164,11 @@ class Instructions(Dataset):
     def __getitem__(self, i):
         indices = (i,) if self.units is None else self.units[i]
         row, task, variant, prompts = self.items[indices[0]]
-        x, size = read_images([self.root/p for p in row["images"]], self.side)
+        inputs, size = read_inputs([self.root/p for p in row["images"]], self.side, self.native)
         if list(size) != row["size"]:
             raise ValueError(f"Incorrect image size for {row['id']}")
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
-        sample = dict(images=x, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
+        sample = dict(**inputs, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
                       source=source_key(row, task)[1], target=read_target(self.root, row, variant, size))
         if len(indices) == 2:
             other, _, mode, texts = self.items[indices[1]]
@@ -163,13 +178,13 @@ class Instructions(Dataset):
         return sample
 
 
-def datasets(root, side):
+def datasets(root, side, native=False):
     files = [Path(root)/f"instructions_{s}.jsonl" for s in ("train", "val", "test")]
     custom = any(p.exists() for p in files)
     if custom and not all(p.exists() for p in files[:2]):
         raise ValueError("Provide both train and val instruction manifests")
     splits = ("train", "val") if custom and not files[2].exists() else ("train", "val", "test")
-    parts = [Instructions(root, s, side) for s in splits]
+    parts = [Instructions(root, s, side, native) for s in splits]
     seen = set()
     for part in parts:
         keys = set()

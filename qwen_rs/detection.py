@@ -46,7 +46,7 @@ def center_giou(pred, target, pos):
             + (enclosing - union).clamp_min(0) / enclosing.clamp_min(1e-9)).sum()
 
 
-def loss(output, boxes, size, iou_weight=0., center_weight=1.):
+def loss(output, boxes, size, iou_weight=0., center_weight=1., focus_weight=0.):
     center, target = encode(boxes, size, output.shape[-2:], output.device)
     z = output[0, 0]
     p = z.sigmoid()
@@ -58,6 +58,12 @@ def loss(output, boxes, size, iou_weight=0., center_weight=1.):
     total = focal.sum() + reg[:2].sum() + 5*reg[2:].sum()
     if iou_weight and boxes:
         total = total + iou_weight * center_giou(pred, target, pos)
+    if focus_weight and boxes:
+        small = pos & (target[2] * target[3] * (size[0] * size[1]) <= 32**2)
+        extra = ((focal + reg[:2].sum(0) + 5*reg[2:].sum(0)) * small).sum()
+        if iou_weight:
+            extra = extra + iou_weight * center_giou(pred, target, small)
+        total = total + focus_weight * extra
     return total / pos.sum().clamp_min(1)
 
 

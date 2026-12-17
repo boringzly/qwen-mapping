@@ -2,6 +2,10 @@
 
 更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 原图局部融合接续
+
+2026 年 12 月 17 日启动[原图融合对照](NATIVE.md)，输出根目录为 `work/runs/native-v1`。使用 `bash work/scripts/run_native.sh status` 查队列，分别核对 `logs/native-v1.{equal,deep,native,focus}.log`。先补测两个旧模型，再用同一训练清单运行 native、focus。原始底座选择题评测单独写入 `vision-probe.json`。训练与旧模型补测都由服务器执行，不随账号切换停止。
+
 ## 夜间实验接续
 
 2026 年 12 月 17 日，[4B 八组对照](NIGHT.md) 已完成，见[完整结果](NIGHT_RESULTS.md)。每组从完整清洗池按配额抽取 6,000 条指令。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。队列的 `complete` 标记和八组各三份通过校验的结果均已确认，无需重复启动。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`，汇总表在 `work/runs/night-v1/ANALYSIS.md`。不要上传私有逐样本复核文件。

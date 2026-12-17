@@ -25,6 +25,7 @@ class Tuning:
     local_match: bool = False
     detail_gate: bool = False
     presence: bool = False
+    native_fusion: bool = False
 
 
 class LoRALinear(nn.Module):
@@ -116,6 +117,7 @@ class Backbone(nn.Module):
         self.local_match = tune.local_match
         self.detail_gate = tune.detail_gate
         self.presence = tune.presence
+        self.native_fusion = tune.native_fusion
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]
             if len(experts) < tune.expert_layers:

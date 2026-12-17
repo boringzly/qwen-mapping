@@ -9,7 +9,7 @@ import torch
 from PIL import Image
 
 from qwen_rs.backbone import DEFAULT_MODEL
-from qwen_rs.data import datasets, read_images
+from qwen_rs.data import datasets, model_inputs, read_inputs
 from qwen_rs.model import decode
 from qwen_rs.runtime import evaluate, open_checkpoint
 
@@ -30,6 +30,9 @@ def cli():
     t.add_argument("--multiscale", action="store_true", help="Fuse fine, middle and coarse features")
     t.add_argument("--local-match", action="store_true", help="Bidirectional local matching of the two dates")
     t.add_argument("--detail-gate", action="store_true", help="Gated fine and dilated spatial context")
+    t.add_argument("--native-fusion", action="store_true", help="Fuse original RGB details with Qwen context")
+    t.add_argument("--native-lr", type=float, help="Learning rate for new local branch (defaults to --lr)")
+    t.add_argument("--focus-weight", type=float, default=0., help="Extra spatial supervision for small and boundary pixels")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -53,6 +56,7 @@ def cli():
     start.add_argument("--init-from", type=Path, help="Warm start from an adapter, without optimizer state")
     e = commands.add_parser("evaluate")
     e.add_argument("--review-change", action="store_true", help="Save private per-pair counts for label review")
+    e.add_argument("--spatial-diagnostics", action="store_true", help="Native segment boundary F1 and small-box recall")
     e.add_argument("--split", choices=["val", "test"], default="val")
     e.add_argument("--extra-thresholds", type=float, nargs="+", default=[],
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
@@ -78,6 +82,12 @@ def cli():
             p.error("--vision-lr requires --vision-layers")
         if a.vision_lr is None:
             a.vision_lr = a.lr * .05
+        if a.native_lr is not None and not a.native_fusion:
+            p.error("--native-lr requires --native-fusion")
+        if a.native_lr is None:
+            a.native_lr = a.lr
+        if not math.isfinite(a.native_lr) or a.native_lr <= 0 or not math.isfinite(a.focus_weight) or a.focus_weight < 0:
+            p.error("Expected finite --native-lr > 0 and --focus-weight >= 0")
         if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
@@ -96,13 +106,15 @@ def inference(a):
     if device.type == "cpu":
         torch.set_num_threads(2)
     model, meta = open_checkpoint(a.checkpoint, device, a.model)
+    native = meta["tuning"].get("native_fusion", False)
     report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}
     if a.action == "evaluate":
-        _, val, test = datasets(a.data, meta["size"])
+        _, val, test = datasets(a.data, meta["size"], native)
         if a.split == "test" and test is None:
             raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
         report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device,
-                                               a.threshold, a.extra_thresholds, review=a.review_change))
+                                               a.threshold, a.extra_thresholds, review=a.review_change,
+                                               diagnostics=a.spatial_diagnostics))
         if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
             return
         a.out.mkdir(parents=True, exist_ok=False)
@@ -111,8 +123,8 @@ def inference(a):
                 for row in report.pop("review"):
                     stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
-        x, size = read_images(a.images, meta["size"])
-        pred = model(x.to(device), a.prompt)
+        inputs, size = read_inputs(a.images, meta["size"], native)
+        pred = model(**model_inputs(inputs, device), prompt=a.prompt)
         output = decode(pred, size, a.threshold)
         report.update(prompt=a.prompt, task=pred["task"], size=size,
                       route_probability=pred["route"].softmax(-1).max().item())

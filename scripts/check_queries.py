@@ -9,7 +9,7 @@ import sys
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qwen_rs.data import Instructions
+from qwen_rs.data import Instructions, model_inputs
 from qwen_rs.model import decode
 from qwen_rs.runtime import matches, open_checkpoint
 
@@ -45,13 +45,13 @@ def similarity(prediction, target, task):
 @torch.no_grad()
 def run(folder, root, device):
     model, meta = open_checkpoint(folder, device)
-    dataset = Instructions(root, "val", meta["size"])
+    dataset = Instructions(root, "val", meta["size"], meta["tuning"].get("native_fusion", False))
     results = defaultdict(lambda: dict(pairs=0, matched=0., swapped=0., wins=0, ties=0, losses=0))
     for task, source, i, j in select_pairs(dataset):
         samples = [dataset[i], dataset[j]]
         preds = []
         for s in samples:
-            p = model(s["images"].to(device), s["prompt"])
+            p = model(**model_inputs(s, device), prompt=s["prompt"])
             if p["task"] == task:
                 answer = decode(p, s["size"], .3)
                 preds.append(answer if task == "detect" else answer.cpu())

@@ -1,6 +1,6 @@
 """Trainable-only checkpoints, shared model construction, and end-to-end evaluation."""
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import torch
@@ -10,6 +10,8 @@ from torchvision.ops import box_iou
 
 from .backbone import Backbone, Tuning, load_model
 from .model import Interpreter, TASKS, decode
+from .diagnostics import edge_counts, small_counts, scores
+from .data import model_inputs
 
 
 def build(name, tune, device):
@@ -70,7 +72,7 @@ def warm_start(model, folder, settings):
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
     added = []
-    for key in ("multiscale", "local_match", "detail_gate", "presence"):
+    for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion"):
         if previous.get(key) and not current.get(key):
             raise ValueError(f"Warm start must keep the existing {key} module")
         if current.get(key) and not previous.get(key):
@@ -86,7 +88,7 @@ def open_checkpoint(folder, device, model_name=None):
     return model.eval(), meta
 
 
-def matches(boxes, gold):
+def matches(boxes, gold, matched=None):
     if not boxes or not gold:
         return 0
     iou = box_iou(torch.tensor([x["xyxy"] for x in boxes]), torch.tensor(gold).float())
@@ -95,6 +97,8 @@ def matches(boxes, gold):
         j = row.argmax()
         if row[j] >= .5:
             count += 1
+            if matched is not None:
+                matched.add(int(j))
             iou[:, j] = -1
     return count
 
@@ -156,23 +160,27 @@ def summarize(shards):
 
 
 @torch.no_grad()
-def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False):
+def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False, diagnostics=False):
     """Free routing. Each rank evaluates a disjoint, unpadded slice."""
     model.eval()
     totals = defaultdict(empty_counts)
     confusion = {t: {s: 0 for s in TASKS} for t in TASKS}
     wordings = {}
     cases = []
+    details = defaultdict(Counter)
     rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
     levels = sorted({threshold, *extra_thresholds})
     stream = dataset if world == 1 else (dataset[i] for i in range(rank, len(dataset), world))
     for r in stream:
-        pred = model(r["images"].to(device), r["prompt"])
+        inputs = model_inputs(r, device)
+        pred = model(inputs.pop("images"), r["prompt"], **inputs)
         task, truth = r["task"], r["target"]
         confusion[task][pred["task"]] += 1
         wordings[(task, r["prompt"])] = pred["task"]
         correct = pred["task"] == task
         group = task + "/" + r["variant"]
+        if diagnostics:
+            detail_keys = (group, group + "/" + str(r.get("source", "unknown")))
         valid_pixels = None
         if task == "detect":
             # A lower NMS cutoff admits later candidates, never suppressing higher-scoring boxes.
@@ -180,9 +188,14 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
             positives = len(truth)
             for level in levels:
                 selected = [b for b in boxes if b["score"] >= level]
-                hits = matches(selected, truth)
+                matched = set() if diagnostics and level == threshold else None
+                hits = matches(selected, truth, matched)
                 if level == threshold:
                     tp, predicted = hits, len(selected)
+                    if diagnostics:
+                        small = small_counts(truth, matched)
+                        for key in detail_keys:
+                            details[key].update(small)
                 if extra_thresholds:
                     count(totals["detector_thresholds", str(level)], correct, hits, positives, len(selected))
         else:
@@ -192,6 +205,10 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
             mask = mask & valid
             tp = (gold & mask).sum().item()
             positives, predicted = gold.sum().item(), mask.sum().item()
+            if diagnostics and task == "segment":
+                edges = edge_counts(mask.to(device), gold.to(device), valid.to(device))
+                for key in detail_keys:
+                    details[key].update(edges)
             if not positives:
                 valid_pixels = valid.sum().item()
             if review and task == "change":
@@ -224,6 +241,16 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
         shards = [None] * world
         dist.all_gather_object(shards, local)
     report = summarize(shards)
+    if diagnostics:
+        parts = [dict(details)]
+        if world > 1:
+            parts = [None] * world
+            dist.all_gather_object(parts, dict(details))
+        merged = defaultdict(Counter)
+        for part in parts:
+            for key, stats in part.items():
+                merged[key].update(stats)
+        report["spatial_diagnostics"] = {k: scores(v) for k, v in merged.items()}
     if review:
         if world > 1:
             chunks = [None] * world

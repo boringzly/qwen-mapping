@@ -18,17 +18,21 @@ from .runtime import build, restore, save, warm_start
 
 def split_vision_groups(optimizer, model, lr):
     """Keep Trainer's decay/no-decay groups and separate the visual learning rate."""
-    visual = {id(p) for p in model.backbone.net.visual.parameters() if p.requires_grad}
-    if not visual:
+    split_groups(optimizer, model.backbone.net.visual, lr)
+
+
+def split_groups(optimizer, module, lr):
+    chosen = {id(p) for p in module.parameters() if p.requires_grad}
+    if not chosen:
         return
     groups = []
     for group in optimizer.param_groups:
-        regular = [p for p in group["params"] if id(p) not in visual]
-        vision = [p for p in group["params"] if id(p) in visual]
+        regular = [p for p in group["params"] if id(p) not in chosen]
+        special = [p for p in group["params"] if id(p) in chosen]
         if regular:
             groups.append(dict(group, params=regular))
-        if vision:
-            groups.append(dict(group, params=vision, lr=lr, initial_lr=lr))
+        if special:
+            groups.append(dict(group, params=special, lr=lr, initial_lr=lr))
     optimizer.param_groups[:] = groups
 
 
@@ -69,10 +73,12 @@ class SpatialTrainer(Trainer):
         self.source_weights = spatial_weights(self.train_dataset.items) if settings["balance_sources"] else {}
 
     def create_optimizer_and_scheduler(self, num_training_steps):
-        if not self.settings["tuning"]["vision_layers"]:
+        if not self.settings["tuning"]["vision_layers"] and self.model.native_fusion is None:
             return super().create_optimizer_and_scheduler(num_training_steps)
         optimizer = self.create_optimizer()
         split_vision_groups(optimizer, self.model, self.settings["vision_lr"])
+        if self.model.native_fusion is not None:
+            split_groups(optimizer, self.model.native_fusion, self.settings["native_lr"])
         if self.args.should_save:
             print("Optimizer groups (lr, decay, parameters):",
                   [(g["lr"], g["weight_decay"], sum(p.numel() for p in g["params"]))
@@ -87,10 +93,10 @@ class SpatialTrainer(Trainer):
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
-                     paired_prompt=inputs.get("paired_prompt"))
+                     paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"))
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
         weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"],
-                   self.settings.get("presence_weight", 0.))
+                   self.settings.get("presence_weight", 0.), self.settings.get("focus_weight", 0.))
         route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], *weights)
         logits = pred["route"]
         n = 1
@@ -132,8 +138,12 @@ class SpatialTrainer(Trainer):
         meta = json.loads((path/"rs.json").read_text(encoding="utf8"))
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
-        for name in ("local_match", "detail_gate", "presence"):
+        for name in ("local_match", "detail_gate", "presence", "native_fusion"):
             meta["tuning"].setdefault(name, False)
+        if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
+            raise ValueError("Resume mismatch: focus_weight")
+        if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
+            raise ValueError("Resume mismatch: native_lr")
         if self.settings["presence_weight"] != meta.get("presence_weight", 0.):
             raise ValueError("Resume mismatch: presence_weight")
         meta.setdefault("pair_queries", False)
@@ -157,13 +167,15 @@ def train(a):
         raise ValueError("Use a fresh output directory or --resume checkpoint-directory")
     set_seed(a.seed)
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale,
-                    local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0)
+                    local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
+                    native_fusion=a.native_fusion)
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)
     settings = dict(model=a.model, tuning=asdict(tuning), size=a.size, smoke=tiny,
                     pos_weights={"segment": a.segment_pos_weight, "change": a.change_pos_weight},
                     vision_lr=a.vision_lr, lr=a.lr, warmup_ratio=a.warmup_ratio,
+                    native_lr=a.native_lr, focus_weight=a.focus_weight,
                     pair_queries=a.pair_queries, pair_weight=a.pair_weight, presence_weight=a.presence_weight,
                     balance_sources=a.balance_sources, box_iou_weight=a.box_iou_weight,
                     center_pos_weight=a.center_pos_weight, init_from=str(a.init_from) if a.init_from else None,
@@ -180,7 +192,7 @@ def train(a):
         dataloader_num_workers=a.workers, dataloader_pin_memory=not tiny, use_cpu=tiny, seed=a.seed,
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
-    train_set, valid, _ = datasets(a.data, a.size)
+    train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
     if a.pair_queries:
         alignment = args.world_size * a.accumulate
         pairs = train_set.pair_queries(a.seed, alignment)

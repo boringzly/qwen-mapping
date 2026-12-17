@@ -27,10 +27,10 @@ def paired_iou(tp, union, repeats=2000, seed=42):
     return (full-full[0])*100, lower, upper
 
 
-def load_cases(names):
+def load_cases(names, *, folders=None):
     keys, all_counts = None, []
     for name in names:
-        folder = OUT/name/"change"
+        folder = (folders[name] if folders else OUT/name)/"change"
         require((folder/"checked.json").is_file(), f"Incomplete validation for {name}")
         rows = list(read(folder/"review.jsonl"))
         current = [(r["id"], r["positive"], r["pixels"], r["size"]) for r in rows]
