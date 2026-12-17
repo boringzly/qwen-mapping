@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; img-src 'self' file: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>影像判读 · Qwen Mapping</title>
 <style>
 *{box-sizing:border-box}
@@ -54,7 +54,7 @@ details{font-size:13px;color:var(--light);margin:12px 0}summary{cursor:pointer}
 <body>
 <main>
 <header><h1><span>QWEN MAPPING</span>影像判读</h1>
-<div class="tools"><small id="progress"></small><button id="restore">导入记录</button><input id="file" type="file" accept=".json,application/json" hidden><button class="primary" id="save">导出判读 JSON</button></div></header>
+<div class="tools"><small id="progress"></small><span id="disk" style="color:var(--green)" role="status"></span><button id="restore">导入记录</button><input id="file" type="file" accept=".json,application/json" hidden><button id="save">备份 JSON</button></div></header>
 <div class="flex" id="filters">
 <div class="tools">
 <select id="split" aria-label="用途"><option value="train">训练集 · 质检</option><option value="val">验证集 · 仅分析</option></select>
@@ -93,12 +93,14 @@ details{font-size:13px;color:var(--light);margin:12px 0}summary{cursor:pointer}
 <details><summary>判读说明与数据边界</summary>
 <p>左右键翻页。放大后拖动任一画面可联动平移，双击复位。变化检测可切换前后时相。掩膜的灰色区域不计分。检测框匹配按置信度降序，每个真值最多命中一次。全图标注仅适用于整景分割，显示 112 转 30 类后的各地类，模型只回答当前指令。</p>
 <p>盲评固定比较 adaptive 与 replay，样本间随机交换左右。点击查看模型名后可改选上轮 half 和 fresh。投票随该样本、模型版本与对照组合保存。看过模型名的案例会保留标记。验证集记录只用于分析。训练集偏好来自训练内样本，不能作为泛化分数。当前不自动修改标注、清单或权重。</p>
-<p>浏览器存储可能因文件路径、浏览器策略或清理操作失效。结束前点“导出判读 JSON”，下次可导入。导入只补充本机没有的记录，冲突保留本机。导出含私人样本代号和备注，请保存在私有目录。没有可用浏览器存储时本页只在内存中保留判断。</p></details>
+<p>顶部显示“已写入本机”即已存到本机项目的私有目录，无需导出。文件版会尝试将原浏览器判读合并到本机。连接不可用时请保留当前页面，恢复连接会自动重试。浏览器存储可能因文件路径、策略或清理操作失效。备份 JSON 是可选的，导入只补充本机没有的记录，文件含样本代号和备注，请留在私有目录。</p></details>
 </main>
 <script id="case-data" type="application/json">__CASES__</script>
+<script type="application/json" id="bridge">null</script>
 <script>
 'use strict';
 const $=k=>document.getElementById(k), data=JSON.parse($('case-data').textContent);
+const bridge=JSON.parse($('bridge').textContent);
 const rows=data.cases, ids=new Set(rows.map(x=>x.key)), names=Object.keys(data.models);
 const grades=['可用','需复核','建议剔除','无法判断'];
 const tags=['类别错标','漏标','多标','边界偏移','两期错位','云雾阴影','目标截断','清晰度低','类别歧义','其他'];
@@ -113,6 +115,7 @@ let list=[],item=null,when=0,epoch=0,scale=1,ox=0,oy=0,drag=null;
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function clean(record){
  const r={};
+ if(Number.isSafeInteger(record.modified))r.modified=record.modified;
  if(grades.includes(record.grade))r.grade=record.grade;
  if(Array.isArray(record.tags))r.tags=tags.filter(t=>record.tags.includes(t));
  if(typeof record.note==='string')r.note=record.note.slice(0,1000);
@@ -140,14 +143,52 @@ try{const saved=localStorage.getItem(key);if(saved)readBackup(saved,false);}catc
 const currentRecord=()=>state.records[item.key]||{};
 function reviewed(r){return !!(r?.grade||r?.tags?.length||r?.note?.trim()||r?.prefs?.length);}
 function status(s,bad=false){$('status').textContent=s;$('status').classList.toggle('error',bad);}
-function persist(){
- if(storage){try{localStorage.setItem(key,JSON.stringify(state));}catch{storage=false;}}
+let timer,posting=false,retry=false;
+function showDisk(s,failed=false){$('disk').textContent=s;$('disk').style.color=failed?'#ffbf8f':'var(--green)';}
+function scheduleSave(){
+ if(!bridge){showDisk('仅浏览器缓存',true);return;}
+ clearTimeout(timer);showDisk('同步中…');timer=setTimeout(sync,250);
+}
+function showCount(){
  const count=s=>rows.filter(r=>r.split===s&&reviewed(state.records[r.key])).length;
  $('progress').textContent='训练 '+count('train')+' / 120　验证 '+count('val')+' / 112';
- status(storage?'已在当前浏览器保存 · 建议定期导出':'仅在内存中保存，请导出后再关闭',!storage);
+}
+async function sync(){
+ if(!bridge)return;
+ if(posting){retry=true;return;}
+ posting=true;
+ try{
+  const response=await fetch(bridge.url+'/review/save',{method:'POST',credentials:'omit',cache:'no-store',
+   headers:{'Content-Type':'application/json','X-Qwen-Review':bridge.token},signal:AbortSignal.timeout(7000),
+   body:JSON.stringify({version:STORE,inventory:data.inventory,records:state.records})});
+  if(!response.ok)throw Error('write');
+  const saved=await response.json();
+  if(saved.inventory!==data.inventory)throw Error('inventory');
+  let changed=false;
+  for(const [id,rec] of Object.entries(saved.records)){
+   if(!ids.has(id))continue;
+   const local=state.records[id];
+   if(!local||(rec.modified||0)>(local.modified||0)){
+    state.records[id]=clean(rec);changed=true;
+   }
+  }
+  if(changed){
+   if(item)paintForm();showCount();
+   if(storage)try{localStorage.setItem(key,JSON.stringify(state));}catch{storage=false;}
+  }
+  const n=Object.values(saved.records).filter(reviewed).length;
+  if(!retry)showDisk('已写入本机 · '+n+' 条');
+  if(!storage)status('已连接项目目录，浏览器缓存不可用。');
+ }catch{showDisk('本机未连接 · 将重试',true);}
+ finally{posting=false;if(retry){retry=false;scheduleSave();}}
+}
+function persist(){
+ if(storage){try{localStorage.setItem(key,JSON.stringify(state));}catch{storage=false;}}
+ showCount();scheduleSave();
+ status(storage?'浏览器已缓存 · 本机保存状态见顶部':'浏览器无法缓存，请核对顶部保存状态。',!storage);
 }
 function update(patch){
- state.records[item.key]={...currentRecord(),...patch};persist();paintForm();
+ state.records[item.key]={...currentRecord(),...patch,modified:Date.now()};persist();paintForm();
 }
 function option(el,v,s){el.add(new Option(s,v));}
 for(const b of new Set(rows.map(r=>r.band)))option($('band'),b,b);
@@ -222,7 +263,7 @@ document.addEventListener('keydown',e=>{
 });
 function openItem(row){
  item=row;$('jump').value=row.key;state.current=row.key;when=row.task==='change'?1:0;
- if(!blind&&active&&!only)state.records[row.key]={...currentRecord(),unblinded:true};
+ if(!blind&&active&&!only)state.records[row.key]={...currentRecord(),unblinded:true,modified:Date.now()};
  $('badge').textContent=title[row.task]+' · '+row.band;
  $('prompt').textContent=row.prompt;
  $('caseInfo').textContent=(row.split==='train'?'训练':'验证')+'　'+row.size.join(' × ')+'　#'+row.key.slice(0,10);
@@ -378,6 +419,10 @@ $('file').onchange=async()=>{
 const last=rows.find(r=>r.key===state.current);
 if(last)$('split').value=last.split;
 filter(last?.key);
+if(bridge){
+ setInterval(()=>{if(!document.hidden)sync();},15000);
+ document.addEventListener('visibilitychange',sync);
+}
 window.addEventListener('storage',e=>{
  if(e.key!==key||!e.newValue)return;
  try{

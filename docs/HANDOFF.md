@@ -4,6 +4,8 @@
 
 ## 自适应局部融合实验
 
+专家判读本机入口为 `http://127.0.0.1:17869/`，恢复命令为 `& .\scripts\Start-Review.ps1`。先检查 `runs/dashboard/feedback/reviews.json` 的实际有效条数。已保存时不必让用户导出。没有文件时不能视为已收到旧浏览器中的判读。严禁提交或输出本机写入配置、私有判读 HTML、原始记录。浏览器缓存合并及分流见[说明](REVIEW.md)。
+
 本机 `runs/dashboard/index.html` 包含结构图和[私有判读页](REVIEW.md)。观察进程实时生成汇总，原工作区通过 `scripts/Sync-Dashboard.ps1` 同步。私有图像与判读数据仅在用户授权环境保留。核对 `logs/adaptive-v1.report.log` 和 `logs/adaptive-review.log` 两个附加作业。Git 看板只使用不含私有影像的版本。专家记录分区，验证样本只用于分析。
 
 [4B 指令门控和小框实验](ADAPTIVE.md)沿用 half 作为两组起点。已冻结 `data/adaptive-v1`。优先执行 `bash work/scripts/run_adaptive.sh status`。原工作区的默认状态命令已包含这一项。检查 `logs/adaptive-v1.log`、两组的状态和 `work/runs/adaptive-v1/complete`，任务已提交，运行中或已完成时不要重复启动。保持原组 half、fresh 和 native 及原始验证集。

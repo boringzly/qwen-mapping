@@ -29,6 +29,8 @@ foreach ($name in $listing) {
     }
 }
 [IO.File]::Move((Join-Path $stage 'index.html'),(Join-Path $destination 'index.html'),$true)
+. (Join-Path $PSScriptRoot 'Review-Bridge.ps1')
+Set-ReviewBridge -Dashboard (Split-Path -Parent $destination)
 Remove-Item -LiteralPath (Join-Path $stage 'rgb')
 Remove-Item -LiteralPath $stage
 & (Join-Path $PSScriptRoot 'Sync-Dashboard.ps1')

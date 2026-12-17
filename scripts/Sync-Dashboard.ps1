@@ -21,7 +21,7 @@ do {
 <section class="box" id="private-review">
 <div class="flex"><h2>影像判读与掩膜对照</h2>
 <a class="reviewLink" href="review/index.html" target="_blank" rel="noopener">单独打开判读页 ↗</a></div>
-<p class="small">训练 120 条 · 验证 112 条。请在同一个页面里完成判读，离开前导出记录。若浏览器拦截本地内嵌页面，请单独打开。</p>
+<p class="small">训练 120 条 · 验证 112 条。判读页顶部显示“已写入本机”后，无需导出。若浏览器拦截内嵌页面，请单独打开。</p>
 <iframe title="私有影像复核" src="review/index.html" style="width:100%;height:clamp(700px,85vh,980px);border:none;border-radius:10px"></iframe>
 </section>
 '@
