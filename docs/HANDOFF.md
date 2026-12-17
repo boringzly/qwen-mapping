@@ -2,6 +2,10 @@
 
 更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 十类补充样本
+
+已核对[十类补充样本与多尺寸对照](OBJECTS.md)，先查 `bash work/scripts/run_objects.sh status` 及 `logs/objects-v1.log`。两组从 adaptive 的同一检查点继续，使用同一清单。保留冻结的私有回放位置和测试划分。新判读只在新轮次中处理。在两个固定验证流程及补充评测完成前不据训练损失发布结果。
+
 ## 自适应局部融合实验
 
 专家判读本机入口为 `http://127.0.0.1:17869/`，恢复命令为 `& .\scripts\Start-Review.ps1`。先检查 `runs/dashboard/feedback/reviews.json` 的实际有效条数。已保存时不必让用户导出。没有文件时不能视为已收到旧浏览器中的判读。严禁提交或输出本机写入配置、私有判读 HTML、原始记录。浏览器缓存合并及分流见[说明](REVIEW.md)。

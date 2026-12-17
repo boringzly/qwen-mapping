@@ -24,6 +24,8 @@ def cli():
     t.add_argument("--epochs", type=int, default=3)
     t.add_argument("--max-steps", type=int, default=-1)
     t.add_argument("--size", type=int, help="long side, multiple of 32")
+    t.add_argument("--train-sizes", type=int, nargs="+",
+                   help="Choose one of these global long sides per training image, keeping native RGB")
     t.add_argument("--rank", type=int, default=8)
     t.add_argument("--text-layers", type=int, default=4)
     t.add_argument("--vision-layers", type=int, default=0)
@@ -69,6 +71,7 @@ def cli():
         sub.add_argument("--checkpoint", type=Path, required=True)
         sub.add_argument("--model", help="relocated folder for the same pretrained backbone")
         sub.add_argument("--threshold", type=float, default=.3, help="detector confidence")
+        sub.add_argument("--size", type=int, help="override global long side (default: checkpoint value)")
     for sub in [t, e]:
         sub.add_argument("--data", type=Path, default=Path("data/demo"))
     for sub in [t, e, r]:
@@ -97,6 +100,8 @@ def cli():
         if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
                                                         a.center_pos_weight, a.vision_lr, a.lr)):
             p.error("Positive weights must be finite and greater than zero")
+    elif a.size is not None and (a.size < 32 or a.size % 32):
+        p.error("--size must be a positive multiple of 32")
     elif any(not 0 <= x <= 1 for x in (a.threshold, *getattr(a, "extra_thresholds", []))):
         p.error("--threshold must be between 0 and 1")
     return a
@@ -110,8 +115,10 @@ def inference(a):
     model, meta = open_checkpoint(a.checkpoint, device, a.model)
     native = meta["tuning"].get("native_fusion", False)
     report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}
+    side = getattr(a, "size", None) or meta["size"]
+    report["global_side"] = side
     if a.action == "evaluate":
-        _, val, test = datasets(a.data, meta["size"], native)
+        _, val, test = datasets(a.data, side, native)
         if a.split == "test" and test is None:
             raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
         report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device,
@@ -125,7 +132,7 @@ def inference(a):
                 for row in report.pop("review"):
                     stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
-        inputs, size = read_inputs(a.images, meta["size"], native)
+        inputs, size = read_inputs(a.images, side, native)
         pred = model(**model_inputs(inputs, device), prompt=a.prompt)
         output = decode(pred, size, a.threshold)
         report.update(prompt=a.prompt, task=pred["task"], size=size,

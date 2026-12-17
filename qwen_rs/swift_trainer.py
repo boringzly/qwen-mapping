@@ -150,6 +150,10 @@ class SpatialTrainer(Trainer):
         if self.settings["presence_weight"] != meta.get("presence_weight", 0.):
             raise ValueError("Resume mismatch: presence_weight")
         meta.setdefault("pair_queries", False)
+        if self.settings.get("train_sizes", []) != meta.get("train_sizes", []):
+            raise ValueError("Resume mismatch: train_sizes")
+        if self.settings.get("train_sizes") and self.settings["seed"] != meta.get("seed"):
+            raise ValueError("Resume mismatch: size seed")
         for k in ("model", "tuning", "size", "smoke", "pair_queries"):
             if self.settings[k] != meta[k]:
                 raise ValueError(f"Resume mismatch: {k}")
@@ -196,6 +200,9 @@ def train(a):
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
+    if getattr(a, "train_sizes", None):
+        train_set.train_sizes(a.train_sizes, a.seed)
+        settings["train_sizes"] = list(a.train_sizes)
     if a.pair_queries:
         alignment = args.world_size * a.accumulate
         pairs = train_set.pair_queries(a.seed, alignment)

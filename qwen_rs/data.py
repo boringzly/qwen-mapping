@@ -1,4 +1,5 @@
 """Supervised instruction records. No teacher and no generated text labels."""
+import hashlib
 import json
 import random
 from collections import Counter, defaultdict
@@ -124,6 +125,7 @@ class Instructions(Dataset):
         self.native = native
         self.items = records(self.root, split)
         self.units = None
+        self.scales = ()
         if not self.items:
             raise ValueError(f"Empty {split} set")
 
@@ -161,10 +163,24 @@ class Instructions(Dataset):
     def __len__(self):
         return len(self.items) if self.units is None else len(self.units)
 
+    def train_sizes(self, sizes, seed):
+        if (self.split != "train" or not sizes or len(set(sizes)) != len(sizes)
+                or any(s < 32 or s % 32 for s in sizes)):
+            raise ValueError("Expected distinct positive multiples of 32 on the training split")
+        self.scales, self.scale_seed = tuple(sizes), seed
+
+    def global_side(self, row):
+        if not self.scales:
+            return self.side
+        # Stable across workers, restarts, image queries, both dates and data-parallel ranks.
+        key = json.dumps([self.scale_seed, row["images"]]).encode()
+        index = int.from_bytes(hashlib.sha256(key).digest()[:8], "big") % len(self.scales)
+        return self.scales[index]
+
     def __getitem__(self, i):
         indices = (i,) if self.units is None else self.units[i]
         row, task, variant, prompts = self.items[indices[0]]
-        inputs, size = read_inputs([self.root/p for p in row["images"]], self.side, self.native)
+        inputs, size = read_inputs([self.root/p for p in row["images"]], self.global_side(row), self.native)
         if list(size) != row["size"]:
             raise ValueError(f"Incorrect image size for {row['id']}")
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
