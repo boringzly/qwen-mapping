@@ -4,19 +4,21 @@
 
 ## 新整景分割实验
 
-2026 年 12 月 17 日补充的[整景分割数据](SCENES.md)已清点为 186 对。按用户确认的蓝绿红近红外顺序读取。整景对齐和清单核实已完成，无需重复准备。两组联合训练已排队，使用 `bash work/scripts/run_scenes.sh status` 和 `logs/seg-scenes-v1.{controls,train,half,fresh}.log` 核对。结果在 `work/runs/seg-scenes-v1`，模型是原图融合结构，训练集替换量不同。
+2026 年 12 月 17 日补充的[整景分割数据](SCENES.md)已清点为 186 对。按用户确认的蓝绿红近红外顺序读取。两组训练、六组新场景评测、两组原三份评测、同图复查和关闭局部修正测试均已完成，不要重启。见[完整对照](SCENE_RESULTS.md)。使用 `bash work/scripts/run_scenes.sh status` 核对服务器，`work/runs/seg-scenes-v1/` 下有 `controls.complete`、`train.complete`、`RESULTS.md`、`4B-scenes.html`。本机已同步 `runs/seg-scenes-v1/{half,fresh}/final`、对照表和汇总指标。
+
+下轮联合对照优先 half，新场景分割优先 fresh，树冠边界保留 native。整景数据试验使用原指令层。可优先实验按指令和图像内容调整局部修正强度，检查小框与微小变化误报，保留固定验证集。暂未切换默认权重。完整私有样本、坐标、逐样本复核记录和权重均不提交 Git。
 
 ## 原图局部融合接续
 
-2026 年 12 月 17 日启动[原图融合对照](NATIVE.md)，输出根目录为 `work/runs/native-v1`。使用 `bash work/scripts/run_native.sh status` 查队列，分别核对 `logs/native-v1.{equal,deep,native,focus}.log`。先补测两个旧模型，再用同一训练清单运行 native、focus。原始底座选择题评测单独写入 `vision-probe.json`。训练与旧模型补测都由服务器执行，不随账号切换停止。
+2026 年 12 月 17 日完成[原图融合对照](NATIVE.md)，输出根目录为 `work/runs/native-v1`。使用 `bash work/scripts/run_native.sh status` 查队列。[完整指标](NATIVE_RESULTS.md)已核对，原始底座选择题评测单独写入 `vision-probe.json`。本机已同步 `runs/native-v1/{native,focus,native-blend}/final`、`4B-native.html` 和结果摘要。
 
-独立的 `run_language.sh` 已排队，等待 `work/runs/native-v1/complete`，进度看 `logs/native-v1.language.log` 和两条 `logs/native-v1.*-language.log`。完成后从服务器项目根目录执行 `tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.native_report` 生成视觉对照表。
+独立的任务选择层试验与一半更新试验均已完成。native-blend 在 42 种原问法和 32 种补充问法中全部选对任务，另留 36 种中答对 34 种。仅在固定子集补测了空间结果，没有覆盖半数替换或全部替换模型。其余权重在服务器，勿混用结果。
 
 ## 夜间实验接续
 
 2026 年 12 月 17 日，[4B 八组对照](NIGHT.md) 已完成，见[完整结果](NIGHT_RESULTS.md)。每组从完整清洗池按配额抽取 6,000 条指令。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。队列的 `complete` 标记和八组各三份通过校验的结果均已确认，无需重复启动。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`，汇总表在 `work/runs/night-v1/ANALYSIS.md`。不要上传私有逐样本复核文件。
 
-本机已取回并校验 `runs/night-v1/{equal,deep}/final`。服务器保留全部八份候选权重。deep 在新变化验证上最优，equal 为下轮统一对照，原 768 保留作旧变化和分割对照。优先做小变化原生分辨率局部裁窗试验与人工复核。用户随后可能补充语义分割样本，确认目录和类别含义后另建清单，保持现有评测不变。
+本机已取回并校验 `runs/night-v1/{equal,deep}/final`。服务器保留全部八份候选权重。deep 在这八组的新变化验证上最优，equal 用作原图融合对照，原 768 保留作旧变化和分割对照。
 
 八组同图换指令复查也已完成。原工作区的 `runs/night-v1/` 已取回并校验 24 份评测结果、8 份 `query-check.json` 和离线对照表 `4B-comparison.html`。同目录的 `ANALYSIS.md` 含配对重采样和按面积分组的漏检统计。服务器副本位于 `work/runs/night-v1/`。无需重复训练或评测，报告可按[复现命令](NIGHT.md#同图换指令与离线报告)重新生成。
 

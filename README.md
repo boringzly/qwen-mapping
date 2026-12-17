@@ -4,7 +4,7 @@
 
 一个模型接收中文指令和影像，输出二值掩膜或矩形框。默认底座为 [Qwen3-VL-4B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct)。训练直接使用已有标注，无需教师模型。训练入口使用 [MS-SWIFT](https://github.com/modelscope/ms-swift) 4.6.2 的 Python Trainer，推理只依赖 PyTorch、Transformers 和图像处理库。
 
-近期实验包括 [4B 原图融合结果](docs/NATIVE_RESULTS.md) 和 [112 类转 30 类的整景分割对照](docs/SCENES.md)。`--native-fusion` 保持全局输入尺寸并增加原始 RGB 局部分支。旧权重仍可加载。
+近期实验包括 [4B 原图融合结果](docs/NATIVE_RESULTS.md)、[112 类转 30 类的整景分割对照](docs/SCENES.md)和[逐类实测及跨任务变化](docs/SCENE_RESULTS.md)。`--native-fusion` 保持全局输入尺寸并增加原始 RGB 局部分支。旧权重仍可加载。
 
 | 指令示例 | 输入 | 输出 |
 |---|---|---|
