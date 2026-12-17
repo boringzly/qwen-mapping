@@ -1,5 +1,5 @@
 """Matched registration stress and small-foreground segmentation probes. No test or training images."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import json
 import random
@@ -98,6 +98,28 @@ def samples(ids):
                 yield dict(sample, source=name)
 
 
+def check_routes(result):
+    """Score misrouted segment requests as empty masks. Verify the failed prompt frequencies."""
+    src = result["by_source"]
+    seg = result["metrics"]["segment/default"]
+    rows = [v for k, v in src.items() if k.startswith("segment/default/")]
+    require(seg["n"] == 568 and seg["empty"] == 0, "Small foreground cohort changed")
+    for field in ("n", "tp", "fp", "fn", "routed"):
+        require(sum(v[field] for v in rows) == seg[field], "Small foreground totals disagree")
+    require(all(v["n"] == v["routed"] for k, v in src.items() if k.startswith("change/")),
+            "Inspect change routing before using stress scores")
+    errors = result["route_errors"]
+    require(all(r["expected"] == "segment" and r["predicted"] != "segment" for r in errors),
+            "Unexpected task error")
+    confusion = result["true_by_predicted"]["segment"]
+    require(sum(confusion.values()) == seg["n"] and confusion["segment"] == seg["routed"],
+            "Segment routing matrix disagrees")
+    counts = result["segment_prompts"]
+    wrong = {r["prompt"] for r in errors}
+    require(len(wrong) == len(errors) and wrong <= set(counts) and sum(counts.values()) == seg["n"] and
+            sum(counts[p] for p in wrong) == seg["n"]-seg["routed"], "Misrouted prompt counts changed")
+
+
 def check(result, sha):
     require(result["weight"] == sha and result["manifest"] == VALID and result["broad"] == LAND_VALID and result["side"] == 768
             and result["threshold"] == .3 and result["margin"] == 8, "Stress protocol changed")
@@ -108,8 +130,7 @@ def check(result, sha):
         require(a["n"] == b["n"] == (64 if band == "large" else 128)
                 and a["tp"]+a["fn"] == b["tp"]+b["fn"], "Matched observations changed")
     require(src["change/default/identical"]["empty"] == 128, "Synthetic negatives changed")
-    require(not result["route_errors"] and all(v["n"] == v["routed"] for v in src.values()),
-            "Check incorrect routes before publishing stress tests")
+    check_routes(result)
     return {k: (v["n"], v["tp"]+v["fn"], v["empty"]) for k, v in src.items()}
 
 
@@ -126,7 +147,14 @@ def run(name):
         model, config = open_checkpoint(folder/"final", device)
         require(config["size"] == 768 and not config["smoke"], "Not a 768 model")
         ids = []
-        report = evaluate(model, samples(ids), device, .3, diagnostics=True)
+        frequencies = Counter()
+        def stream():
+            for sample in samples(ids):
+                if sample["task"] == "segment":
+                    frequencies[sample["prompt"]] += 1
+                yield sample
+        report = evaluate(model, stream(), device, .3, diagnostics=True)
+        report["segment_prompts"] = frequencies
         digest = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
         report.update(weight=sha, selection=digest, manifest=VALID, broad=LAND_VALID, threshold=.3, side=768, margin=8)
         atomic(path, json.dumps(report, indent=2))

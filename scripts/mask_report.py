@@ -43,7 +43,7 @@ def update():
         def cd(band, field="foreground_iou"):
             return src["change/default/"+band][field]
         m = test["metrics"]["segment/default"]
-        stress[name] = dict(small=m["foreground_iou"], samples=m["n"], minor=cd("minor"),
+        stress[name] = dict(small=m["foreground_iou"], samples=m["n"], routed=m["routed"], minor=cd("minor"),
                             moved=cd("minor-shift"), same=cd("identical", "empty_false_pixel_rate"),
                             shifted=cd("identical-shift", "empty_false_pixel_rate"),
                             major=cd("large"), majorMoved=cd("large-shift"), params=config["parameters"])
@@ -73,7 +73,7 @@ def report(d):
         t, f, miss = counts[tiny, i].sum(0)
         change.append([n, r["cd"], c["tp"]/(c["tp"]+c["fn"]), r["minor"], t/max(1, t+f+miss),
                        int((tp[tiny, i] == 0).sum()), r["falseArea"], r["oldcd"]])
-        subset.append([n, s["samples"], s["small"], s["same"], s["shifted"], s["minor"],
+        subset.append([n, s["samples"], s["routed"], s["small"], s["same"], s["shifted"], s["minor"],
                        s["moved"], s["major"], s["majorMoved"]])
         if n in ("diverse", "contour", "align"):
             base = ARMS.index("repeat" if n == "diverse" else "diverse")
@@ -100,10 +100,11 @@ def report(d):
              table(["版本", "范围", "差值", "95% 下界", "95% 上界"], effects),
              "## 小区域与配准压力测试",
              "小前景分割取 800 条整景、400 条新增分割和 1,000 条大类分割中前景占有效像素不超过 1% 的非空请求。"
+             "分割路由错误仍保留在样本中，按空掩膜计分。"
              "对同一张 A 图复制两次，第二张分别保持不动或向四个方向之一平移 4 个原图像素。这里没有真实地物变化。"
              "另外从真实小变化选 128 对、较大变化选 64 对，单独对第二期施加相同扰动。"
              "全部变化压力测试去掉边缘 8 像素，真实变化标签固定在第一期坐标。这里的子集与主评测不能合并。",
-             table(["版本", "小前景数", "小前景 IoU", "复制图误报面积", "复制图平移误报面积", "小变化 IoU",
+             table(["版本", "小前景数", "分割路由正确", "小前景 IoU", "复制图误报面积", "复制图平移误报面积", "小变化 IoU",
                     "小变化平移 IoU", "大变化 IoU", "大变化平移 IoU"], subset),
              "## 增量 SHA-256",
              *[f'- {n}  `{parse(ROOT/n/"checked.json")["sha256"]}`' for n in ARMS]]

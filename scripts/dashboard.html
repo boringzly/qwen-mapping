@@ -101,7 +101,7 @@ details p{margin:.6em 0}
 <p class="small">原指令下，每行列出占多分像素最多的标注类别及占比。背景地类分布会影响这个比例。其他标注包括未合入这些大类的有效像素。</p>
 <div class="scroll" id="land-spill"></div></details>
 <div id="mask-table" class="scroll"></div>
-<p class="small">小前景为分割标注占有效区域不超过 1% 的非空请求。小变化为变化标注不超过 1% 的正图对。以下压力测试不计入主结果。</p>
+<p class="small">小前景为分割标注占有效区域不超过 1% 的非空请求。分割路由错误按空掩膜计分。小变化为变化标注不超过 1% 的正图对。以下压力测试不计入主结果。</p>
 <div id="stress-table" class="scroll"></div>
 <p class="small">复制同一张图作为两期，第二期原样保留或平移 4 个原图像素。该测试没有真实地物变化。真实两期标注以建设用地为主，林草耕水覆盖较少，空标注区域的预测需复核。</p>
 </section>
@@ -293,8 +293,8 @@ if(d.masks){
   const r=d.rows.find(a=>a.id===k),v=m.probes[k]?.new768;
   return row([names[k],m.stress[k]?.params?.toLocaleString('zh-CN')||'—',...[r.scene,r.edge,v?.seg,v?.edge,r.cd,r.minor,r.falseArea].map(pct)]);
  }));
- $('stress-table').innerHTML=table(['结构','小前景数','小前景 IoU','复制图误报面积','平移后误报面积','小变化 IoU','平移后 IoU'],ids.map(k=>{
-  const t=m.stress[k];return row([names[k],t?.samples||'—',...[t?.small,t?.same,t?.shifted,t?.minor,t?.moved].map(pct)]);
+ $('stress-table').innerHTML=table(['结构','小前景数','分割路由正确','小前景 IoU','复制图误报面积','平移后误报面积','小变化 IoU','平移后 IoU'],ids.map(k=>{
+  const t=m.stress[k];return row([names[k],t?.samples||'—',t?.routed??'—',...[t?.small,t?.same,t?.shifted,t?.minor,t?.moved].map(pct)]);
  }));
 }
 draw();

@@ -8,11 +8,26 @@ from torch.nn import functional as F
 from qwen_rs.backbone import Tuning
 from qwen_rs.native import ContourRefine, TemporalAlign, contour_loss
 from qwen_rs.runtime import build, open_checkpoint, save, warm_start
-from scripts.mask_stress import move, ordered_labels, selection, transform
+from scripts.mask_stress import check_routes, move, ordered_labels, selection, transform
 from scripts.object_experiment import MASK_ARMS, arguments
 
 
 class MaskTest(unittest.TestCase):
+    def test_count_misroutes_instead_of_dropping_foregrounds(self):
+        row = dict(n=568, routed=531, empty=0, tp=40, fp=10, fn=100)
+        data = dict(metrics={"segment/default": row},
+                    by_source={"segment/default/broad": row, "change/default/empty": dict(n=128, routed=128)},
+                    true_by_predicted={"segment": {"segment": 531, "detect": 37, "change": 0}},
+                    route_errors=[dict(prompt="A", expected="segment", predicted="detect")],
+                    segment_prompts={"A": 37, "B": 531})
+        check_routes(data)
+        data["route_errors"] = []
+        with self.assertRaises(ValueError):
+            check_routes(data)
+        data["by_source"]["change/default/empty"]["routed"] = 127
+        with self.assertRaisesRegex(ValueError, "change routing"):
+            check_routes(data)
+
     def test_shift_native_global_and_no_wrap(self):
         native = torch.zeros(2, 3, 32, 32, dtype=torch.uint8)
         native[0, :, 12:16, 10:14] = 255

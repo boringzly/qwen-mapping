@@ -4,7 +4,7 @@ import json
 import time
 
 from scripts.dashboard import DEST, LABELS, collect, progress, render, snapshot
-from scripts.native_report import table
+from scripts.native_report import load_cases, paired_iou, table
 from scripts.night import atomic, checksum, parse, require
 from scripts.object_experiment import (ARMS, DIGEST, INIT, PARENT, PROBES, ROOT, UNITS, VALID,
                                        arguments, check_plan, score_check)
@@ -72,6 +72,18 @@ def update():
     return d
 
 
+def change_effects():
+    counts, positive, pixels = load_cases(MODELS, folders={"before": PARENT, **{n: ROOT/n for n in ARMS}})
+    tp, fp, fn = counts.transpose(2, 0, 1)
+    rows = []
+    for title, mask in (("全部", pixels > 0), ("≤1%", (positive > 0) & (positive*100 <= pixels)),
+                        ("≤0.1%", (positive > 0) & (positive*1000 <= pixels))):
+        for i, j in ((0, 1), (0, 2), (1, 2)):
+            diff = paired_iou(tp[mask][:, [i, j]], (tp+fp+fn)[mask][:, [i, j]])
+            rows.append([MODELS[j]+" − "+MODELS[i], title, int(mask.sum()), *(f"{v[1]:+.3f}" for v in diff)])
+    return table(["版本", "范围", "图对数", "差值", "95% 下界", "95% 上界"], rows)
+
+
 def report(d):
     require(d["done"], "Not final")
     results = d["objects"]["probes"]
@@ -93,11 +105,14 @@ def report(d):
                       table(["类别", "任务", "正图", *MODELS], details)])
     lines.extend(["## 原能力复测",
                   table(["版本", "整景 IoU", "整景边界 F1", "原分割 IoU", "检测 F1", "小框命中 / 914",
-                         "变化 IoU", "小变化 IoU", "负图误报面积"],
+                         "变化 IoU", "小变化 IoU", "空标注图预测占比"],
                         [[r["id"], *(r[k] for k in ("scene", "edge", "seg", "det", "hits", "cd", "minor", "falseArea"))]
                          for r in d["rows"] if r["id"] in ("adaptive", *ARMS)]),
                   "原验证清单与阈值不变。小变化为正样本中变化面积不超过 1% 的子集。"
+                  "建设用地变化占主要部分，林草耕水变化的标注较少。空标注图的预测需判读后才能认定为误报。"
                   "本次测试区分全局输入缩放和指令措辞，尚不足以验证任意真实分辨率、开放类别或变化方向。",
+                  "变化 IoU 的配对差值，单位为百分点。按验证图对重采样 2,000 次，区间不含空间相关性和训练波动。",
+                  change_effects(),
                   "## 最终增量 SHA-256",
                   *[f'- {n}  `{parse((PARENT if n == "before" else ROOT/n)/"checked.json")["sha256"]}`'
                     for n in MODELS]])

@@ -57,4 +57,6 @@ tail -n 5 logs/objects-v1.log
 
 ## 结果与本机判读
 
+两组已完成训练、全量评测和图集导出。见[逐类成绩与变化检测对照](OBJECTS_RESULTS.md)。
+
 自动衔接脚本 `scripts/queue_objects.sh` 等待上一轮两组验证和附加作业完成。部署后在 Docker 内运行 `scripts.object_report --watch` 输出汇总，全部校验通过后生成 `runs/objects-v1/RESULTS.md`。单独的 `scripts.object_gallery` 为每类取首张正样本与首张负样本，没有负样本时取最后一张正样本。共 20 张，按清单顺序确定，选择不依赖模型预测。私有文件 `runs/objects-v1/private-gallery.json` 只同步到原工作区 `runs/dashboard`，由 `scripts/Sync-Dashboard.ps1` 在本机注入预览。Git 只保留模板、代码和汇总。专家判读入口与已保存记录不变。
