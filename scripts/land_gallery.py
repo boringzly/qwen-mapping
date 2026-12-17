@@ -1,4 +1,4 @@
-"""Private seven-category and two-date comparisons, selected on ground truth alone."""
+"""Private broad-category and two-date comparisons, selected on ground truth alone."""
 from collections import defaultdict
 import base64
 from io import BytesIO
@@ -20,8 +20,10 @@ def choose():
     check_val(LAND/"diverse", VALID)
     check_val(EVAL["change"][0], EVAL["change"][1])
     land = Instructions(LAND/"diverse", "val", 768, native=True)
+    from scripts.land_data import PILOT, EXTRA
     for k in KEYS:
-        expected = {k, k % 7 + 1}
+        subset = PILOT if k in PILOT else EXTRA
+        expected = {k, subset[(subset.index(k)+1) % len(subset)]}
         i = next(i for i in range(0, len(land), 2) if
                  {land.items[j][0]["foreground"] for j in (i, i+1)} == expected and
                  all(bool((land[j]["target"] > 0).any()) for j in (i, i+1)))
@@ -47,7 +49,7 @@ def jpeg(tensor):
 def run():
     torch.set_num_threads(2)
     samples = list(choose())
-    require(len(samples) == 20, "Unexpected sample selection")
+    require(len(samples) == 2*len(KEYS)+6, "Unexpected sample selection")
     items = []
     for s, label in samples:
         gt = s["target"][0, 0].numpy()
@@ -61,7 +63,7 @@ def run():
     for name in ("fixed", *TRIALS):
         folder = ROOT/name
         sha = checksum(folder/"final/rs.safetensors")
-        require(parse(folder/"checked.json")["sha256"] == parse(folder/"seven/result.json")["weight"] == sha,
+        require(parse(folder/"checked.json")["sha256"] == parse(folder/"broad/result.json")["weight"] == sha,
                 "Model changed")
         hashes[name] = sha
         model, meta = open_checkpoint(folder/"final", device)

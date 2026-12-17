@@ -66,7 +66,7 @@ do {
             if (Test-Path -LiteralPath $landPath) {
                 $landJson=[IO.File]::ReadAllText($landPath)
                 $land=$landJson | ConvertFrom-Json -AsHashtable
-                if ($land.items.Count -ne 20 -or $land.manifest -ne '53aa989aad38b326b767790fa11b7705f809149a86b576b061c1f74b3c9673ef') {
+                if ($land.items.Count -ne 26 -or $land.manifest -ne '3e1cc8d0224786049b6986eacc320d994b76f087de7de2b1ddbc28990087e535') {
                     throw 'Unexpected land gallery.'
                 }
             }

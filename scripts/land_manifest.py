@@ -44,9 +44,9 @@ def query(tile, cls, visit):
     key = f'land-{tile["index"]}'
     text = HELD if tile["split"] == "val" else PROMPTS[visit % len(PROMPTS)]
     return dict(id=key+f"-{cls}-{visit}", source_id=key, split=tile["split"], group="scenes-"+tile["group"],
-                dataset="land7", task="segment", category=cls, query=name, instruction=text.format(name),
+                dataset="land-cover-v2", task="segment", category=cls, query=name, instruction=text.format(name),
                 images=[tile["image"].replace("tiles/", "areas/")], size=[512, 512],
-                mask=tile["mask"].replace("tiles/", "areas/"), foreground=cls, class_ids=list(range(8)),
+                mask=tile["mask"].replace("tiles/", "areas/"), foreground=cls, class_ids=[0, *KEYS],
                 ignore_index=255)
 
 
@@ -76,7 +76,7 @@ def check_tiles(groups):
                 for key, field in (("image", "sha256"), ("mask", "label_sha256")):
                     with Image.open(ROOT/tile[key]) as im:
                         require(hashlib.sha256(im.tobytes()).hexdigest() == tile[field], "Asset drift")
-    require(not parts["train"].intersection(parts["val"]) and len(locations) == len(hashes) == 3150,
+    require(not parts["train"].intersection(parts["val"]) and len(locations) == len(hashes) == 2800+50*len(KEYS),
             "Geographic group overlap")
 
 
@@ -86,7 +86,7 @@ def build():
     cohorts = parse(ROOT/"land.json")
     check_tiles(cohorts)
     valid = [query(t, c, 0) for pair in cohorts["val"] for t in pair for c in t["requests"]]
-    require(len(valid) == 700 and Counter(r["foreground"] for r in valid) == {k: 100 for k in KEYS},
+    require(len(valid) == 100*len(KEYS) and Counter(r["foreground"] for r in valid) == {k: 100 for k in KEYS},
             "Validation quota drift")
     audit = dict(replay=checksum(ROOT/"replay.json"), land=checksum(ROOT/"land.json"), arms={})
     compare = None
@@ -97,7 +97,7 @@ def build():
         focused = requests(cohorts["train"], name == "repeat")
         selected = common + focused
         require(len(selected) == len({r["id"] for r in selected}), "Repeated query")
-        require(len(focused) == 5600 and Counter(r["foreground"] for r in focused) == {k: 800 for k in KEYS},
+        require(len(focused) == 5600 and Counter(r["foreground"] for r in focused) == {k: 560 for k in KEYS},
                 "Training quota drift")
         experiment = common + [{k: row[k] for k in ("group", "foreground", "instruction")} for row in focused]
         require(compare is None or compare == experiment, "Study conditions changed")

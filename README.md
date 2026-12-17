@@ -1,6 +1,6 @@
 # Qwen 遥感指令解译
 
-[固定实验看板](docs/RESULTS.md) · [十类补充样本与多尺寸训练](docs/OBJECTS.md) · [4B 自适应局部融合与小目标头](docs/ADAPTIVE.md) · [整景分割实测](docs/SCENE_RESULTS.md)
+[固定实验看板](docs/RESULTS.md) · [大类分割](docs/LAND.md) · [变化与边界结构](docs/MASKS.md) · [十类补充样本与多尺寸训练](docs/OBJECTS.md) · [4B 自适应局部融合与小目标头](docs/ADAPTIVE.md) · [整景分割实测](docs/SCENE_RESULTS.md)
 
 [新账号与新会话接手指南](docs/HANDOFF.md) · [4B 原图局部与全局融合](docs/NATIVE.md) · [4B 八组实测](docs/NIGHT_RESULTS.md) · [夜间实验配置](docs/NIGHT.md) · [变化检测正负样本实验](docs/CHANGE.md) · [512 与 768 对照](docs/COMPARISON.md) · [实验记录](docs/EXPERIMENTS.md) · [768 全量运行脚本](scripts/run768.sh)
 

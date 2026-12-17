@@ -85,7 +85,7 @@ def samples(ids):
             yield transform(s, "identical-shift", delta, True)
     check_val(SCENES/"half", HASHES["val"])
     check_val(LAND/"diverse", LAND_VALID)
-    for name, folder in (("scenes", SCENES/"half"), ("supplement", DATA), ("seven", LAND/"diverse")):
+    for name, folder in (("scenes", SCENES/"half"), ("supplement", DATA), ("broad", LAND/"diverse")):
         dataset = Instructions(folder, "val", 768, True)
         for i, (row, task, *_) in enumerate(dataset.items):
             if task != "segment":
@@ -99,7 +99,7 @@ def samples(ids):
 
 
 def check(result, sha):
-    require(result["weight"] == sha and result["manifest"] == VALID and result["seven"] == LAND_VALID and result["side"] == 768
+    require(result["weight"] == sha and result["manifest"] == VALID and result["broad"] == LAND_VALID and result["side"] == 768
             and result["threshold"] == .3 and result["margin"] == 8, "Stress protocol changed")
     src = result["by_source"]
     require(result["metrics"]["change/default"]["n"] == 896, "Change stress incomplete")
@@ -128,7 +128,7 @@ def run(name):
         ids = []
         report = evaluate(model, samples(ids), device, .3, diagnostics=True)
         digest = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
-        report.update(weight=sha, selection=digest, manifest=VALID, seven=LAND_VALID, threshold=.3, side=768, margin=8)
+        report.update(weight=sha, selection=digest, manifest=VALID, broad=LAND_VALID, threshold=.3, side=768, margin=8)
         atomic(path, json.dumps(report, indent=2))
     report = parse(path)
     print(name, check(report, sha), flush=True)

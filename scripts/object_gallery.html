@@ -1,6 +1,6 @@
 <section class="box" id="ten-gallery">
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
-<p class="small">七类对照中，同一图号有两条不同地物指令。变化图可切换时相。十类补充样本按清单顺序各取一张正图和一张负图，没有负图时取另一张正图。预测使用原图，全局长边 768。</p>
+<p class="small">大类对照中，同一图号有两条不同地物指令。变化图可切换时相。十类补充样本按清单顺序各取一张正图和一张负图，没有负图时取另一张正图。预测使用原图，全局长边 768。</p>
 <label id="gaDates" hidden>底图时相<select id="gaDate"><option value="image">第二期</option><option value="earlier">第一期</option></select></label>
 <div class="flex"><b id="gaPrompt"></b><label>覆盖强度 <input type="range" id="gaOpacity" min="0" max="100" value="62"></label></div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;margin-top:16px" id="gaGrid"></div>

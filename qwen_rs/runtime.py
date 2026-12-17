@@ -161,7 +161,8 @@ def summarize(shards):
 
 
 @torch.no_grad()
-def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False, diagnostics=False):
+def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False, diagnostics=False,
+             segment_observer=None):
     """Free routing. Each rank evaluates a disjoint, unpadded slice."""
     model.eval()
     totals = defaultdict(empty_counts)
@@ -170,6 +171,8 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
     cases = []
     details = defaultdict(Counter)
     rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
+    if segment_observer is not None and world != 1:
+        raise ValueError("Segmentation observers require a single evaluation process")
     levels = sorted({threshold, *extra_thresholds})
     stream = dataset if world == 1 else (dataset[i] for i in range(rank, len(dataset), world))
     for r in stream:
@@ -206,6 +209,8 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
             mask = mask & valid
             tp = (gold & mask).sum().item()
             positives, predicted = gold.sum().item(), mask.sum().item()
+            if task == "segment" and segment_observer is not None:
+                segment_observer(r, mask)
             if diagnostics and task == "segment":
                 edges = edge_counts(mask.to(device), gold.to(device), valid.to(device))
                 for key in detail_keys:

@@ -40,7 +40,7 @@ if [[ ! -e $root/masks-complete ]]; then
   lane() {
     local gpu=$1 name=$2 phase free required
     if [[ -f $root/$name.state && $(cat "$root/$name.state") == complete ]]; then return 0; fi
-    for phase in train seven scenes new pilot stress legacy queries change; do
+    for phase in train broad scenes new pilot stress legacy queries change; do
       required=13500
       if [[ $phase == train ]]; then required=23000; fi
       free=$(nvidia-smi -i "$gpu" --query-gpu=memory.free --format=csv,noheader,nounits)
@@ -58,7 +58,7 @@ if [[ ! -e $root/masks-complete ]]; then
   }
   study() {
     if [[ $1 == 0 && ! -f $root/fixed/reword/checked.json ]]; then
-      run 0 land_experiment fixed seven >>"$log.fixed.log" 2>&1
+      run 0 land_experiment fixed broad >>"$log.fixed.log" 2>&1
     fi
     lane "$1" "$2"
     lane "$1" "$3"
