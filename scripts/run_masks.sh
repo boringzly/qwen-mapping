@@ -6,7 +6,7 @@ root=work/runs/objects-v1
 log=logs/masks-v1
 if [[ ${1:-status} == status ]]; then
   date -u
-  for name in contour align; do
+  for name in repeat diverse contour align; do
     stage=waiting
     if [[ -f $root/$name.state ]]; then stage=$(cat "$root/$name.state"); fi
     echo "$name $stage"
@@ -33,14 +33,14 @@ run() {
     python -u -m "scripts.$2" "${@:3}"
 }
 if [[ ! -e $root/masks-complete ]]; then
-  run "" object_experiment verify
+  run "" land_experiment verify
   run "" mask_report --watch >>"$log.dashboard.log" 2>&1 7>&- &
   watcher=$!
   trap 'kill "$watcher" 2>/dev/null || true' EXIT
   lane() {
     local gpu=$1 name=$2 phase free required
     if [[ -f $root/$name.state && $(cat "$root/$name.state") == complete ]]; then return 0; fi
-    for phase in train scenes new pilot stress legacy queries change; do
+    for phase in train seven scenes new pilot stress legacy queries change; do
       required=13500
       if [[ $phase == train ]]; then required=23000; fi
       free=$(nvidia-smi -i "$gpu" --query-gpu=memory.free --format=csv,noheader,nounits)
@@ -48,16 +48,23 @@ if [[ ! -e $root/masks-complete ]]; then
       echo "$phase" >"$root/$name.state"
       echo "$(date -u) $name $phase"
       if [[ $phase == stress ]]; then
-        if [[ $gpu == 0 ]]; then run "$gpu" mask_stress fixed >>"$log.fixed.log" 2>&1; fi
+        if [[ $name == repeat ]]; then run "$gpu" mask_stress fixed >>"$log.fixed.log" 2>&1; fi
         run "$gpu" mask_stress "$name" >>"$log.$name.log" 2>&1
       else
-        run "$gpu" object_experiment "$name" "$phase" >>"$log.$name.log" 2>&1
+        run "$gpu" land_experiment "$name" "$phase" >>"$log.$name.log" 2>&1
       fi
     done
     echo complete >"$root/$name.state"
   }
-  lane 0 contour & first=$!
-  lane 1 align & second=$!
+  study() {
+    if [[ $1 == 0 && ! -f $root/fixed/reword/checked.json ]]; then
+      run 0 land_experiment fixed seven >>"$log.fixed.log" 2>&1
+    fi
+    lane "$1" "$2"
+    lane "$1" "$3"
+  }
+  study 0 repeat contour & first=$!
+  study 1 diverse align & second=$!
   failed=0
   wait "$first" || failed=1
   wait "$second" || failed=1
@@ -67,4 +74,9 @@ if [[ ! -e $root/masks-complete ]]; then
   trap - EXIT
 fi
 run "" mask_report
+if [[ ! -s $root/private-land.json ]]; then
+  free=$(nvidia-smi -i 0 --query-gpu=memory.free --format=csv,noheader,nounits)
+  [[ $free =~ ^[0-9]+$ ]] && ((free >= 13500)) || { echo 'GPU 0 busy'; exit 3; }
+  run 0 land_gallery
+fi
 echo complete

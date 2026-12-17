@@ -4,7 +4,7 @@
 
 ## 晚间分割和变化研究
 
-用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。已提交等待队列，固定与混合尺寸实验成功发布后继续 contour、align，使用相同 fixed 训练清单与预算。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
+用户优先关心分割与变化。现有二值变化标注以建设用地为主，林草耕水变化相对较少。阅读[分割与变化结构对照](MASKS.md)。用户重点关注[耕地、林地、水域、草地、居民地、道路和大棚](LAND.md)。先前尚未启动的双组排队方案已改为四组。十类实验完成后，两张卡分别运行 repeat → contour 和 diverse → align，每组均从 fixed 出发。居民地暂以房屋建筑近似。先查 `bash work/scripts/run_masks.sh status`、`logs/masks-v1.log` 和队列进程。已有任务时不要重复运行。查看 `work/runs/objects-v1/MASKS.md` 与 `masks-complete`。不得将空标注区域预测全部视作专家认定的误报。用户可以直接在本机备注点选变化类型。
 
 ## 十类补充样本
 

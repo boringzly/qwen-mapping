@@ -13,9 +13,10 @@ from qwen_rs.data import Instructions
 from qwen_rs.runtime import evaluate, open_checkpoint
 from scripts.night import EVAL, atomic, check_val, checksum, parse, read, require
 from scripts.object_experiment import DATA, MASK_ARMS, PARENT, ROOT, VALID, check_plan
+from scripts.land_experiment import LAND, TRIALS, VALID as LAND_VALID
 from scripts.scene_experiment import DATA as SCENES, HASHES
 
-ARMS = ("fixed", *MASK_ARMS)
+ARMS = ("fixed", *TRIALS)
 SHIFTS = ((4, 0), (-4, 0), (0, 4), (0, -4))
 
 
@@ -83,7 +84,8 @@ def samples(ids):
             yield transform(s, "identical", (0, 0), True)
             yield transform(s, "identical-shift", delta, True)
     check_val(SCENES/"half", HASHES["val"])
-    for name, folder in (("scenes", SCENES/"half"), ("supplement", DATA)):
+    check_val(LAND/"diverse", LAND_VALID)
+    for name, folder in (("scenes", SCENES/"half"), ("supplement", DATA), ("seven", LAND/"diverse")):
         dataset = Instructions(folder, "val", 768, True)
         for i, (row, task, *_) in enumerate(dataset.items):
             if task != "segment":
@@ -97,7 +99,7 @@ def samples(ids):
 
 
 def check(result, sha):
-    require(result["weight"] == sha and result["manifest"] == VALID and result["side"] == 768
+    require(result["weight"] == sha and result["manifest"] == VALID and result["seven"] == LAND_VALID and result["side"] == 768
             and result["threshold"] == .3 and result["margin"] == 8, "Stress protocol changed")
     src = result["by_source"]
     require(result["metrics"]["change/default"]["n"] == 896, "Change stress incomplete")
@@ -126,7 +128,7 @@ def run(name):
         ids = []
         report = evaluate(model, samples(ids), device, .3, diagnostics=True)
         digest = hashlib.sha256(json.dumps(ids).encode()).hexdigest()
-        report.update(weight=sha, selection=digest, manifest=VALID, threshold=.3, side=768, margin=8)
+        report.update(weight=sha, selection=digest, manifest=VALID, seven=LAND_VALID, threshold=.3, side=768, margin=8)
         atomic(path, json.dumps(report, indent=2))
     report = parse(path)
     print(name, check(report, sha), flush=True)

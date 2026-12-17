@@ -13,7 +13,7 @@ MODELS = ("before", *ARMS)
 PROTOCOL = {"new768": "长边 768", "new512": "长边 512", "wording": "长边 768 改写指令"}
 
 
-def new_results(done, models=MODELS):
+def new_results(done, models=MODELS, plans=None):
     population = None
     records = {}
     for name in models:
@@ -26,7 +26,8 @@ def new_results(done, models=MODELS):
             require(checksum(folder/"final/rs.safetensors") == digest, "Weights changed")
             if name != "before":
                 plan = parse(folder.with_suffix(".plan.json"))
-                require(plan == dict(args=arguments(name), init=INIT, train=DIGEST), "Plan changed")
+                expected = plans(name) if plans else dict(args=arguments(name), init=INIT, train=DIGEST)
+                require(plan == expected, "Plan changed")
         records[name] = {}
         for probe in PROBES:
             dest = ROOT/name/probe

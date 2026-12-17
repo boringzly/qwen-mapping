@@ -89,7 +89,13 @@ def train(name):
     check_plan()
     folder = ROOT/name
     train_run(folder, DIGEST, lambda resume: arguments(name, resume), init_hash=INIT)
-    info = check_weights("equal", folder=folder, native=True, pairs=PAIRS, units=UNITS)
+    final_check(name, PAIRS, UNITS)
+
+
+def final_check(name, pairs, units):
+    import torch
+    folder = ROOT/name
+    info = check_weights("equal", folder=folder, native=True, pairs=pairs, units=units)
     config = parse(folder/"final/rs.json")
     require(config.get("train_sizes", []) == ([512, 640, 768] if name == "mixed" else []), "Wrong scales")
     require(config["tuning"]["adaptive_fusion"] and config["tuning"]["small_head"], "Wrong model architecture")
@@ -173,10 +179,15 @@ def novel(name):
 
 
 def run(name, phase):
-    require(name in (*ARMS, *MASK_ARMS) or (name, phase) == ("before", "new"), "Invalid stage")
+    require(name in ARMS or (name, phase) == ("before", "new"), "Invalid stage")
     if phase == "train":
         train(name)
-    elif phase == "new":
+    else:
+        retain(name, phase)
+
+
+def retain(name, phase):
+    if phase == "new":
         novel(name)
     elif phase == "scenes":
         scene_eval(name, run_root=ROOT)
@@ -197,7 +208,7 @@ def run(name, phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", choices=(*ARMS, *MASK_ARMS, "before", "verify"))
+    parser.add_argument("name", choices=(*ARMS, "before", "verify"))
     parser.add_argument("phase", nargs="?", choices=("train", "new", "scenes", *PHASES, "queries"))
     args = parser.parse_args()
     ROOT.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,9 @@ from scripts.dashboard import DEST, collect, progress, render
 from scripts.mask_stress import ARMS, check
 from scripts.native_report import checked, load_cases, paired_iou, table
 from scripts.night import atomic, checksum, parse, require
-from scripts.object_experiment import MASK_ARMS, ROOT, UNITS
+from scripts.object_experiment import ROOT
+from scripts.land_experiment import TRIALS, UNITS, plan
+from scripts.land_scores import aggregate, land_tables
 from scripts.object_report import new_results, update as prior
 
 
@@ -14,13 +16,13 @@ def update():
     d = prior()
     require(d["done"], "Wait for fixed/mixed release")
     done = (ROOT/"masks-complete").is_file()
-    progress_rows = {name: progress(ROOT, name, UNITS//4) for name in MASK_ARMS}
-    probes = new_results(done, ARMS)
+    progress_rows = {name: progress(ROOT, name, UNITS//4) for name in TRIALS}
+    probes = new_results(done, ARMS, plans=plan)
     rows = {r["id"]: r for r in d["rows"]}
     stress, selection, population = {}, None, None
     for name in ARMS:
         folder = ROOT/name
-        if name in MASK_ARMS:
+        if name in TRIALS:
             row = collect(name, study=ROOT)
             rows[name] = row
             d["rows"].append(row)
@@ -47,7 +49,8 @@ def update():
                             major=cd("large"), majorMoved=cd("large-shift"), params=config["parameters"])
     if done:
         require(all(x["done"] for x in progress_rows.values()), "Wait for both lanes")
-    d.update(done=done, masks=dict(state=progress_rows, stress=stress, probes=probes))
+    d.update(done=done, masks=dict(state=progress_rows, stress=stress, probes=probes,
+                                   budget=UNITS//4, land=aggregate(ARMS, done)))
     return d
 
 
@@ -72,18 +75,19 @@ def report(d):
                        int((tp[tiny, i] == 0).sum()), r["falseArea"], r["oldcd"]])
         subset.append([n, s["samples"], s["small"], s["same"], s["shifted"], s["minor"],
                        s["moved"], s["major"], s["majorMoved"]])
-        if i:
+        if n in ("diverse", "contour", "align"):
+            base = ARMS.index("repeat" if n == "diverse" else "diverse")
             for title, mask in (("全部", pixels > 0), ("≤1%", small), ("≤0.1%", tiny)):
-                ci = paired_iou(tp[mask][:, [0, i]], (tp+fp+fn)[mask][:, [0, i]])
-                effects.append([n, title, *(f"{v[1]:+.3f}" for v in ci)])
+                ci = paired_iou(tp[mask][:, [base, i]], (tp+fp+fn)[mask][:, [base, i]])
+                effects.append([n+" − "+ARMS[base], title, *(f"{v[1]:+.3f}" for v in ci)])
     for k, val in probes["fixed"]["new768"]["classes"].items():
         if val["task"] == "分割":
             seg.append([k, val["positive"], *(probes[n]["new768"]["classes"][k]["score"] for n in ARMS)])
-    lines = ["# 4B 分割与变化结构对照",
-             "三组使用同一初始权重、13,362 条训练请求、固定长边 768 和 3,134 步。"
-             "fixed 为对照。contour 加分割边界辅助监督和像素修正。align 加双向局部匹配。"
+    lines = ["# 4B 七类地物分割和变化检测对照",
+             "fixed 是本轮训练前的起点。其余四组均从 fixed 续训，使用 14,600 条请求、固定长边 768 和 2,767 步。"
+             "repeat 用 1,400 张新图各两次，diverse 用 2,800 张新图各一次。contour 和 align 与 diverse 同清单，分别增加分割边界修正和双向局部匹配。"
              "每组独立训练一次，共用原验证清单。自动路由，掩膜阈值 0.5，框置信度 0.3，框匹配 IoU 至少 0.5。",
-             "## 分割与检测保留情况",
+             *land_tables(d["masks"]["land"], ARMS), "## 分割与检测保留情况",
              table(["版本", "可训练参数", "整景 IoU", "26 类均值", "整景边界 F1", "原分割 IoU", "原边界 F1",
                     "新增分割 IoU", "新增边界 F1", "原检测 F1"], overall),
              table(["新增分割类别", "正图 / 100", *ARMS], seg),
@@ -92,10 +96,10 @@ def report(d):
              "小变化与极小变化分别按整对影像的标注面积不超过 1% 和 0.1% 统计。",
              table(["版本", "22,248 对 IoU", "像素召回", "小变化 IoU", "极小变化 IoU", "极小变化零命中 / 803",
                     "空标注图预测面积占比", "原变化 IoU"], change),
-             "相对 fixed 的配对重采样差值，单位为百分点。区间反映验证图对的抽样波动，未覆盖重复训练与空间相关性。",
+             "配对重采样差值，单位为百分点。区间反映验证图对的抽样波动，未覆盖重复训练与空间相关性。",
              table(["版本", "范围", "差值", "95% 下界", "95% 上界"], effects),
              "## 小区域与配准压力测试",
-             "小前景分割取 800 条整景与 400 条新增分割中前景占有效像素不超过 1% 的非空请求。"
+             "小前景分割取 800 条整景、400 条新增分割和 700 条七类分割中前景占有效像素不超过 1% 的非空请求。"
              "对同一张 A 图复制两次，第二张分别保持不动或向四个方向之一平移 4 个原图像素。这里没有真实地物变化。"
              "另外从真实小变化选 128 对、较大变化选 64 对，单独对第二期施加相同扰动。"
              "全部变化压力测试去掉边缘 8 像素，真实变化标签固定在第一期坐标。这里的子集与主评测不能合并。",

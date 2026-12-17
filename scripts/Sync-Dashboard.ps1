@@ -50,12 +50,34 @@ do {
                 throw 'Unexpected private gallery.'
             }
             $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'object_gallery.html'))
+            $landPath = Join-Path $dir 'private-land.json'
+            $landJson = '{"items":[]}'
+            if ($ThroughMasks -and $page.Contains('"masks":') -and $page.Contains('data-status="done"') -and
+                -not (Test-Path -LiteralPath $landPath)) {
+                $source = 'work/runs/objects-v1/private-land.json'
+                $expected = (& $connect -Command "if test -s $source; then sha256sum $source; else echo pending; fi").Split(' ')[0]
+                if ($expected -match '^[a-f0-9]{64}$') {
+                    $transfer = Join-Path $dir "land-$PID.tmp"
+                    & $connect -Download $source -Destination $transfer
+                    if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'Land gallery transfer failed'}
+                    [IO.File]::Move($transfer, $landPath, $true)
+                }
+            }
+            if (Test-Path -LiteralPath $landPath) {
+                $landJson=[IO.File]::ReadAllText($landPath)
+                $land=$landJson | ConvertFrom-Json -AsHashtable
+                if ($land.items.Count -ne 20 -or $land.manifest -ne '53aa989aad38b326b767790fa11b7705f809149a86b576b061c1f74b3c9673ef') {
+                    throw 'Unexpected land gallery.'
+                }
+            }
+            $template=$template.Replace('__LAND__', $landJson.Replace('<','\u003c'))
             $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
             $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ($page.Contains('data-status="done"') -and (-not $ThroughMasks -or $page.Contains('"masks":'))) {break}
+        if ($page.Contains('data-status="done"') -and (-not $ThroughMasks -or
+              ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}
     } catch {
         if (-not $Watch) {throw}
         Write-Warning 'Dashboard unavailable, retaining the previous snapshot.'

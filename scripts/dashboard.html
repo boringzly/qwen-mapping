@@ -91,9 +91,12 @@ details p{margin:.6em 0}
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
 <section class="box"><div id="lanes"></div><p class="small" id="sync"></p></section>
 <section id="masks" class="box" hidden>
-<h2>分割和变化 · 结构对照</h2>
+<h2>七类地物 · 分割与变化</h2>
 <p id="mask-stage" class="small"></p>
-<p>从同一份自适应权重出发，各用 13,362 条指令训练 3,134 步。分割组增加辅助轮廓预测和原图像素修正。变化组在原图步长 4 的特征上进行邻域双向匹配。对照为固定 768。</p>
+<p>以固定 768 权重为起点，四组各用 14,600 条指令训练 2,767 步。重复组用 1,400 张七类图各两次，扩量组用 2,800 张各一次。边界组和时相匹配组与扩量组使用同一清单。</p>
+<label>七类指标<select id="landMetric"><option value="iou">分割 IoU</option><option value="edge">边界 F1</option><option value="recall">召回率</option><option value="precision">精确率</option><option value="empty_area">空标注图预测占比</option><option value="reword">改写指令 IoU</option></select></label>
+<div class="scroll" id="land-table"></div>
+<p class="small">每类验证 100 条，其中 80 条有目标，20 条无该类标注。训练景数和验证景数仅统计有该类标注的原景。居民地按房屋建筑近似，不能代表完整居民地边界。下方整景指标仍为原 30 类。</p>
 <div id="mask-table" class="scroll"></div>
 <p class="small">小前景为分割标注占有效区域不超过 1% 的非空请求。小变化为变化标注不超过 1% 的正图对。以下压力测试不计入主结果。</p>
 <div id="stress-table" class="scroll"></div>
@@ -219,7 +222,7 @@ const opts=d.rows.slice().reverse().map(r=>'<option value="'+r.id+'">'+r.name+' 
 $('which').innerHTML=$('against').innerHTML=opts;
 const ready=d.rows.some(r=>r.id==='adaptive'&&r.scene!=null);
 const extended=d.objects && d.done;
-const primary=d.masks?'contour':extended?'mixed':ready?'adaptive':'fresh',base=d.masks||extended?'fixed':ready?'replay':'half';
+const primary=d.masks?'diverse':extended?'mixed':ready?'adaptive':'fresh',base=d.masks?'repeat':extended?'fixed':ready?'replay':'half';
 $('which').value=primary;$('against').value=base;
 let tab='总览';
 function draw(){
@@ -266,10 +269,20 @@ if(d.objects){
  $('probe').onchange=probe;probe();
 }
 if(d.masks){
- const m=d.masks,names={fixed:'固定 768',contour:'分割边界细化',align:'局部时相匹配'},ids=Object.keys(names);
+ const m=d.masks,names={fixed:'起点 768',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'},ids=Object.keys(names);
  $('masks').hidden=false;
- $('mask-stage').textContent=Object.keys(m.state).map(k=>names[k]+' · '+m.state[k].stage+(m.state[k].stage==='联合训练'?' '+m.state[k].step+' / 3134':'')).join('　　 ');
+ $('mask-stage').textContent=Object.keys(m.state).map(k=>names[k]+' · '+m.state[k].stage+(m.state[k].stage==='联合训练'?' '+m.state[k].step+' / '+m.budget:'')).join('　　 ');
  const row=xs=>'<tr>'+xs.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+ function landTable(){
+  const metric=$('landMetric').value||'iou',v=metric==='reword'?'reword':'seven',field=metric==='reword'?'iou':metric;
+  const land=m.land,terms=['耕地','林地','水域','草地','居民地','道路','大棚'];
+  const rows=terms.map((term,i)=>row([term,land.support.train[i+1].scenes,land.support.val[i+1].scenes,...ids.map(k=>pct(land.results[k]?.[v]?.classes?.[term]?.[field]))]));
+  rows.push(row(['七类均值','—','—',...ids.map(k=>{
+   const r=land.results[k]?.[v];return r?pct(terms.reduce((sum,t)=>sum+r.classes[t][field],0)/7):'—';
+  })]));
+  $('land-table').innerHTML=table(['地类','训练景','验证景',...Object.values(names)],rows);
+ }
+ $('landMetric').onchange=landTable;landTable();
  $('mask-table').innerHTML=table(['结构','可训练参数','整景 IoU','整景边界 F1','新增分割 IoU','新增边界 F1','全量变化 IoU','小变化 IoU','空标注预测占比'],ids.map(k=>{
   const r=d.rows.find(a=>a.id===k),v=m.probes[k]?.new768;
   return row([names[k],m.stress[k]?.params?.toLocaleString('zh-CN')||'—',...[r.scene,r.edge,v?.seg,v?.edge,r.cd,r.minor,r.falseArea].map(pct)]);
