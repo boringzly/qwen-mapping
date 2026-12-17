@@ -17,6 +17,7 @@ from qwen_rs.runtime import build, matches, open_checkpoint, save, warm_start
 from scripts.native_experiment import arguments
 from scripts.native_report import html, table
 from scripts.night import train_args
+from scripts.route_language import embed, fit
 from scripts.wording_probe import rephrase
 
 
@@ -55,6 +56,20 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(report["spatial_diagnostics"]["segment/default"]["boundary_f1"], 1.)
         self.assertEqual(report["spatial_diagnostics"]["detect/default"]["small_recall"], 0.)
         self.assertEqual(report["metrics"]["detect/default"]["fn"], 1)
+
+    def test_causal_instruction_embeddings_and_isolated_fit(self):
+        for kind in ("tiny-dense", "tiny-moe"):
+            model = build(kind, Tuning(native_fusion=True), torch.device("cpu")).eval()
+            samples = [("change", "两期"), ("detect", "框出小汽车"), ("segment", "提取水体")]
+            text = embed(model.backbone, [s for _, s in samples])
+            for i, (task, prompt) in enumerate(samples):
+                image = torch.randn(2 if task == "change" else 1, 3, 64, 64)
+                full = model.backbone(image, prompt)[0][0]
+                torch.testing.assert_close(text[i], full, atol=1e-5, rtol=1e-4)
+            before = {k: p.detach().clone() for k, p in model.named_parameters()}
+            self.assertEqual(fit(model, samples), [1, 1, 1])
+            changed = {k for k, p in model.named_parameters() if not torch.equal(p, before[k])}
+            self.assertEqual(changed, {"router.1.weight", "router.1.bias"})
 
     def test_original_and_global_inputs_share_pixels(self):
         with tempfile.TemporaryDirectory() as tmp:

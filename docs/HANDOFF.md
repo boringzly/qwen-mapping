@@ -6,6 +6,8 @@
 
 2026 年 12 月 17 日启动[原图融合对照](NATIVE.md)，输出根目录为 `work/runs/native-v1`。使用 `bash work/scripts/run_native.sh status` 查队列，分别核对 `logs/native-v1.{equal,deep,native,focus}.log`。先补测两个旧模型，再用同一训练清单运行 native、focus。原始底座选择题评测单独写入 `vision-probe.json`。训练与旧模型补测都由服务器执行，不随账号切换停止。
 
+独立的 `run_language.sh` 已排队，等待 `work/runs/native-v1/complete`，进度看 `logs/native-v1.language.log` 和两条 `logs/native-v1.*-language.log`。完成后从服务器项目根目录执行 `tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.native_report` 生成视觉对照表。新分割数据计划下午补充，按实际可用量采样，稀有地类无需重复切片。
+
 ## 夜间实验接续
 
 2026 年 12 月 17 日，[4B 八组对照](NIGHT.md) 已完成，见[完整结果](NIGHT_RESULTS.md)。每组从完整清洗池按配额抽取 6,000 条指令。原项目私有连接脚本已加入 `bash work/scripts/run_night.sh status`。队列的 `complete` 标记和八组各三份通过校验的结果均已确认，无需重复启动。输入清单审计在 `data/cd-ratio-v1/audit.json`，每组输出位于 `work/runs/night-v1/<组名>`，汇总表在 `work/runs/night-v1/ANALYSIS.md`。不要上传私有逐样本复核文件。
