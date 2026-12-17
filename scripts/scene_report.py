@@ -29,6 +29,7 @@ def scene_scores(name):
 
 def report():
     scenes, source, old, transfers, queries, pilots = [], {}, [], [], [], []
+    residual, sources = [], []
     reference = None
     for name in (*BASELINES, *ARMS):
         metrics, classes = scene_scores(name)
@@ -48,6 +49,23 @@ def report():
                     legacy["by_source"]["segment/default/3"]["foreground_iou"],
                     diag["segment/default/3"]["boundary_f1"], task["change/default"]["foreground_iou"],
                     task["detect/default"]["f1_at_50"], diag["detect/default"]["small_hit"]])
+        sources.append([name, *(legacy["by_source"]["segment/default/"+code]["foreground_iou"]
+                                for code in ("3", "16", "30", "32", "35"))])
+        diagnostic = ROOT/name/"without-local.json"
+        if diagnostic.exists():
+            disabled = parse(diagnostic)
+            require(disabled["sha256"] == parse(folder/"checked.json")["sha256"], "Diagnostic weight mismatch")
+            for label, key, main, original in (
+                    ("树冠", "crown", legacy, "segment/default/32"),
+                    ("新场景", "scenes", parse(ROOT/name/"scenes/result.json"), "segment/default")):
+                group = "segment/default/"+key
+                d = disabled["by_source"][group]
+                v = main["by_source" if key == "crown" else "metrics"][original]
+                require(d["routed"] == d["n"] == v["n"] and d["tp"]+d["fn"] == v["tp"]+v["fn"],
+                        "Diagnostic labels differ")
+                residual.append([name+" · "+label, d["foreground_iou"], v["foreground_iou"],
+                                 disabled["spatial_diagnostics"][group]["boundary_f1"],
+                                 main["spatial_diagnostics"][original]["boundary_f1"]])
         c, area = change["metrics"]["change/default"], change["change_by_area"]
         transfers.append([name, c["foreground_iou"], c["tp"]/(c["tp"]+c["fp"]), c["tp"]/(c["tp"]+c["fn"]),
                           area["cd/le_1pct"]["foreground_iou"], c["empty_false_pixel_rate"]])
@@ -85,6 +103,13 @@ def report():
         "## 原三任务验证",
         "原 9,412 条指令。分割含多个来源，全分类列只看原 2 米数据。检测 F1 的框匹配要求 IoU ≥ 0.5。",
         table(["模型", "分割 IoU", "边界 F1", "全分类 IoU", "全分类边界 F1", "原变化 IoU", "检测 F1", "小框命中 / 914"], old),
+        "各分割来源的前景 IoU 单独汇总。",
+        table(["模型", "全分类", "光伏", "温室大棚", "树冠", "水体"], sources),
+        *(["## 局部修正复查",
+           "在每份权重上，将原图支路输出临时置零再评测。两次使用相同的 200 条树冠和 800 条新场景指令。"
+           "这衡量推理时局部修正的作用，训练期间全局特征已经参与联合优化。",
+           table(["模型和验证来源", "关闭 IoU", "开启 IoU", "关闭边界 F1", "开启边界 F1"], residual)]
+          if len(residual) == 6 else []),
         "## 完整变化验证",
         "沿用新增 22,248 对影像，误报面积按无变化图幅的有效像素汇总。",
         table(["模型", "变化 IoU", "精确率", "召回率", "≤1% IoU", "负图误报面积"], transfers),

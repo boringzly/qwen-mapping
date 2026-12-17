@@ -50,8 +50,18 @@ tools/container env CUDA_VISIBLE_DEVICES= python -m scripts.scene_experiment ver
 # 启动前先确认状态和显存，已有任务会使用互斥锁
 nohup bash work/scripts/run_scenes.sh controls >logs/seg-scenes-v1.controls.log 2>&1 </dev/null &
 nohup bash work/scripts/run_scenes.sh train >logs/seg-scenes-v1.train.log 2>&1 </dev/null &
-# 两阶段都完成后
+# 额外的局部修正对照，需要对应模型及其原验证和新场景评测都已完成
+for name in native half fresh; do
+  tools/container env CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=2 python -m scripts.scene_ablation "$name"
+done
+# 两阶段都完成后生成汇总
 tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.scene_report
 ```
 
 对照补测只运行新场景，随后训练队列等候原图融合和语言实验释放两张卡。工作目录为 `work/runs/seg-scenes-v1`，清单和切片在 `data/seg-scenes-v1`。脚本核对[固定哈希](../scripts/scene_experiment.py)、权重和结果完整性后生成 `RESULTS.md` 和 `4B-scenes.html`。单组日志在 `logs/seg-scenes-v1.<组名>.log`。不得提交场景清单、坐标和模型权重。
+
+## 局部修正对照
+
+为了定位原有树冠边界回退的原因，额外运行[关闭局部修正的复查](../scripts/scene_ablation.py)。保留每组已经训练好的其他参数，只在推理中把原图支路的最终修正值置零。这里的关闭组与独立训练的 equal 有不同的全局参数，不能混为同一基线。
+
+在 native 上，树冠边界 F1 从关闭时的 14.43% 升至 49.77%，新场景分割 IoU 从 13.00% 降至 9.03%。在 fresh 上，树冠边界 F1 从 13.49% 升至 16.91%，新场景 IoU 从 26.94% 降至 24.14%。同一修正对这两种数据的影响方向不同。后续可比较按指令和图像特征学习的修正权重，并保留跨场景评测。没有用验证标签选择推理时的支路。
