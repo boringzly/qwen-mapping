@@ -1,6 +1,6 @@
 # PowerShell 7, run from the original workstation. Only the aggregate HTML is copied.
 [CmdletBinding()]
-param([switch]$Watch)
+param([switch]$Watch, [switch]$ThroughMasks)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
 $connect = Join-Path $project 'runs/handoff/Connect-Project.ps1'
@@ -9,7 +9,7 @@ $dir = Join-Path $project 'runs/dashboard'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
-$end = [datetime]::UtcNow.AddHours(8)
+$end = [datetime]::UtcNow.AddHours($(if ($ThroughMasks) {14} else {8}))
 do {
     try {
         & $connect -Download 'work/runs/dashboard/index.html' -Destination $temp
@@ -34,6 +34,15 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         $gallery = Join-Path $dir 'private-gallery.json'
+        if ($ThroughMasks -and $page.Contains('"masks":') -and -not (Test-Path -LiteralPath $gallery)) {
+            $source = 'work/runs/objects-v1/private-gallery.json'
+            $expected = (& $connect -Command "sha256sum $source").Split(' ')[0]
+            if ($expected -notmatch '^[a-f0-9]{64}$') {throw 'Missing gallery digest'}
+            $transfer = Join-Path $dir "gallery-$PID.tmp"
+            & $connect -Download $source -Destination $transfer
+            if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'Gallery transfer failed'}
+            [IO.File]::Move($transfer, $gallery, $true)
+        }
         if ($page.Contains('"objects":') -and $page.Contains('<!--PRIVATE_GALLERY-->') -and (Test-Path -LiteralPath $gallery)) {
             $json = [IO.File]::ReadAllText($gallery)
             $parsed = $json | ConvertFrom-Json -AsHashtable
@@ -46,7 +55,7 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ($page.Contains('data-status="done"')) {break}
+        if ($page.Contains('data-status="done"') -and (-not $ThroughMasks -or $page.Contains('"masks":'))) {break}
     } catch {
         if (-not $Watch) {throw}
         Write-Warning 'Dashboard unavailable, retaining the previous snapshot.'

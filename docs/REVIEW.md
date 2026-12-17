@@ -49,6 +49,7 @@ tools/container env CUDA_VISIBLE_DEVICES= python -m scripts.review_cases publish
 ```
 
 Windows 原工作区使用 PowerShell 7 运行 `& .\scripts\Sync-Review.ps1`。只想查看标注时可以加 `-LabelsOnly`，这将把本地页面切回标注版。后续 `Sync-Dashboard.ps1` 自动识别同目录的判读页。服务器 `work/runs/adaptive-v1/review`、工作区 `runs/dashboard` 及导出的 JSON 都属于私有资料，不提交 Git。
+
 ## 变化地类判读
 
 现有变化标注以建设用地为主。选择变化样例时，可在备注区点选建设用地、林地、草地、耕地、水体、季节差异、配准偏移、确认未变化或其他变化。允许多选和补充文字。确认遗漏可另选「漏标」。仅模型预测到的区域可能有真实变化。选项随原有备注自动保存在本机，验证记录不得用于训练。刷新旧页面可以看到新按钮。
