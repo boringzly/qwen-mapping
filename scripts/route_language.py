@@ -113,10 +113,17 @@ def probe(model, tests, inputs):
     return result
 
 
-def run(name):
+def half_update(model, trained):
+    """Interpolate only the two fitted tensors. Never touch the visual weights."""
+    for key, p in model.router[-1].named_parameters():
+        with torch.no_grad():
+            p.lerp_(trained["router.1."+key].to(p), .5)
+
+
+def run(name, conservative=False):
     base = ROOT/name
     path = base/"final"
-    dest = ROOT/(name+"-language")
+    dest = ROOT/(name+("-blend" if conservative else "-language"))
     require(not dest.exists(), "Separate output already exists")
     require(checksum(path/"rs.safetensors") == parse(base/"checked.json")["sha256"], "Unverified model")
     require(checksum(POOL/"equal/instructions_train.jsonl") == MANIFEST, "Training manifest changed")
@@ -124,19 +131,29 @@ def run(name):
         check_val(*EVAL[phase][:2])
     train, tests = rows()
     device = torch.device("cuda")
+    torch.cuda.set_per_process_memory_fraction(.53)
     torch.set_num_threads(2)
     torch.manual_seed(42)
     model, meta = open_checkpoint(path, device)
     data = Instructions(EVAL["pilot"][0], "val", meta["size"], native=True)
     inputs = {t: model_inputs(data[next(i for i, item in enumerate(data.items) if item[1] == t)], device)
               for t in TASKS}
-    result = dict(before=probe(model, tests, inputs), parent_sha256=checksum(path/"rs.safetensors"))
-    trained = [p for p in model.parameters() if p.requires_grad]
-    result["training_counts"] = fit(model, train)
-    for p in trained:
-        p.requires_grad_(True)
+    parent_hash = checksum(path/"rs.safetensors")
+    if conservative:
+        full = ROOT/(name+"-language")
+        result = parse(full/"routing.json")
+        require(result["parent_sha256"] == parent_hash and
+                checksum(full/"final/rs.safetensors") == result["sha256"], "Routing experiment changed")
+        half_update(model, load_file(str(full/"final/rs.safetensors")))
+        result["interpolation"] = .5
+    else:
+        result = dict(before=probe(model, tests, inputs), parent_sha256=parent_hash)
+        trained = [p for p in model.parameters() if p.requires_grad]
+        result["training_counts"] = fit(model, train)
+        for p in trained:
+            p.requires_grad_(True)
     result["after"] = probe(model, tests, inputs)
-    meta["routing_update"] = dict(parent=name, steps=80, lr=.001)
+    meta["routing_update"] = dict(parent=name, steps=80, lr=.001, interpolation=.5 if conservative else 1.)
     save(model, dest/"final", meta)
     a, b = [load_file(str(p/"rs.safetensors")) for p in (path, dest/"final")]
     require(a.keys() == b.keys() and {k for k in a if not torch.equal(a[k], b[k])} ==
@@ -149,4 +166,6 @@ def run(name):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("name", choices=VARIANTS)
-    run(cli.parse_args().name)
+    cli.add_argument("--conservative", action="store_true")
+    args = cli.parse_args()
+    run(args.name, args.conservative)

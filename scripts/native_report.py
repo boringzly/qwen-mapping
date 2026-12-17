@@ -37,7 +37,7 @@ def table(headers, rows):
 
 def report():
     summary, masks, small_boxes, probes, queries, edges = [], [], [], [], [], []
-    sources, detectors, pilots = [], [], []
+    segmentation_rows, detectors, pilots = [], [], []
     edges_n = set()
     for name, folder in FOLDERS.items():
         require(checksum(folder/"final/rs.safetensors") == parse(folder/"checked.json")["sha256"],
@@ -63,8 +63,8 @@ def report():
         for src in ("3", "16", "30", "35"):
             values = spatial["segment/default/"+src]
             others.update({k: values[k] for k in ("pred_hit", "pred_edges", "gold_hit", "gold_edges")})
-        sources.append([name, *(old["by_source"]["segment/default/"+src]["foreground_iou"]
-                                  for src in ("3", "16", "30", "32", "35")), scores(others)["boundary_f1"]])
+        segmentation_rows.append([name, *(old["by_source"]["segment/default/"+src]["foreground_iou"]
+                                           for src in ("3", "16", "30", "32", "35")), scores(others)["boundary_f1"]])
         boxes = tasks["detect/default"]
         detectors.append([name, boxes["precision_at_50"], boxes["recall_at_50"],
                           *(old["by_source"]["detect/default/"+src]["f1_at_50"]
@@ -129,7 +129,7 @@ def report():
         table(["模型", "精确率", "召回率", "30 类", "光伏", "温室大棚", "树冠", "水体"], edges),
         "## 分割来源与边界构成",
         "下表前五项为分来源的前景 IoU。树冠数据占全部标注边界像素约 57%，最后一列去除该来源后重新汇总其他四个来源的边界 F1。",
-        table(["模型", "30 类", "光伏", "温室大棚", "树冠", "水体", "去掉树冠的边界 F1"], sources),
+        table(["模型", "30 类", "光伏", "温室大棚", "树冠", "水体", "去掉树冠的边界 F1"], segmentation_rows),
         "## 固定诊断子集",
         table(["模型", "新变化 512 对 IoU", "原变化 48 对 IoU", "分割 64 条 IoU", "检测 64 条 F1"], pilots),
         "## 同图换指令",

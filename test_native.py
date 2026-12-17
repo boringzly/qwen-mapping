@@ -17,7 +17,7 @@ from qwen_rs.runtime import build, matches, open_checkpoint, save, warm_start
 from scripts.native_experiment import arguments
 from scripts.native_report import html, table
 from scripts.night import train_args
-from scripts.route_language import embed, fit
+from scripts.route_language import embed, fit, half_update
 from scripts.wording_probe import rephrase
 
 
@@ -70,6 +70,10 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(fit(model, samples), [1, 1, 1])
             changed = {k for k, p in model.named_parameters() if not torch.equal(p, before[k])}
             self.assertEqual(changed, {"router.1.weight", "router.1.bias"})
+            fitted = {k: p.detach().clone() for k, p in model.named_parameters() if k in changed}
+            half_update(model, before)
+            for k, v in fitted.items():
+                torch.testing.assert_close(model.state_dict()[k], (v+before[k])/2)
 
     def test_original_and_global_inputs_share_pixels(self):
         with tempfile.TemporaryDirectory() as tmp:
