@@ -1,6 +1,6 @@
 # 遥感解译实验看板
 
-固定入口 · [实验配置](ADAPTIVE.md) · [完整实验记录](EXPERIMENTS.md) · [换账号接续](HANDOFF.md)
+固定入口 · [实验配置](ADAPTIVE.md) · [本机图像判读说明](REVIEW.md) · [完整实验记录](EXPERIMENTS.md) · [换账号接续](HANDOFF.md)
 
 当前轮次为 Qwen3-VL-4B 指令自适应融合和小目标检测头。固定两组的起点、16,800 条训练清单和 3,245 步预算。此页随 Git 提交更新。原工作区的 `runs/dashboard/index.html` 提供本次运行快照和交互对照。
 

@@ -6,4 +6,8 @@ __pycache__/
 *.pt
 *.zip
 *.local.json
+qwen-review-*.json
+train-preference-candidates.jsonl
+train-quality.jsonl
+val-analysis.jsonl
 .env

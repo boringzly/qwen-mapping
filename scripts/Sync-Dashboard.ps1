@@ -16,6 +16,21 @@ do {
         $page = [IO.File]::ReadAllText($temp)
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
+        if (Test-Path -LiteralPath (Join-Path $dir 'review/index.html')) {
+            $section = @'
+<section class="box" id="private-review">
+<div class="flex"><h2>影像判读与掩膜对照</h2>
+<a class="reviewLink" href="review/index.html" target="_blank" rel="noopener">单独打开判读页 ↗</a></div>
+<p class="small">训练 120 条 · 验证 112 条。请在同一个页面里完成判读，离开前导出记录。若浏览器拦截本地内嵌页面，请单独打开。</p>
+<iframe title="私有影像复核" src="review/index.html" style="width:100%;height:clamp(700px,85vh,980px);border:none;border-radius:10px"></iframe>
+</section>
+'@
+            $page = $page.Replace("default-src 'none';","default-src 'none'; frame-src 'self' file:;")
+            $page = $page.Replace('<!--PRIVATE_REVIEW-->', $section)
+            $page = $page.Replace('<!--PRIVATE_LINK-->','<a style="color:#a0ead7" href="#private-review">影像判读</a>')
+            $page = $page.Replace('本页离线可用，无外部请求。用浏览器打印可保存 PDF。仅展示指标，不含训练影像、标注、私有路径或逐样本记录。','私有离线版含影像和真值，请勿公开。训练期间刷新可获取最近的本机快照。')
+            [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
+        }
         [IO.File]::Move($temp, $target, $true)
         if ($page.Contains('data-status="done"')) {break}
     } catch {
