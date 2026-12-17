@@ -1,5 +1,6 @@
 """Aggregate-only report. Check matching labels and cases before comparing models."""
 from html import escape
+from collections import Counter
 
 import numpy as np
 
@@ -7,6 +8,7 @@ from scripts.native_experiment import (CONTROL, EVAL, PREVIOUS, ROOT, VARIANTS, 
                                        checksum, parse, require)
 from scripts.night import check_result, reference
 from scripts.night_analysis import load_cases, paired_iou
+from qwen_rs.diagnostics import scores
 
 MODELS = (*CONTROL, *VARIANTS)
 FOLDERS = {name: (PREVIOUS if name in CONTROL else ROOT)/name for name in MODELS}
@@ -35,6 +37,7 @@ def table(headers, rows):
 
 def report():
     summary, masks, small_boxes, probes, queries, edges = [], [], [], [], [], []
+    sources, detectors, pilots = [], [], []
     edges_n = set()
     for name, folder in FOLDERS.items():
         require(checksum(folder/"final/rs.safetensors") == parse(folder/"checked.json")["sha256"],
@@ -56,6 +59,20 @@ def report():
                             for src in ("22", "13", "12", "17", "11"))])
         edges.append([name, seg["boundary_precision"], seg["boundary_recall"],
                       *(spatial["segment/default/"+src]["boundary_f1"] for src in ("3", "16", "30", "32", "35"))])
+        others = Counter()
+        for src in ("3", "16", "30", "35"):
+            values = spatial["segment/default/"+src]
+            others.update({k: values[k] for k in ("pred_hit", "pred_edges", "gold_hit", "gold_edges")})
+        sources.append([name, *(old["by_source"]["segment/default/"+src]["foreground_iou"]
+                                  for src in ("3", "16", "30", "32", "35")), scores(others)["boundary_f1"]])
+        boxes = tasks["detect/default"]
+        detectors.append([name, boxes["precision_at_50"], boxes["recall_at_50"],
+                          *(old["by_source"]["detect/default/"+src]["f1_at_50"]
+                            for src in ("22", "13", "12", "24"))])
+        pilots.append([name, pilot["by_source"]["change/default/cd"]["foreground_iou"],
+                       pilot["by_source"]["change/default/1"]["foreground_iou"],
+                       pilot["metrics"]["segment/default"]["foreground_iou"],
+                       pilot["metrics"]["detect/default"]["f1_at_50"]])
         for label, record in [("原问法", pilot), ("新问法", parse(ROOT/name/"wording.json"))]:
             sources = record["by_source"]
             require(record["threshold"] == .3 and not record["smoke"], "Wording settings changed")
@@ -105,9 +122,16 @@ def report():
         "## 小框命中数",
         "面积不超过原图 1,024 平方像素。在全部真值框完成匹配后统计命中数。各列标出对应真值框数。",
         table(["模型", "总数 / 914", "汽车及井盖 / 598", "桥梁 / 289", "风机 / 22", "尾矿库 / 3", "厂区 / 2"], small_boxes),
+        "前两列统计全部检测框，其余列为各来源的检测 F1。小目标召回提高时也需检查整体精确率。",
+        table(["模型", "检测精确率", "检测召回率", "汽车及井盖", "桥梁", "风机", "运动场"], detectors),
         "## 分割边界",
         "前两项为总体精确率和召回率，其余为各来源的边界 F1。相邻有效像素类别变化的两侧计为边界，容差为原图 2 个像素。",
         table(["模型", "精确率", "召回率", "30 类", "光伏", "温室大棚", "树冠", "水体"], edges),
+        "## 分割来源与边界构成",
+        "下表前五项为分来源的前景 IoU。树冠数据占全部标注边界像素约 57%，最后一列去除该来源后重新汇总其他四个来源的边界 F1。",
+        table(["模型", "30 类", "光伏", "温室大棚", "树冠", "水体", "去掉树冠的边界 F1"], sources),
+        "## 固定诊断子集",
+        table(["模型", "新变化 512 对 IoU", "原变化 48 对 IoU", "分割 64 条 IoU", "检测 64 条 F1"], pilots),
         "## 同图换指令",
         "每张图分别查询两类。交换两类真值重算分数，胜出表示正确对应的得分更高。分割为逐图 IoU，检测为逐图 F1。",
         table(["模型", "分割对应", "分割交换", "胜出 / 400", "检测对应", "检测交换", "胜出 / 176"], queries),

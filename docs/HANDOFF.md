@@ -2,11 +2,15 @@
 
 更新于 2026 年 12 月 17 日。两轮 4B 全量联合训练和评测均已完成，保留 `full768-v1` 和 `full512-v1`。请同时查阅 [变化检测正负样本实验](CHANGE.md)、[512 与 768 对照](COMPARISON.md) 和 [实验记录](EXPERIMENTS.md)。服务器进程独立运行，关闭客户端或切换 AI 账号不会终止它们。
 
+## 新整景分割实验
+
+2026 年 12 月 17 日补充的[整景分割数据](SCENES.md)已清点为 186 对。按用户确认的蓝绿红近红外顺序读取。整景对齐和清单核实已完成，无需重复准备。两组联合训练已排队，使用 `bash work/scripts/run_scenes.sh status` 和 `logs/seg-scenes-v1.{controls,train,half,fresh}.log` 核对。结果在 `work/runs/seg-scenes-v1`，模型是原图融合结构，训练集替换量不同。
+
 ## 原图局部融合接续
 
 2026 年 12 月 17 日启动[原图融合对照](NATIVE.md)，输出根目录为 `work/runs/native-v1`。使用 `bash work/scripts/run_native.sh status` 查队列，分别核对 `logs/native-v1.{equal,deep,native,focus}.log`。先补测两个旧模型，再用同一训练清单运行 native、focus。原始底座选择题评测单独写入 `vision-probe.json`。训练与旧模型补测都由服务器执行，不随账号切换停止。
 
-独立的 `run_language.sh` 已排队，等待 `work/runs/native-v1/complete`，进度看 `logs/native-v1.language.log` 和两条 `logs/native-v1.*-language.log`。完成后从服务器项目根目录执行 `tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.native_report` 生成视觉对照表。新分割数据计划下午补充，按实际可用量采样，稀有地类无需重复切片。
+独立的 `run_language.sh` 已排队，等待 `work/runs/native-v1/complete`，进度看 `logs/native-v1.language.log` 和两条 `logs/native-v1.*-language.log`。完成后从服务器项目根目录执行 `tools/container env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=2 python -m scripts.native_report` 生成视觉对照表。
 
 ## 夜间实验接续
 
