@@ -6,9 +6,13 @@ from scripts.extension_experiment import arguments, PARENT, dataset
 from scripts.extension_manifest import air_pairs, replace
 from scripts.extension_scores import masks, paired_masks, NAMES, changes
 from scripts.extension_eval import choose_change, verify
+from scripts.parcel_inventory import split
 
 
 class ExtensionTests(unittest.TestCase):
+    def test_parcel_holdout_has_a_buffer(self):
+        self.assertEqual([split(i) for i in (0,7,8,9,42)],["val","val","buffer","train","train"])
+
     def test_training_arguments_only_change_input_and_destination(self):
         schedules=[]
         for arm in "ABC":

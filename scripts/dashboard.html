@@ -103,6 +103,9 @@ details p{margin:.6em 0}
 <label>验证集 <select id="exData"><option value="satellite">新卫星 · 2 米</option><option value="broad">原卫星 · 2 米</option><option value="aerial">航空 · 约 0.2 米</option></select></label>
 <label>指标 <select id="exMetric"><option value="iou">前景 IoU</option><option value="edge">边界 F1</option><option value="precision">精确率</option><option value="recall">召回率</option><option value="empty_area">空图预测面积 ↓</option><option value="rewrite">改写指令 IoU</option></select></label></div></div>
 <div class="scroll" id="exClasses"></div>
+<details><summary>航空六类与彩钢房 · 分开看掩膜和路由</summary>
+<p class="small">上方七类统计保留错路由，按空掩膜计。这里另外列出建筑、道路、水体、林地、耕地、大棚六类，另看彩钢房在原问法与改写问法下的变化。</p>
+<div class="scroll" id="exRoute"></div></details>
 <p class="small">原卫星与新卫星各 500 张、1,000 条指令。居民地以房屋建筑近似。航空 210 张、420 条指令，仅 4 个独立图幅组。边界按原图像素算，容差 2 像素，在两种影像上对应的地面距离不同。</p>
 <h3>小变化与空标注</h3>
 <div class="scroll" id="exChanges"></div>
@@ -295,6 +298,11 @@ if(d.extension){
   $('exChanges').innerHTML=table(['模型','整体 IoU','小变化 IoU','小变化召回','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓'],models.map(k=>{
    const x=r[k].change;
    return row([names[k],pct(x.iou),pct(x.small),pct(x.small_recall),x.small_miss,pct(x.tiny),x.tiny_miss,pct(x.empty_area)]);
+  }));
+  $('exRoute').innerHTML=table(['模型','六类均值','六类边界 F1','彩钢房路由正确','彩钢房 IoU','改写后路由正确','改写后 IoU'],models.map(k=>{
+   const x=r[k].aerial.classes,y=r[k].aerial_alt.classes,roof='彩钢房',a=x[roof],b=y[roof];
+   const avg=f=>pct(Object.keys(x).filter(c=>c!==roof).reduce((sum,c)=>sum+x[c][f],0)/6);
+   return row([names[k],avg('iou'),avg('edge'),a.routed+' / '+a.n,pct(a.iou),b.routed+' / '+b.n,pct(b.iou)]);
   }));
   const drawExt=()=>{
    const pair=$('exPair').value||'C − B',[b,a]=pair.split(' − '),t=$('exData').value||'satellite',m=$('exMetric').value||'iou';

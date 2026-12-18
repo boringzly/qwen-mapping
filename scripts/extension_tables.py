@@ -32,6 +32,18 @@ def markdown(data):
                        table(["差值（百分点）","类均 IoU 及 95% 区间","边界 F1 及 95% 区间"],contrasts),
                        table(["地类","指令","空图",*(k+" IoU" for k in NAMES),*(k+" 边界" for k in NAMES)],classes)])
         if group=="aerial":
+            shared=[]
+            for n in NAMES:
+                counts=results[n]["aerial"]["classes"]
+                steel=counts["彩钢房"]
+                def avg(phase,field):
+                    rows=results[n][phase]["classes"]
+                    return sum(r[field] for k,r in rows.items() if k!="彩钢房")/6
+                shared.append([n,avg("aerial","iou"),avg("aerial","edge"),avg("aerial_alt","iou"),
+                               steel["routed"],steel["iou"],results[n]["aerial_alt"]["classes"]["彩钢房"]["iou"]])
+            tables.extend(["### 航空六类与彩钢房分开复查",
+                           "以下为观察到任务选择错误后补充的诊断。六类是建筑、道路、水体、林地、耕地、大棚。原七类和改写验证均保留错路由，按空掩膜计。",
+                           table(["方案","六类均值","六类边界 F1","改写六类均值","彩钢房原指令路由正确 / 63","彩钢房原 IoU","彩钢房改写 IoU"],shared)])
             omission=[]
             for pair,e in effects[group].items():
                 vals=e["macro_omissions"]
