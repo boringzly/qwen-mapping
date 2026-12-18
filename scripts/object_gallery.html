@@ -1,5 +1,6 @@
 <section class="box" id="ten-gallery">
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
+<p class="small" id="gaExtensionInfo" hidden>跨区域对照来自原卫星、新卫星、航空和双时相验证。分割每类按清单顺序分别取有目标和空标注的第一条。变化示例按标注面积分层，按样本编号依次选取。每张图均使用原始分辨率和相同指令。</p>
 <p class="small">大类对照中，同一图号有两条不同地物指令。变化图可切换时相。十类补充样本按清单顺序各取一张正图和一张负图，没有负图时取另一张正图。预测使用原图，全局长边 768。</p>
 <label id="gaDates" hidden>底图时相<select id="gaDate"><option value="image">第二期</option><option value="earlier">第一期</option></select></label>
 <label id="gaSpectral" hidden>近红外实验<select id="gaBands"><option value="rgb">只看纯 RGB 推理</option><option value="nir">额外提供近红外前后</option></select></label>
@@ -13,11 +14,13 @@
 <script type="application/json" id="gaData">__GALLERY__</script>
 <script type="application/json" id="gaLand">__LAND__</script>
 <script type="application/json" id="gaNir">__NIR__</script>
+<script type="application/json" id="gaExtension">__EXTENSION__</script>
 <script>
 (()=>{
- const $=id=>document.getElementById(id),land=[...JSON.parse($('gaNir').textContent).items,...JSON.parse($('gaLand').textContent).items];
+ const $=id=>document.getElementById(id),land=[...JSON.parse($('gaExtension').textContent).items,...JSON.parse($('gaNir').textContent).items,...JSON.parse($('gaLand').textContent).items];
  const rows=[...land,...JSON.parse($('gaData').textContent).items];
  const labels={truth:'原始标注',before:'扩充前',fixed:'固定 768',mixed:'混合尺寸',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'};
+ Object.assign(labels,{prior:'上轮 RGB',A:'A 旧卫星续训',B:'B 新卫星',C:'C 新卫星 + 航空'});
  for(const [k,v] of Object.entries({rgb:'RGB 对照 42',fusion:'全程融合 42',dropout:'半数融合 42',dual:'双视图 42',distill:'双视图 + 蒸馏 42',rgb77:'RGB 对照 77',distill77:'双视图 + 蒸馏 77'})){
    labels[k]=v+' · RGB';
    if(!k.startsWith('rgb'))labels[k+'_nir']=v+' · 四波段';
@@ -28,6 +31,7 @@
  async function show(){
    const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
    $('gaSpectral').hidden=$('gaNirInfo').hidden=!('rgb' in r);
+   $('gaExtensionInfo').hidden=!('prior' in r);
    const keys=Object.keys(labels).filter(k=>k in r&&($('gaBands').value==='nir'?!k.startsWith('rgb'):!k.endsWith('_nir')));
    $('gaDates').hidden=!r.earlier;
    $('gaModes').hidden=r.task==='detect';

@@ -89,6 +89,30 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="extension" class="box" hidden>
+<div class="flex"><h2>跨区域与跨分辨率 · 4B 联合训练</h2><span class="badge" id="exState"></span></div>
+<p class="small">起点为上轮 RGB 模型 diverse。三组均训练 2,767 步，使用相同的 9,000 条历史回放指令。每张大类图配两条指令。分割和变化共用一份权重，推理只用 RGB。</p>
+<div id="exLanes" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:16px 0"></div>
+<div id="exFinal" hidden>
+<div class="flex"><b>对比同一验证集上的表现</b>
+<label>比较 <select id="exPair"><option value="C − B">C 对 B · 航空替换</option><option value="B − A">B 对 A · 新区域</option><option value="C − prior">C 对上轮</option><option value="B − prior">B 对上轮</option><option value="A − prior">A 对上轮</option></select></label></div>
+<div class="cards" id="exCards" style="margin-top:12px"></div>
+<p class="small">卡片为所选模型的得分及相对对照的变化。分割和边界按类等权。差值区间单位为百分点。</p>
+<div class="scroll" id="exMasks"></div>
+<div class="flex" style="margin-top:18px"><b>分地类对照</b><div>
+<label>验证集 <select id="exData"><option value="satellite">新卫星 · 2 米</option><option value="broad">原卫星 · 2 米</option><option value="aerial">航空 · 约 0.2 米</option></select></label>
+<label>指标 <select id="exMetric"><option value="iou">前景 IoU</option><option value="edge">边界 F1</option><option value="precision">精确率</option><option value="recall">召回率</option><option value="empty_area">空图预测面积 ↓</option><option value="rewrite">改写指令 IoU</option></select></label></div></div>
+<div class="scroll" id="exClasses"></div>
+<p class="small">原卫星与新卫星各 500 张、1,000 条指令。居民地以房屋建筑近似。航空 210 张、420 条指令，仅 4 个独立图幅组。边界按原图像素算，容差 2 像素，在两种影像上对应的地面距离不同。</p>
+<h3>小变化与空标注</h3>
+<div class="scroll" id="exChanges"></div>
+<p id="exHits" class="small"></p>
+<p class="small">22,248 对双时相影像以建设用地变化为主。小变化为正例中标注面积占比不超过 1% 的 3,964 对，其中不超过 0.1% 的 803 对为极小变化。零命中指预测与真值没有交集。空标注预测面积按 12,603 对空图的有效像素汇总。</p>
+<details><summary>配对差值和 95% 区间</summary><div class="scroll" id="exCI"></div>
+<p class="small">分割按空间组、变化按影像对重采样 2,000 次。区间不含训练随机性，航空结果仅供探索。改写指令和空图统计见地类指标切换。</p></details>
+</div>
+<p id="exLive" class="small">刷新页面查看最近同步的进度。完整验证通过后显示同口径对比。下方各实验有各自的训练和验证记录。</p>
+</section>
 <section id="nir" class="box" hidden>
 <div class="flex"><h2>近红外辅助训练，纯 RGB 推理</h2><span class="badge">4B · 十类分割 · 两个训练种子</span></div>
 <p>训练时让模型看第 4 波段，使用时只给红绿蓝三波段。下表的所有模型在验证前已移除近红外分支或从未包含该分支。</p>
@@ -249,6 +273,44 @@ const diff=(x,y,count=false)=>{
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function table(h,rows){
  return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+if(d.extension){
+ const e=d.extension, models=['prior','A','B','C'],ids=models.slice(1),names=e.titles;
+ const notes={A:'2,800 张旧卫星',B:'700 张旧卫星 + 2,100 张新卫星',C:'700 张旧卫星 + 1,680 张新卫星 + 420 张航空'};
+ const stages={wait:'排队中',train:'训练中',segment:'分割验证',change:'变化验证',legacy:'原任务复测'};
+ const row=values=>'<tr>'+values.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+ $('extension').hidden=false;
+ $('exState').textContent=e.done?'完整验证已通过':'训练与验证进度';
+ $('exLanes').innerHTML=ids.map(k=>{
+   const s=e.states?.[k], step=s?.step??2767;
+   const status=e.done||s.done.length===4?'已完成':stages[s.phase]||'等待下一阶段';
+   return '<div class="card"><div class="flex"><b>'+names[k]+'</b><span class="badge">'+status+'</span></div><p class="small">'+notes[k]+'</p>'+(e.done?'':'<div class="track"><i style="width:'+step/27.67+'%"></i></div><p class="small">'+step.toLocaleString('zh-CN')+' / 2,767 步　验证 '+s.done.filter(x=>x!=='train').length+' / 3</p>')+'</div>';
+ }).join('');
+ $('exFinal').hidden=!e.done;$('exLive').hidden=e.done;
+ if(e.done){
+  const r=e.results, sets={broad:'原卫星',satellite:'新卫星',aerial:'航空'},alt={broad:'reword',satellite:'satellite_alt',aerial:'aerial_alt'};
+  const metrics=[['satellite','macro','新卫星 IoU'],['satellite','edge','新卫星边界 F1'],['change','small','小变化 IoU'],['change','tiny','极小变化 IoU']];
+  const pp=x=>(x>0?'+':'')+x.toFixed(3);
+  $('exMasks').innerHTML=table(['模型',...Object.values(sets).flatMap(x=>[x+' IoU',x+'边界 F1']),'细类均值','原检测 F1'],models.map(k=>row([names[k],...Object.keys(sets).flatMap(t=>[pct(r[k][t].macro),pct(r[k][t].edge)]),pct(r[k].fine.macro),pct(r[k].legacy.detect)])));
+  $('exChanges').innerHTML=table(['模型','整体 IoU','小变化 IoU','小变化召回','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓'],models.map(k=>{
+   const x=r[k].change;
+   return row([names[k],pct(x.iou),pct(x.small),pct(x.small_recall),x.small_miss,pct(x.tiny),x.tiny_miss,pct(x.empty_area)]);
+  }));
+  const drawExt=()=>{
+   const pair=$('exPair').value||'C − B',[b,a]=pair.split(' − '),t=$('exData').value||'satellite',m=$('exMetric').value||'iou';
+   $('exCards').innerHTML=metrics.map(([set,key,title])=>{
+     const x=r[b][set][key],y=r[a][set][key];
+     return '<div class="card"><span>'+title+'</span><div class="num">'+pct(x)+'</div>'+diff(x,y)+'<div class="small">对照　'+pct(y)+'</div></div>';
+   }).join('');
+   const val=(k,c)=>m==='rewrite'?r[k][alt[t]].classes[c].iou:r[k][t].classes[c][m];
+   $('exClasses').innerHTML=table(['地类','指令数',...models.map(k=>names[k]),'所选差值（百分点）'],e.labels[t].map(c=>row([c,r.prior[t].classes[c].n,...models.map(k=>pct(val(k,c))),pp(100*(val(b,c)-val(a,c)))])));
+   const z=e.effects.change[pair];
+   $('exHits').textContent=names[b]+' 相对 '+names[a]+'，小变化新增命中 '+z.small_found+' 对、失去命中 '+z.small_lost+' 对。其中极小变化新增 '+z.tiny_found+' 对、失去 '+z.tiny_lost+' 对。';
+   const ci=[...Object.entries(sets).flatMap(([k,label])=>[[k,'macro',label+' IoU'],[k,'edge',label+'边界 F1']]),['change','iou','整体变化 IoU'],...metrics.slice(2)];
+   $('exCI').innerHTML=table(['所选对比','变化','95% 下界','95% 上界'],ci.map(([k,f,label])=>row([label,...e.effects[k][pair][f].map(pp)])));
+  };
+  $('exPair').onchange=$('exData').onchange=$('exMetric').onchange=drawExt;drawExt();
+ }
 }
 if(d.nir?.done){
  $('nir').hidden=false;

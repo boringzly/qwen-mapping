@@ -1,7 +1,8 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
-param([switch]$Watch, [switch]$ThroughMasks)
+param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension)
 $ErrorActionPreference = 'Stop'
+if ($ThroughExtension) {$ThroughMasks=$true}
 $project = Split-Path -Parent $PSScriptRoot
 $connect = Join-Path $project 'runs/handoff/Connect-Project.ps1'
 if (-not (Test-Path -LiteralPath $connect)) {throw 'The private workstation connection helper is missing.'}
@@ -16,6 +17,7 @@ do {
         $page = [IO.File]::ReadAllText($temp)
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
+        $extensionReady=$page.Contains('"extension": {"done": true')
         if (Test-Path -LiteralPath (Join-Path $dir 'review/index.html')) {
             $section = @'
 <section class="box" id="private-review">
@@ -101,12 +103,40 @@ do {
                 }
             }
             $template=$template.Replace('__NIR__', $nirJson.Replace('<','\u003c'))
+            $extJson='{"items":[]}'
+            if ($extensionReady) {
+                $extPath=Join-Path $dir 'private-extension.json'
+                if ($ThroughMasks) {
+                    $source='work/runs/extension-v1/private-extension.json'
+                    $expected=(& $connect -Command "sha256sum $source").Split(' ')[0]
+                    if ($expected -notmatch '^[a-f0-9]{64}$') {throw 'Missing training gallery digest'}
+                    if (-not (Test-Path -LiteralPath $extPath) -or (Get-FileHash -LiteralPath $extPath).Hash -ne $expected) {
+                        $transfer=Join-Path $dir "extension-$PID.tmp"
+                        & $connect -Download $source -Destination $transfer
+                        if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'Training gallery transfer failed'}
+                        [IO.File]::Move($transfer,$extPath,$true)
+                    }
+                }
+                if (Test-Path -LiteralPath $extPath) {
+                    $extJson=[IO.File]::ReadAllText($extPath)
+                    $ext=$extJson | ConvertFrom-Json -AsHashtable
+                    $summary=[regex]::Match($page,'id="data" type="application/json">(.+?)</script>').Groups[1].Value | ConvertFrom-Json -AsHashtable
+                    if ($ext.items.Count -ne 66 -or $ext.models.Count -ne 4) {throw 'Incomplete training gallery'}
+                    foreach ($name in @('prior','A','B','C')) {
+                        if (-not $ext.models[$name] -or $ext.models[$name] -ne $summary.extension.weights[$name]) {
+                            throw 'Training gallery model mismatch'
+                        }
+                    }
+                }
+            }
+            $template=$template.Replace('__EXTENSION__', $extJson.Replace('<','\u003c'))
+            $page=$page.Replace('<!--PRIVATE_LINK-->','<a style="color:#a0ead7" href="#ten-gallery">掩膜对照</a>')
             $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
             $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ($page.Contains('data-status="done"') -and (-not $ThroughMasks -or
+        if ((-not $ThroughExtension -or $extensionReady) -and $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
               ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}
     } catch {
         if (-not $Watch) {throw}

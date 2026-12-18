@@ -84,8 +84,9 @@ def checked(name, phase):
 
 class Examples(Overlap):
     """Keep the first positive and empty request per class, regardless of the prediction."""
-    def __init__(self, dataset):
+    def __init__(self, dataset, labels=CATEGORIES, title="近红外实验"):
         super().__init__(dataset)
+        self.labels, self.title = labels, title
         self.cases = {}
 
     def __call__(self, sample, mask):
@@ -95,13 +96,13 @@ class Examples(Overlap):
         empty = not target.any()
         key = (code, empty)
         if key not in self.cases:
-            name = "近红外实验 · "+CATEGORIES[code-1]+(" · 空标注" if empty else " · 有目标")
+            name = self.title+" · "+self.labels[code-1]+(" · 空标注" if empty else " · 有目标")
             self.cases[key] = dict(name=name, prompt=sample["prompt"], size=sample["size"], task="segment",
                                    truth=mask_uri(target*255), image=jpeg(sample["native"][0]),
                                    prediction=mask_uri(mask.numpy()*255))
 
     def save(self, path, report):
-        require(len(self.cases) == 2*len(CATEGORIES), "Incomplete NIR gallery")
+        require(len(self.cases) == 2*len(self.labels), "Incomplete gallery")
         wrong = {x["prompt"] for x in report["route_errors"]}
         items = [self.cases[k] for k in sorted(self.cases)]
         for item in items:
