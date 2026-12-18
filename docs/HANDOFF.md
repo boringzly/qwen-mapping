@@ -4,7 +4,9 @@
 
 ## 当前实验
 
-周末 14 组已提交，两卡各七组，C77 和 B77 首先启动。原工作区通过私有连接脚本检查服务器项目目录的 `bash work/scripts/run_weekend.sh status`、`logs/weekend-lane0.log`、`logs/weekend-lane1.log`、`logs/weekend_report.log`，核对 `work/runs/weekend-v1/summary.json` 的 done、finished、各组阶段及完成标记。不要重启活动队列。新会话优先确认是否存在失败组，按[复核流程](WEEKEND.md)处理。完整评测后先比较种子 42 和 77 下 0%、5%、15% 航空，其次检验扩窗、分割边界、四川地块和小变化，分别检查精确率、召回、零命中和空图。将经核验汇总同步至看板和 Git。
+周末已登记首批 14 组、[追加 18 组及 8 组候补](SUNDAY.md)。两张卡各自接续。通过私有连接脚本只读检查服务器项目目录的 `bash work/scripts/run_weekend.sh status`、`bash work/scripts/run_sunday.sh status`、`logs/weekend-lane*.log`、`logs/sunday-lane*.log` 和 `logs/weekend_report.log`。看到 waiting on first-stage lock 表示追加任务在等同卡首批结束。不要重启活动队列。核对 `work/runs/weekend-v1/summary.json` 的 done、finished、各组阶段及完成标记。周日晚按步数分时停开新任务，deferred 为到时未启动，和 failed 分开报告。
+
+接手后先确认是否存在失败组，按[复核流程](WEEKEND.md)处理。完整评测后先比较 0%、5%、15% 航空和四川地块监督，再按[追加对照表](SUNDAY.md)分离训练量、扩充变化图、新增分割窗口、小变化比例和损失函数的影响。优先大类 IoU、边界 F1、小变化 IoU、精确率、召回、零命中和空图。保持整份联合权重，未核验的组不作实测报告。将经核验汇总同步至看板和 Git。
 
 本机 `http://127.0.0.1:17869/#weekend` 显示快照。服务器 `scripts.weekend_report --watch` 和原 Windows 工作区的 `& .\scripts\Sync-Dashboard.ps1 -ThroughWeekend -Watch` 均已启动。若本机关机后需要恢复，检查 `scripts/Start-Review.ps1` 和本机同步进程。单次更新省略 `-Watch`。旧版看板重建会覆盖新阶段，恢复顺序为 masks、nir、extension、weekend。保留所有历史检查点、私有图集与专家判读，不提交私有内容。
 

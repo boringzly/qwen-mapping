@@ -4,7 +4,7 @@
 
 ## 4B 新卫星与航空
 
-[逐类实测和配对区间](EXTENSION_RESULTS.md) · [下载交互看板](4B-extension.html) · [数据与配置](EXTENSION.md) · [周末 14 组及复核方法](WEEKEND.md)
+[逐类实测和配对区间](EXTENSION_RESULTS.md) · [下载交互看板](4B-extension.html) · [数据与配置](EXTENSION.md) · [周末首批 14 组](WEEKEND.md) · [追加 18 组及 8 组候补](SUNDAY.md)
 
 | 模型 | 新卫星十类 IoU | 新卫星边界 F1 | 航空七类 IoU | 小变化 IoU | 小变化完全漏检 / 3,964 |
 | --- | ---: | ---: | ---: | ---: | ---: |

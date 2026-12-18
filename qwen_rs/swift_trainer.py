@@ -13,6 +13,7 @@ from transformers import set_seed
 
 from .backbone import Tuning
 from .data import datasets, spatial_weights
+from .mask_training import MASK_FLAGS, MASK_WEIGHTS, augment, extra_loss
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
 from .runtime import build, restore, save, warm_start
 
@@ -112,6 +113,8 @@ class SpatialTrainer(Trainer):
                 gradient_checkpointing_kwargs={"use_reentrant": False})
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        if model.training:
+            inputs = augment(inputs, self.settings)
         mode = self.settings.get("nir_mode", "rgb")
         dual = model.training and "nir" in inputs and mode in ("dual", "distill")
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
@@ -141,6 +144,8 @@ class SpatialTrainer(Trainer):
             spatial = spatial + spatial2 + pair_weight * ranking
             logits = torch.cat([logits, other["route"]])
             n = 2
+        if model.training and any(self.settings.get(k) for k in MASK_WEIGHTS):
+            spatial = spatial + extra_loss(pred, inputs, self.settings)
         if dual:
             # Same router, same Qwen pass, and one unit of ground-truth supervision per request.
             fused = pred["fused"]
@@ -195,7 +200,7 @@ class SpatialTrainer(Trainer):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
-        for key in EXTRA_LOSSES:
+        for key in EXTRA_LOSSES + MASK_WEIGHTS + MASK_FLAGS:
             if self.settings.get(key, 0.) != meta.get(key, 0.):
                 raise ValueError("Resume mismatch: "+key)
         if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
@@ -256,6 +261,7 @@ def train(a):
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
     settings["nir_mode"] = a.nir_mode
     settings.update({k: getattr(a, k, 0.) for k in EXTRA_LOSSES})
+    settings.update({k: getattr(a, k) for k in MASK_WEIGHTS + MASK_FLAGS if getattr(a, k, False)})
     if a.nir_index:
         count = train_set.enable_nir(a.nir_index, dropout=a.nir_mode == "dropout", seed=a.seed)
         settings.update(nir_images=count, nir_index_sha=hashlib.sha256(a.nir_index.read_bytes()).hexdigest(),

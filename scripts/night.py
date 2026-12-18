@@ -152,7 +152,7 @@ def invoke(log, args, timeout):
                        stdout=stream, stderr=subprocess.STDOUT, timeout=timeout)
 
 
-def train_run(folder, digest, arguments, *, init_hash=BASE_HASH):
+def train_run(folder, digest, arguments, *, init_hash=BASE_HASH, timeout=7200):
     provenance = dict(args=arguments(None), init=init_hash, train=digest)
     record = folder.with_suffix(".plan.json")
     if record.exists():
@@ -171,7 +171,7 @@ def train_run(folder, digest, arguments, *, init_hash=BASE_HASH):
                     resume = ckpt
                     break
             require(resume is not None, "No complete checkpoint. Inspect before restarting.")
-        invoke(folder.with_suffix(".train.log"), arguments(resume), 7200)
+        invoke(folder.with_suffix(".train.log"), arguments(resume), timeout)
 
 
 def train(name, digest):

@@ -92,7 +92,10 @@ details p{margin:.6em 0}
 <section id="weekend" class="box" hidden>
 <div class="flex"><h2>周末实验 · 4B 双卡队列</h2><span class="badge" id="weekStatus"></span></div>
 <p class="small">同一起点，独立训练。进度条仅表示训练步数，验证通过后逐项显示结果。以页首快照时间为准，刷新本机页面查看更新。</p>
-<div class="flex"><b id="weekNow"></b><label>查看<select id="weekMetric"><option value="seg">大类分割与边界</option><option value="cd">小变化与漏检</option><option value="line">四川地块边界</option></select></label></div>
+<div class="flex"><b id="weekNow"></b>
+<label>队列<select id="weekFilter"><option value="live">执行中与已验证</option><option value="base">首批</option><option value="added">追加</option><option value="reserve">候补</option><option value="all">全部</option></select></label>
+<label>查看<select id="weekMetric"><option value="seg">大类分割与边界</option><option value="cd">小变化与漏检</option><option value="line">四川地块边界</option></select></label></div>
+<p class="small" id="weekPlan"></p>
 <div class="scroll" id="weekRows"></div>
 <p class="small" id="weekNote"></p>
 <a href="#extension">查看上轮与 A、B、C 的完整对照 ↓</a>
@@ -286,31 +289,39 @@ function table(h,rows){
  return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
 }
 if(d.weekend){
- const w=d.weekend, all=Object.entries(w.rows), stages={queued:'等待',train:'训练',segment:'分割验证',boundary:'地块验证',change:'变化验证',legacy:'旧任务复测',complete:'已完成',check:'核验'};
+ const w=d.weekend, all=Object.entries(w.rows), stages={queued:'等待',standby:'候补',deferred:'到时未启动',unregistered:'未登记',train:'训练',segment:'分割验证',boundary:'地块验证',change:'变化验证',legacy:'旧任务复测',complete:'已完成',check:'核验'};
  const active=r=>['train','segment','boundary','change','legacy'].includes(r.state);
  const status=r=>r.state.startsWith('failed-')?'<span class="bad">'+(stages[r.state.slice(7)]||'阶段')+'异常</span>':stages[r.state]||'待核实';
  $('weekend').hidden=false;
- $('weekStatus').textContent=(w.done?'验证全部通过':w.finished?'队列结束，检查异常项':'已完成 '+all.filter(([,r])=>r.state==='complete').length+' / '+all.length+' 组');
+ const count=f=>all.filter(([,r])=>f(r)).length, failed=r=>r.state.startsWith('failed-');
+ const stats=[['已完成',r=>r.state==='complete'],['执行中',active],['等待',r=>r.state==='queued'],['候补',r=>r.state==='standby'],['到时未启动',r=>r.state==='deferred'],['待核查',r=>failed(r)||r.state==='unregistered']];
+ $('weekStatus').textContent=(w.finished?'队列结束 · ':'')+stats.map(([title,f])=>[title,count(f)]).filter(([,v])=>v).map(([title,v])=>title+' '+v).join('　');
+ $('weekPlan').textContent=count(r=>r.reference)?'首批 14 组，追加 18 组，另备 8 组。周日晚按可用时间启动候补。对照列中的 B 是上轮新卫星模型。到时未启动的组不计入实测。':'首批 14 组';
  $('weekNow').textContent=all.filter(([,r])=>active(r)).map(([k,r])=>k+' · '+stages[r.state]+' '+r.step+' / '+r.total).join('　　 ');
  function showWeek(){
   const line=$('weekMetric').value==='line', cd=$('weekMetric').value==='cd';
   const headings=line?['路由 / 118','精确 IoU','线 F1 · 原位','线 F1 · ±1','线 F1 · ±2','预测 / 真值长度']:cd?
    ['整体 IoU','小变化 IoU','精确率','召回率','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓']:
    ['新卫星 IoU','新边界 F1','原卫星 IoU','原边界 F1','航空 IoU','航空边界 F1','旧检测 F1'];
-  const rows=all.filter(([k])=>!line||k.startsWith('parcel')).map(([k,r])=>{
+  const mode=$('weekFilter').value;
+  const show=([k,r])=>line?k.startsWith('parcel'):mode==='live'?(active(r)||r.state==='complete'||failed(r)):
+   mode==='base'?!r.reference:mode==='added'?r.reference&&!r.reserve:mode==='reserve'?r.reserve:true;
+  const rows=all.filter(show).map(([k,r])=>{
    const a=r.lines, val=line?[a?.routed??'—',pct(a?.exact_iou),...[0,1,2].map(i=>pct(a?.lines[i].f1)),pct(a?.lines[0].length_ratio)]:
     cd?[pct(r.cd),pct(r.small),pct(r.small_precision),pct(r.small_recall),r.small_miss??'—',pct(r.tiny),r.tiny_miss??'—',pct(r.empty)]:
     [r.satellite?.macro,r.satellite?.edge,r.broad?.macro,r.broad?.edge,r.aerial?.macro,r.aerial?.edge,r.det].map(pct);
    const step=r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>';
-   const cells=[esc(k)+' · '+esc(r.title),r.seed,status(r),step,...val];
+   const cells=[esc(k)+' · '+esc(r.title),r.seed,status(r),step,esc(r.reference||'—'),...val];
    return '<tr'+(active(r)?' class="active"':'')+'>'+cells.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
   });
-  $('weekRows').innerHTML=table(['试验','种子','阶段','步数',...headings],rows);
+  $('weekRows').innerHTML=rows.length?table(['试验','种子','阶段','步数','对照',...headings],rows):'暂无匹配实验，请切换队列。';
+  $('weekFilter').disabled=line;
   $('weekNote').textContent=line?'对照与地块组各替换 420 个训练单元。单景空间留出，按原像素位置、容差 1 和 2 像素分别匹配中心线。':
    cd?'小变化占比至多 1%，极小变化至多 0.1%。零命中指预测与标注完全没有交集。空图面积统计 12,603 对空标注图的预测占比。':
-   '两组卫星验证各十类，航空七类。5% 和 15% 指航空图在 2,800 张大类训练图中的比例。比较重复与扩窗两组时，两者训练步数均为 5,534。';
+   '两组卫星验证各十类，航空七类。5% 和 15% 指航空图在 2,800 张大类训练图中的比例。单倍、双倍、四倍训练分别为 2,767、5,534、11,068 步。';
  }
  $('weekMetric').onchange=showWeek;
+ $('weekFilter').onchange=showWeek;
  showWeek();
 }
 if(d.extension){

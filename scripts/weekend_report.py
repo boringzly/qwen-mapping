@@ -9,7 +9,7 @@ from scripts.dashboard import DEST, render
 from scripts.extension_eval import verify, protocol, LABELS, PHASES
 from scripts.extension_scores import masks
 from scripts.night import EVAL, check_result, read, checksum, parse, require, atomic
-from scripts.weekend import JOBS, ROOT, PARCEL_VAL
+from scripts.weekend import ALL_JOBS, JOBS, ROOT, PARCEL_VAL, steps, sunday
 
 
 def read_phase(name,phase,sha):
@@ -60,18 +60,22 @@ def read_phase(name,phase,sha):
 
 def snapshot(cache):
     rows={}
-    for name,(variant,seed,_,title) in JOBS.items():
+    expanded=all((ROOT/f"sunday{i}.queue").is_file() for i in (0,1))
+    jobs=ALL_JOBS if expanded else JOBS
+    for name,(variant,seed,_,title) in jobs.items():
         step=0
         state=ROOT/(name+".state")
         log=ROOT/name/"logging.jsonl"
-        current=state.read_text().strip() if state.exists() else "queued"
-        budget=5534 if variant in ("repeat","wide") else 2767
+        current=state.read_text().strip() if state.exists() else "unregistered"
+        budget=steps(variant)
         if log.exists():
             for line in reversed(log.read_text().splitlines()):
                 if "global_step/max_steps" in line and line.endswith("}"):
                     step=int(json.loads(line)["global_step/max_steps"].split("/")[0])
                     break
         row=rows[name]=dict(title=title,seed=seed,state=current,total=budget,step=step)
+        if name in sunday.EXTRA:
+            row.update(reference=sunday.REFERENCE[name],reserve=name in sunday.RESERVE)
         try:
             if not (ROOT/(name+".train.done")).exists():
                 continue
@@ -91,6 +95,8 @@ def snapshot(cache):
     complete=all(r["state"]=="complete" and all(k in r for k in ("det","small","aerial"))
                  and (not name.startswith("parcel") or "lines" in r) for name,r in rows.items())
     finished=all((ROOT/f"lane{i}.finished").is_file() for i in (0,1))
+    if expanded:
+        finished=finished and all((ROOT/f"sunday{i}.finished").is_file() for i in (0,1))
     return dict(done=complete,finished=finished,rows=rows)
 
 
@@ -104,7 +110,8 @@ def publish(data):
     d["weekend"]=data
     d["updated"]=datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     atomic(path,render(d))
-    print(d["updated"],[(k,r["state"],r["step"]) for k,r in data["rows"].items()],flush=True)
+    print(d["updated"],len(data["rows"]),"jobs",[(k,r["state"],r["step"]) for k,r in data["rows"].items()
+          if r["state"] not in ("queued","standby","deferred")],flush=True)
 
 
 if __name__=="__main__":

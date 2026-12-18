@@ -30,9 +30,9 @@ class TrainerTest(unittest.TestCase):
                 Image.fromarray(np.flip(img[:, :, 1], 1)).save(root/second_mask)
                 base = dict(size=[64, 64], group=split, split=split)
                 rows = [
-                    dict(base, id="s", task="segment", instruction="提取绿色区域",
+                    dict(base, id="s", task="segment", dataset="land-cover-v2", instruction="提取绿色区域",
                          images=[a], mask=m, foreground=255, category="green"),
-                    dict(base, id="s2", task="segment", instruction="提取第二种目标",
+                    dict(base, id="s2", task="segment", dataset="land-cover-v2", instruction="提取第二种目标",
                          images=[a], mask=second_mask, foreground=255, category="other"),
                     dict(base, id="c", task="change", instruction="标记消失的区域",
                          images=[a, b], mask=m, foreground=255),
@@ -53,6 +53,8 @@ class TrainerTest(unittest.TestCase):
                        "--contour-refine", "--temporal-align",
                        "--seg-focus", ".25", "--change-focus", ".25", "--hard-background", ".1",
                        "--land-ranking", ".5", "--parcel-positive", "12",
+                       "--land-d4", "--date-jitter", "--land-exclusion", ".25",
+                       "--land-contour", ".15", "--change-tversky", ".25",
                        "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
@@ -65,7 +67,8 @@ class TrainerTest(unittest.TestCase):
             reference = train("run1", 2)
             meta = json.loads((root/"run1"/"final"/"rs.json").read_text(encoding="utf8"))
             for key, value in dict(seg_focus=.25, change_focus=.25, hard_background=.1,
-                                   land_ranking=.5, parcel_positive=12.).items():
+                                   land_ranking=.5, parcel_positive=12., land_d4=True, date_jitter=True,
+                                   land_exclusion=.25, land_contour=.15, change_tversky=.25).items():
                 self.assertEqual(meta[key], value)
             first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))
             opt = torch.load(root/"run1"/"checkpoint-3"/"optimizer.pt", weights_only=True, map_location="cpu")

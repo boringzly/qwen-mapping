@@ -11,11 +11,9 @@ from scripts.weekend import ABC, POOL, audit
 TARGET=POOL/"more"
 
 
-def main():
-    require(not (TARGET/"windows.json").exists(),"New windows already staged")
-    (TARGET/"sat").mkdir(parents=True,exist_ok=True)
-    require(checksum(ABC/"sat.json")==audit()["sat"],"Old locations changed")
-    old=[t for rows in parse(ABC/"sat.json").values() for t in rows.values()]
+def stage(target, old):
+    require(not (target/"windows.json").exists(),"New windows already staged")
+    (target/"sat").mkdir(parents=True,exist_ok=True)
     used={(t["scene"],t["x"],t["y"]) for t in old}
     split=index("satellite")
     work=defaultdict(list)
@@ -25,7 +23,7 @@ def main():
     jobs=[(k,split[k]["group"],"train",v) for k,v in sorted(work.items())]
     valid=[]
     with ProcessPoolExecutor(max_workers=3) as pool:
-        for i,tiles in enumerate(pool.map(partial(extract,target=TARGET),jobs),1):
+        for i,tiles in enumerate(pool.map(partial(extract,target=target),jobs),1):
             valid.extend(tiles)
             if i%25==0:
                 print(i,len(jobs),len(valid),flush=True)
@@ -39,11 +37,17 @@ def main():
         if todo and not seen.intersection((t["sha"],t["reverse"])):
             seen.update((t["sha"],t["reverse"]))
             for key in ("mask","image"):
-                t[key]="more/"+t[key]
+                t[key]=target.name+"/"+t[key]
             picked[todo.pop()]=t
     require(len(picked)==2100 and not any(vacancies.values()),"Unfilled replacement slots")
-    atomic(TARGET/"windows.json",json.dumps(picked,sort_keys=True))
+    atomic(target/"windows.json",json.dumps(picked,sort_keys=True))
     print("complete",len(picked),len({t["scene"] for t in picked.values()}),flush=True)
+
+
+def main():
+    require(checksum(ABC/"sat.json")==audit()["sat"],"Old locations changed")
+    old=[t for rows in parse(ABC/"sat.json").values() for t in rows.values()]
+    stage(TARGET,old)
 
 
 if __name__=="__main__":

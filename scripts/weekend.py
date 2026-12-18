@@ -6,6 +6,7 @@ import sys
 from scripts.extension_experiment import (arguments as base_args, DATA as ABC, ROOT as PREV, RGB, PARENT,
                                            audit, weights, TRAIN, VALID)
 from scripts.night import train_run, parse, checksum, atomic, require, check_val, evaluate
+from scripts import sunday_plan as sunday
 
 ROOT=Path("runs/weekend-v1")
 POOL=ABC.parent/"weekend"
@@ -36,23 +37,42 @@ JOBS={
 }
 
 
+ALL_JOBS = {**JOBS, **sunday.EXTRA}
+
+
+def steps(variant):
+    return 2767 * sunday.SCALES.get(variant, 2 if variant in ("repeat","wide") else 1)
+
+
 def data(name):
-    variant=JOBS[name][0]
+    variant=ALL_JOBS[name][0]
+    if variant in sunday.SCALES:
+        return sunday.DATA/variant
     return (ABC if variant in ("B","C") else POOL)/variant
 
 
 def args(name,resume=None):
-    _,seed,flags,_=JOBS[name]
+    _,seed,flags,_=ALL_JOBS[name]
     cmd=base_args("B",resume)
     for k,v in (("--seed",seed),("--out",ROOT/name),("--data",data(name))):
         cmd[cmd.index(k)+1]=str(v)
+    if "--change-pos-weight" in flags:
+        cmd[cmd.index("--change-pos-weight")+1]=flags[flags.index("--change-pos-weight")+1]
+        flags=flags.copy()
+        pos=flags.index("--change-pos-weight")
+        del flags[pos:pos+2]
     return cmd+flags
 
 
 def info(name):
-    variant=JOBS[name][0]
+    variant=ALL_JOBS[name][0]
     if variant in ("B","C"):
         config=dict(train=audit()["train"][variant],pairs=3532,units=11068)
+    elif variant in sunday.SCALES:
+        path=sunday.DATA/"audit.json"
+        require(checksum(path)==sunday.AUDIT,"Expanded training data changed")
+        config=parse(path)[variant]
+        require(config["pairs"]==3532*sunday.SCALES[variant],"Pair budget changed")
     else:
         config=parse(POOL/variant/"verified.json")
         require(config["train"]==FROZEN[variant],"Frozen training manifest changed")
@@ -60,7 +80,7 @@ def info(name):
             check_val(POOL/"lines",PARCEL_VAL)
     require(checksum(data(name)/TRAIN)==config["train"],"Different training data")
     check_val(data(name),VALID)
-    require(config["units"]==(22136 if variant in ("repeat","wide") else 11068),"Steps changed")
+    require(config["units"]==4*steps(variant),"Steps changed")
     return config
 
 
@@ -74,32 +94,45 @@ def verify(name):
     meta=parse(folder/"final/rs.json")
     last=folder/f'checkpoint-{record["units"]//4}'
     sha=checksum(folder/"final/rs.safetensors")
-    require(sha==checksum(last/"rs.safetensors") and not meta["smoke"] and meta["seed"]==JOBS[name][1] and
+    cmd=args(name)
+    require(sha==checksum(last/"rs.safetensors") and not meta["smoke"] and meta["seed"]==ALL_JOBS[name][1] and
             meta["size"]==768 and meta["pairs"]==record["pairs"] and meta["train_units"]==record["units"] and
             meta["tuning"]==dict(parse(PARENT/"final/rs.json")["tuning"],spectral=False,
-                                 temporal_align=name in ("align","combo")), "Model or budget changed")
+                                 temporal_align="--temporal-align" in cmd,local_match="--local-match" in cmd)
+            and meta["nir_mode"]=="rgb" and
+            meta["pos_weights"]["change"]==float(cmd[cmd.index("--change-pos-weight")+1]),
+            "Model or budget changed")
     state=parse(last/"trainer_state.json")
     require(state["global_step"]==record["units"]//4 and state["epoch"]==1,"Not final epoch")
     params=load_file(str(folder/"final/rs.safetensors"))
     require(all(torch.isfinite(p).all().item() for p in params.values()),"Nonfinite parameters")
-    for k in ("seg_focus","land_ranking","change_focus","hard_background","parcel_positive"):
+    from qwen_rs.mask_training import MASK_FLAGS, MASK_WEIGHTS
+    for k in ("seg_focus","land_ranking","change_focus","hard_background","parcel_positive",*MASK_WEIGHTS):
         flag="--"+k.replace("_","-")
         expected=float(args(name)[args(name).index(flag)+1]) if flag in args(name) else 0.
         require(meta.get(k,0.)==expected,"Objective changed")
-    if name in ("align","combo"):
-        require(bool(torch.count_nonzero(params["temporal_align.delta.weight"])),"Inactive matching branch")
+    for k in MASK_FLAGS:
+        require(meta.get(k,False)==("--"+k.replace("_","-") in cmd),"Augmentation changed")
+    for k in ("temporal_align","local_match"):
+        if meta["tuning"][k]:
+            require(bool(torch.count_nonzero(params[k+".delta.weight"])),"Inactive matching branch")
     return dict(sha256=sha,parameters=sum(p.numel() for p in params.values()))
 
 
 def run(name,phase):
     import torch
     torch.set_num_threads(2)
-    require(torch.cuda.device_count()==1 and name in JOBS, "Need one GPU and a known experiment")
+    require(torch.cuda.device_count()==1 and name in ALL_JOBS, "Need one GPU and a known experiment")
     ROOT.mkdir(exist_ok=True)
     weights("prior")
     folder=ROOT/name
+    if name in sunday.EXTRA:
+        plan=parse(ROOT/"sunday.json")[name]
+        require(plan==dict(steps=steps(ALL_JOBS[name][0]),train=info(name)["train"],args=args(name)),
+                "Queued experiment changed")
     if phase=="train":
-        train_run(folder,info(name)["train"],lambda resume:args(name,resume),init_hash=RGB)
+        train_run(folder,info(name)["train"],lambda resume:args(name,resume),init_hash=RGB,
+                  timeout=21600 if name in sunday.EXTRA else 7200)
         atomic(folder/"checked.json",json.dumps(verify(name)))
         return
     metadata=verify(name)

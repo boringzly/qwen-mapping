@@ -1,6 +1,6 @@
 # Qwen 遥感指令解译
 
-[卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [最新离线交互看板](docs/4B-extension.html) · [周末 14 组队列](docs/WEEKEND.md) · [换账号接续](docs/HANDOFF.md)
+[卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [最新离线交互看板](docs/4B-extension.html) · [周末首批](docs/WEEKEND.md) · [追加分割与变化实验](docs/SUNDAY.md) · [换账号接续](docs/HANDOFF.md)
 
 4B 等步数比较中，新增卫星样本让新区域十类平均 IoU 提高 0.738 个百分点，边界 F1 提高 0.391 个百分点。加入 15% 航空图后，航空七类平均 IoU 提高 10.436 个百分点。小变化仍需改善精确率。
 

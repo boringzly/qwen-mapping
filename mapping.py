@@ -46,6 +46,11 @@ def cli():
     t.add_argument("--hard-background", type=float, default=0., help="Extra loss on hard negatives in positive change pairs")
     t.add_argument("--land-ranking", type=float, default=0., help="Override paired ranking for broad land-cover queries")
     t.add_argument("--parcel-positive", type=float, default=0., help="Override foreground weight for parcel lines")
+    t.add_argument("--land-d4", action="store_true", help="Synchronized flips and quarter turns for broad land-cover queries")
+    t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
+    t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
+    t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
+    t.add_argument("--change-tversky", type=float, default=0., help="Weight of the precision-oriented change objective")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -109,7 +114,8 @@ def cli():
         if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
         if any(not math.isfinite(v) or v < 0 for v in
-               (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive)):
+               (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
+                a.land_exclusion,a.land_contour,a.change_tversky)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")
