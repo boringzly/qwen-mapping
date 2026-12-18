@@ -91,6 +91,8 @@ def changes(counts, positive, pixels, repeats=2000):
             summary[name][label]=float(tp[mask,i].sum()/max(u,1))
             summary[name][label+"_miss"]=int((tp[mask,i]==0).sum())
             summary[name][label+"_recall"]=float(tp[mask,i].sum()/positive[mask].sum())
+            total_predicted=(tp[mask,i]+fp[mask,i]).sum()
+            summary[name][label+"_precision"]=float(tp[mask,i].sum()/max(1,total_predicted))
     for a,b in CONTRASTS:
         ix=[NAMES.index(a),NAMES.index(b)]
         row=effects[b+" − "+a]

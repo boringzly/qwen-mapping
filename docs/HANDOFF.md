@@ -1,16 +1,20 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 18 日。先读[近红外辅助实验](NIR.md)、[大类实测和补样建议](LAND_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。两组补充训练和四组大类对照均已完成。
+更新于 2026 年 12 月 18 日。先读[周末双卡队列](WEEKEND.md)、[卫星和航空三组结果](EXTENSION_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
 
-2026 年 12 月 18 日启动[4B 新卫星及航空三组对照](EXTENSION.md)。原工作区通过私有连接脚本检查服务器项目目录下的 `bash work/scripts/run_extension.sh status` 和 `logs/extension-lane0.log`、`logs/extension-lane1.log`、`logs/extension_report.log`。服务器两张卡分别负责 A 及 B 的变化与旧任务验证、B 训练和分割验证及上轮新域评分和 C 全流程。每个阶段有单独完成标记。不要重启活动队列。服务端 `scripts.extension_report --watch` 会在全部评测完成后更新 `work/runs/extension-v1/RESULTS.md` 和看板。Windows 使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughExtension` 同步本机私有图集。
+周末 14 组已提交，两卡各七组，C77 和 B77 首先启动。原工作区通过私有连接脚本检查服务器项目目录的 `bash work/scripts/run_weekend.sh status`、`logs/weekend-lane0.log`、`logs/weekend-lane1.log`、`logs/weekend_report.log`，核对 `work/runs/weekend-v1/summary.json` 的 done、finished、各组阶段及完成标记。不要重启活动队列。新会话优先确认是否存在失败组，按[复核流程](WEEKEND.md)处理。完整评测后先比较种子 42 和 77 下 0%、5%、15% 航空，其次检验扩窗、分割边界、四川地块和小变化，分别检查精确率、召回、零命中和空图。将经核验汇总同步至看板和 Git。
+
+本机 `http://127.0.0.1:17869/#weekend` 显示快照。服务器 `scripts.weekend_report --watch` 和原 Windows 工作区的 `& .\scripts\Sync-Dashboard.ps1 -ThroughWeekend -Watch` 均已启动。若本机关机后需要恢复，检查 `scripts/Start-Review.ps1` 和本机同步进程。单次更新省略 `-Watch`。旧版看板重建会覆盖新阶段，恢复顺序为 masks、nir、extension、weekend。保留所有历史检查点、私有图集与专家判读，不提交私有内容。
+
+2026 年 12 月 18 日 16 时 53 分完成[4B 新卫星及航空三组对照](EXTENSION.md)全部训练和评测。结果在 `work/runs/extension-v1/RESULTS.md` 和 `summary.json`。上轮 RGB 与 A、B、C 的 66 组同图对照已同步本机。B 相对 A 提高新卫星十类均值及边界，C 主要改进航空。小变化零命中 B 最少，像素 IoU 则 A 最高。各组模型在 `work/runs/extension-v1/{A,B,C}/final`。仍未替换默认权重。
 
 2026 年 12 月 18 日 12 时 12 分完成[近红外七组评测](NIR_RESULTS.md)。蒸馏对纯 RGB 十类均值的两次变化为 +0.038 和 −0.015 个百分点。仍推荐 RGB 的 diverse。服务器项目目录用 `bash work/scripts/run_nir.sh status` 和 `tail -10 logs/nir-v1.log` 核对实时状态。七组已全部完成，无需重启。汇总、完整权重、剪除光谱分支的权重及私有图集在 `work/runs/nir-v1`，复用的种子 42 RGB 对照仍在 `objects-v1/diverse`。重建最终看板用镜像中的 `python -m scripts.nir_report`。本机已同步 20 张近红外实验图和七组纯 RGB 掩膜。只有服务器的汇总页可用于公开版。
 
 ## 当前权重和数据
 
-- [四川耕地地块边界](PARCEL.md)已完成 695 对切片核验和同景空间留出候选划分。只有一景，不能按 695 个独立区域评估。标签 1 表示边界线，0 包含地块内部，255 忽略。没有加入本轮 A、B、C。
+- [四川耕地地块边界](PARCEL.md)已完成 695 对切片核验，入选 420 张训练和 118 张验证，按列留出缓冲区。只有一景，不能按 695 个独立区域评估。标签 1 表示边界线，0 包含地块内部，255 忽略。只用于周末配对研究。
 
 - [12 月 18 日新增数据](EXTENSION.md)已从原始目录清点并独立划分。2 米卫星 500 景，排重、隔离后 394 景训练和 102 景验证，沿用蓝绿红近红外、112 转 30 规则。约 0.2 米航空 RGB，0 为背景，1 至 7 为建筑、道路、水体、林地、耕地、大棚、彩钢房。26 幅训练和 7 幅验证。服务器数据目录 `seg-1218-v1` 存放对齐掩膜和私有清单，`abc` 存放已核验的三组实验数据。不要改动原 186 景划分。
 - 继续使用一个 Qwen3-VL-4B-Instruct 底座与一份联合增量。建议下一轮从 `work/runs/objects-v1/diverse/final` 出发，`align` 留作小变化专项对照。模型在训练服务器，容器中从项目目录读 `runs/objects-v1/diverse/final`。尚未替用户切换默认权重。历史 `full512-v1`、`full768-v1` 和其他对照仍保留。
@@ -18,7 +22,7 @@
 - 变化标注以建设用地为主。不要把空标注图中出现的预测都当成误报。分开统计林草耕水变化的能力需要额外的分类核验。暂不引入异源开源数据。下一轮优先检查林草交界、果园与耕林相邻区、道路和硬化地表边界。大类均值提高，极小变化零命中数增加，需同时检查召回和空标注预测面积。
 - 十类补充样本见[清单与分组](OBJECTS.md)和[补充实验结果](OBJECTS_RESULTS.md)。水产养殖、高压线塔按蓝绿红近红外取第 3、2、1 波段。没有可靠配对关系的彩钢房依然隔离。已冻结的私有训练判读快照不覆盖，新增反馈进入下一轮。不要用验证反馈训练。
 
-## 服务端核验
+## 历史分割实验的服务端核验
 
 在训练服务器的项目目录执行 `bash work/scripts/run_masks.sh status`。主实验目录为 `work/runs/objects-v1`。四组为 repeat、diverse、contour、align。每组独立从 fixed 出发。在本机用 `& .\scripts\Sync-Dashboard.ps1 -ThroughMasks` 同步私有图集和看板。公开版只取服务器汇总页面，勿上传本机注入图像后的 HTML。
 

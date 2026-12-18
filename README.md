@@ -1,6 +1,10 @@
 # Qwen 遥感指令解译
 
-[4B 近红外七组实测](docs/NIR_RESULTS.md) · [最新离线交互看板](docs/4B-nir.html) · [训练与纯 RGB 部署](docs/NIR.md) · [新增卫星和航空数据](docs/EXTENSION.md)
+[卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [最新离线交互看板](docs/4B-extension.html) · [周末 14 组队列](docs/WEEKEND.md) · [换账号接续](docs/HANDOFF.md)
+
+4B 等步数比较中，新增卫星样本让新区域十类平均 IoU 提高 0.738 个百分点，边界 F1 提高 0.391 个百分点。加入 15% 航空图后，航空七类平均 IoU 提高 10.436 个百分点。小变化仍需改善精确率。
+
+[4B 近红外七组实测](docs/NIR_RESULTS.md) · [训练与纯 RGB 部署](docs/NIR.md) · [新增卫星和航空数据](docs/EXTENSION.md)
 
 186 景实验中，近红外辅助蒸馏未稳定提高纯 RGB 的十类平均 IoU。默认推理只需要 RGB。
 

@@ -1,7 +1,8 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
-param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension)
+param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend)
 $ErrorActionPreference = 'Stop'
+if ($ThroughWeekend) {$ThroughExtension=$true}
 if ($ThroughExtension) {$ThroughMasks=$true}
 $project = Split-Path -Parent $PSScriptRoot
 $connect = Join-Path $project 'runs/handoff/Connect-Project.ps1'
@@ -10,7 +11,7 @@ $dir = Join-Path $project 'runs/dashboard'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
-$end = [datetime]::UtcNow.AddHours($(if ($ThroughMasks) {14} else {8}))
+$end = [datetime]::UtcNow.AddHours($(if ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
 do {
     try {
         & $connect -Download 'work/runs/dashboard/index.html' -Destination $temp
@@ -18,6 +19,7 @@ do {
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
         $extensionReady=$page.Contains('"extension": {"done": true')
+        $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
         if (Test-Path -LiteralPath (Join-Path $dir 'review/index.html')) {
             $section = @'
 <section class="box" id="private-review">
@@ -136,7 +138,8 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughExtension -or $extensionReady) -and $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
+        if ((-not $ThroughWeekend -or $weekendReady) -and (-not $ThroughExtension -or $extensionReady) -and
+            $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
               ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}
     } catch {
         if (-not $Watch) {throw}
@@ -144,5 +147,5 @@ do {
     } finally {
         if (Test-Path -LiteralPath $temp) {Remove-Item -LiteralPath $temp}
     }
-    if ($Watch) {Start-Sleep -Seconds 75}
+    if ($Watch) {Start-Sleep -Seconds $(if ($ThroughWeekend) {150} else {75})}
 } while ($Watch -and [datetime]::UtcNow -lt $end)

@@ -71,6 +71,8 @@ class ExtensionTests(unittest.TestCase):
         x[14000,2]=(1,0,9)
         m,e=changes(x,p,pixels,repeats=4)
         self.assertEqual(m["C"]["tiny_miss"],802)
+        self.assertEqual(m["C"]["small_precision"],1.)
+        self.assertEqual(m["A"]["small_precision"],0.)
         self.assertEqual(e["C − B"]["small_found"],1)
         self.assertEqual(e["C − B"]["small_lost"],1)
         self.assertEqual(e["C − B"]["tiny_lost"],0)

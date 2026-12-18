@@ -57,7 +57,7 @@ def markdown(data):
     sizes,empty,pairs,transition,extra=[],[],[],[],[]
     for n in NAMES:
         c=results[n]["change"]
-        sizes.append([n,c["iou"],c["small"],c["small_recall"],c["small_miss"],c["tiny"],
+        sizes.append([n,c["iou"],c["small"],c.get("small_precision","—"),c["small_recall"],c["small_miss"],c["tiny"],
                       c["tiny_recall"],c["tiny_miss"]])
         empty.append([n,c["precision"],c["recall"],c["mid"],c["large"],c["empty_area"],c["large_empty"]])
         fine,old=results[n]["fine"],results[n]["legacy"]
@@ -68,7 +68,7 @@ def markdown(data):
     tables.extend(["## 双时相变化",
        "完整验证 22,248 对。小变化为标注占比大于 0、至多 1% 的 3,964 对，包含占比至多 0.1% 的 803 对极小变化。"
        "零命中指预测与真值完全没有交集。总体 IoU 计入所有空标注图上的前景预测。",
-       table(["方案","整体 IoU","小变化 IoU","小变化召回","零命中 / 3964","极小 IoU","极小召回","零命中 / 803"],sizes),
+       table(["方案","整体 IoU","小变化 IoU","小变化精确率","小变化召回","零命中 / 3964","极小 IoU","极小召回","零命中 / 803"],sizes),
        table(["方案","整体精确率","整体召回率","0.1% 至 1% IoU","大于 1% IoU","空图预测占比 ↓","预测占比 ≥1% 的空图 / 12603"],empty),
        table(["差值（百分点）","整体 IoU 及 95% 区间","小变化 IoU 及 95% 区间","极小 IoU 及 95% 区间"],pairs),
        "逐对比较是否有交集。新增命中表示原来完全漏检、本次至少分到一个真值像素。仅衡量有无交集，需与像素 IoU 一起看。",

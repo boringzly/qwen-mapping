@@ -52,7 +52,7 @@ def slots(part):
     return buckets
 
 
-def candidates(part):
+def candidates(part, exclude=()):
     quota = slots(part)
     absent = defaultdict(list)
     for a, b, both in quota:
@@ -74,7 +74,7 @@ def candidates(part):
                     if amounts[b] == 0:
                         pools[a, b, False].append(tile)
     rng = random.Random(44)
-    chosen, used = [], set()
+    chosen, used = [], set(exclude)
     seen = Counter()
     for key in sorted(quota, key=lambda k: len(pools[k])/len(quota[k])):
         rows = pools[key]
@@ -106,7 +106,7 @@ def digest(array):
     return hashlib.sha256(array.tobytes()).hexdigest()
 
 
-def extract(job):
+def extract(job, target=DATA):
     name, group, part, batch = job
     meta = parse(SAT/"index"/(name+".json"))
     im = SOURCE/"卫星/images"/(name+".tif")
@@ -128,8 +128,8 @@ def extract(job):
                         or rgb.min() == rgb.max()):
                     continue
                 path = f"sat/{part}-{i:05d}"
-                Image.fromarray(rgb).save(DATA/(path+".tif"))
-                Image.fromarray(mask).save(DATA/(path+".png"))
+                Image.fromarray(rgb).save(target/(path+".tif"))
+                Image.fromarray(mask).save(target/(path+".png"))
                 output.append(dict(order=i, scene=name, x=x, y=y, split=part, group="sat-"+group,
                                    requests=[a,b], both=both, image=path+".tif", mask=path+".png",
                                    sha=digest(rgb), reverse=digest(rgb[..., ::-1]), label=digest(mask)))

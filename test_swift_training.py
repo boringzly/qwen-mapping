@@ -51,6 +51,8 @@ class TrainerTest(unittest.TestCase):
                        "--native-fusion", "--native-lr", ".0004", "--focus-weight", ".25",
                        "--adaptive-fusion", "--small-head",
                        "--contour-refine", "--temporal-align",
+                       "--seg-focus", ".25", "--change-focus", ".25", "--hard-background", ".1",
+                       "--land-ranking", ".5", "--parcel-positive", "12",
                        "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
@@ -61,6 +63,10 @@ class TrainerTest(unittest.TestCase):
 
             # Resume in the middle of the same schedule, before the cosine LR reaches zero.
             reference = train("run1", 2)
+            meta = json.loads((root/"run1"/"final"/"rs.json").read_text(encoding="utf8"))
+            for key, value in dict(seg_focus=.25, change_focus=.25, hard_background=.1,
+                                   land_ranking=.5, parcel_positive=12.).items():
+                self.assertEqual(meta[key], value)
             first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))
             opt = torch.load(root/"run1"/"checkpoint-3"/"optimizer.pt", weights_only=True, map_location="cpu")
             self.assertEqual({g["initial_lr"] for g in opt["param_groups"]}, {2e-4, 1e-5, 4e-4})

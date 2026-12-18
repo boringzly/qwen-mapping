@@ -89,6 +89,14 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="weekend" class="box" hidden>
+<div class="flex"><h2>周末实验 · 4B 双卡队列</h2><span class="badge" id="weekStatus"></span></div>
+<p class="small">同一起点，独立训练。进度条仅表示训练步数，验证通过后逐项显示结果。以页首快照时间为准，刷新本机页面查看更新。</p>
+<div class="flex"><b id="weekNow"></b><label>查看<select id="weekMetric"><option value="seg">大类分割与边界</option><option value="cd">小变化与漏检</option><option value="line">四川地块边界</option></select></label></div>
+<div class="scroll" id="weekRows"></div>
+<p class="small" id="weekNote"></p>
+<a href="#extension">查看上轮与 A、B、C 的完整对照 ↓</a>
+</section>
 <section id="extension" class="box" hidden>
 <div class="flex"><h2>跨区域与跨分辨率 · 4B 联合训练</h2><span class="badge" id="exState"></span></div>
 <p class="small">起点为上轮 RGB 模型 diverse。三组均训练 2,767 步，使用相同的 9,000 条历史回放指令。每张大类图配两条指令。分割和变化共用一份权重，推理只用 RGB。</p>
@@ -277,6 +285,34 @@ const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll
 function table(h,rows){
  return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
 }
+if(d.weekend){
+ const w=d.weekend, all=Object.entries(w.rows), stages={queued:'等待',train:'训练',segment:'分割验证',boundary:'地块验证',change:'变化验证',legacy:'旧任务复测',complete:'已完成',check:'核验'};
+ const active=r=>['train','segment','boundary','change','legacy'].includes(r.state);
+ const status=r=>r.state.startsWith('failed-')?'<span class="bad">'+(stages[r.state.slice(7)]||'阶段')+'异常</span>':stages[r.state]||'待核实';
+ $('weekend').hidden=false;
+ $('weekStatus').textContent=(w.done?'验证全部通过':w.finished?'队列结束，检查异常项':'已完成 '+all.filter(([,r])=>r.state==='complete').length+' / '+all.length+' 组');
+ $('weekNow').textContent=all.filter(([,r])=>active(r)).map(([k,r])=>k+' · '+stages[r.state]+' '+r.step+' / '+r.total).join('　　 ');
+ function showWeek(){
+  const line=$('weekMetric').value==='line', cd=$('weekMetric').value==='cd';
+  const headings=line?['路由 / 118','精确 IoU','线 F1 · 原位','线 F1 · ±1','线 F1 · ±2','预测 / 真值长度']:cd?
+   ['整体 IoU','小变化 IoU','精确率','召回率','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓']:
+   ['新卫星 IoU','新边界 F1','原卫星 IoU','原边界 F1','航空 IoU','航空边界 F1','旧检测 F1'];
+  const rows=all.filter(([k])=>!line||k.startsWith('parcel')).map(([k,r])=>{
+   const a=r.lines, val=line?[a?.routed??'—',pct(a?.exact_iou),...[0,1,2].map(i=>pct(a?.lines[i].f1)),pct(a?.lines[0].length_ratio)]:
+    cd?[pct(r.cd),pct(r.small),pct(r.small_precision),pct(r.small_recall),r.small_miss??'—',pct(r.tiny),r.tiny_miss??'—',pct(r.empty)]:
+    [r.satellite?.macro,r.satellite?.edge,r.broad?.macro,r.broad?.edge,r.aerial?.macro,r.aerial?.edge,r.det].map(pct);
+   const step=r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>';
+   const cells=[esc(k)+' · '+esc(r.title),r.seed,status(r),step,...val];
+   return '<tr'+(active(r)?' class="active"':'')+'>'+cells.map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+  });
+  $('weekRows').innerHTML=table(['试验','种子','阶段','步数',...headings],rows);
+  $('weekNote').textContent=line?'对照与地块组各替换 420 个训练单元。单景空间留出，按原像素位置、容差 1 和 2 像素分别匹配中心线。':
+   cd?'小变化占比至多 1%，极小变化至多 0.1%。零命中指预测与标注完全没有交集。空图面积统计 12,603 对空标注图的预测占比。':
+   '两组卫星验证各十类，航空七类。5% 和 15% 指航空图在 2,800 张大类训练图中的比例。比较重复与扩窗两组时，两者训练步数均为 5,534。';
+ }
+ $('weekMetric').onchange=showWeek;
+ showWeek();
+}
 if(d.extension){
  const e=d.extension, models=['prior','A','B','C'],ids=models.slice(1),names=e.titles;
  const notes={A:'2,800 张旧卫星',B:'700 张旧卫星 + 2,100 张新卫星',C:'700 张旧卫星 + 1,680 张新卫星 + 420 张航空'};
@@ -295,9 +331,9 @@ if(d.extension){
   const metrics=[['satellite','macro','新卫星 IoU'],['satellite','edge','新卫星边界 F1'],['change','small','小变化 IoU'],['change','tiny','极小变化 IoU']];
   const pp=x=>(x>0?'+':'')+x.toFixed(3);
   $('exMasks').innerHTML=table(['模型',...Object.values(sets).flatMap(x=>[x+' IoU',x+'边界 F1']),'细类均值','原检测 F1'],models.map(k=>row([names[k],...Object.keys(sets).flatMap(t=>[pct(r[k][t].macro),pct(r[k][t].edge)]),pct(r[k].fine.macro),pct(r[k].legacy.detect)])));
-  $('exChanges').innerHTML=table(['模型','整体 IoU','小变化 IoU','小变化召回','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓'],models.map(k=>{
+  $('exChanges').innerHTML=table(['模型','整体 IoU','小变化 IoU','小变化精确率','小变化召回','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓'],models.map(k=>{
    const x=r[k].change;
-   return row([names[k],pct(x.iou),pct(x.small),pct(x.small_recall),x.small_miss,pct(x.tiny),x.tiny_miss,pct(x.empty_area)]);
+   return row([names[k],pct(x.iou),pct(x.small),pct(x.small_precision),pct(x.small_recall),x.small_miss,pct(x.tiny),x.tiny_miss,pct(x.empty_area)]);
   }));
   $('exRoute').innerHTML=table(['模型','六类均值','六类边界 F1','彩钢房路由正确','彩钢房 IoU','改写后路由正确','改写后 IoU'],models.map(k=>{
    const x=r[k].aerial.classes,y=r[k].aerial_alt.classes,roof='彩钢房',a=x[roof],b=y[roof];

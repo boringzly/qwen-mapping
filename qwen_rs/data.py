@@ -148,7 +148,8 @@ class Instructions(Dataset):
                     or variant != "default" or (task == "detect" and not row["boxes"])):
                 singles.append((i,))
                 continue
-            key = (source_key(row, task), row["group"], tuple(row["images"]))
+            # A repeated pass must not pair a query with a query from a different pass.
+            key = (source_key(row, task), row["group"], tuple(row["images"]), row.get("pair_visit", 0))
             buckets[key].append((i, label, prompts[0]))
         rng = random.Random(seed)
         for group in buckets.values():

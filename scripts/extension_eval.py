@@ -133,11 +133,13 @@ def examples(name,phase):
     return base/("private-"+phase+".json")
 
 
-def run(name):
-    sha=weights(name)
-    dest=ROOT/"scores"/name
+def run(name, *, base=None, results_root=ROOT, digest=None):
+    sha=weights(name) if base is None else digest
+    base=folder(name) if base is None else base
+    require(checksum(base/"final/rs.safetensors")==sha,"Wrong model for evaluation")
+    dest=results_root/"scores"/name
     dest.mkdir(parents=True,exist_ok=True)
-    net,meta=open_checkpoint(folder(name)/"final",torch.device("cuda"))
+    net,meta=open_checkpoint(base/"final",torch.device("cuda"))
     require(not meta["smoke"] and net.spectral is None and meta["size"]==768,"Wrong model")
     truth={}
     for phase in PHASES:
@@ -151,11 +153,16 @@ def run(name):
             report=parse(path)
             verify(report,expected)
             atomic(path.with_suffix(".checked.json"),json.dumps(dict(result=checksum(path))))
-        report,gold=checked(name,phase,sha)
+        if results_root==ROOT:
+            report,gold=checked(name,phase,sha)
+        else:
+            report=parse(path)
+            gold=verify(report,expected)
         label="broad" if phase=="reword" else phase.split("_")[0]
         require(truth.setdefault(label,gold)==gold,"Reworded ground truth mismatch")
         if phase in LABELS:
-            require(checksum(examples(name,phase))==report["example_digest"],"Gallery changed")
+            file=examples(name,phase) if results_root==ROOT else dest/("private-"+phase+".json")
+            require(checksum(file)==report["example_digest"],"Gallery changed")
         print(name,phase,report["metrics"],flush=True)
     change_examples(net,sha,dest)
     print(name,"segment complete",flush=True)

@@ -16,6 +16,21 @@ from .data import datasets, spatial_weights
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
 from .runtime import build, restore, save, warm_start
 
+EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
+
+
+def hard_background(logits, target):
+    """Online top 1% of valid background, only on positive pairs and outside the 2px tolerance."""
+    import torch.nn.functional as F
+    target = target.to(logits.device)
+    z = F.interpolate(logits.float(), target.shape[-2:], mode="bilinear", align_corners=False)
+    active = (target > 0)
+    allowed = (target == 0) & (F.max_pool2d(active.float(), 5, 1, 2) == 0) & active.any()
+    values = F.softplus(z[allowed])
+    if not values.numel():
+        return z.sum()*0
+    return values.topk(max(1, values.numel()//100)).values.mean()
+
 
 def split_vision_groups(optimizer, model, lr):
     """Keep Trainer's decay/no-decay groups and separate the visual learning rate."""
@@ -103,9 +118,19 @@ class SpatialTrainer(Trainer):
                      paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"),
                      nir=inputs.get("nir"), dual=dual)
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
+        if inputs.get("source") == "parcel-boundary":
+            positive = self.settings.get("parcel_positive", 0.) or positive
+        pair_weight = self.settings.get("pair_weight", 0.)
+        if inputs.get("source") == "land-cover-v2":
+            pair_weight = self.settings.get("land_ranking", 0.) or pair_weight
+        focus = self.settings.get("focus_weight", 0.)
+        if inputs["task"] in ("segment", "change"):
+            focus += self.settings.get("seg_focus" if inputs["task"] == "segment" else "change_focus", 0.)
         weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"],
-                   self.settings.get("presence_weight", 0.), self.settings.get("focus_weight", 0.))
+                   self.settings.get("presence_weight", 0.), focus)
         route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], *weights)
+        if inputs["task"] == "change" and self.settings.get("hard_background", 0.):
+            spatial = spatial + self.settings["hard_background"]*hard_background(pred["output"], inputs["target"])
         logits = pred["route"]
         n = 1
         if "paired" in pred:
@@ -113,7 +138,7 @@ class SpatialTrainer(Trainer):
             route2, spatial2 = Interpreter.losses(other, inputs["paired_target"], inputs["size"], *weights)
             ranking = pair_ranking(pred, other, inputs["target"], inputs["paired_target"], inputs["size"])
             route = route + route2
-            spatial = spatial + spatial2 + self.settings["pair_weight"] * ranking
+            spatial = spatial + spatial2 + pair_weight * ranking
             logits = torch.cat([logits, other["route"]])
             n = 2
         if dual:
@@ -123,7 +148,7 @@ class SpatialTrainer(Trainer):
             if n == 2:
                 _, second = Interpreter.losses(fused["paired"], inputs["paired_target"], inputs["size"], *weights)
                 ranking = pair_ranking(fused, fused["paired"], inputs["target"], inputs["paired_target"], inputs["size"])
-                aux = aux + second + self.settings["pair_weight"]*ranking
+                aux = aux + second + pair_weight*ranking
             spatial = .5*(spatial+aux)
             if mode == "distill":
                 kd = spectral_distillation(pred, fused, inputs["target"])
@@ -170,6 +195,9 @@ class SpatialTrainer(Trainer):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
+        for key in EXTRA_LOSSES:
+            if self.settings.get(key, 0.) != meta.get(key, 0.):
+                raise ValueError("Resume mismatch: "+key)
         if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
             raise ValueError("Resume mismatch: native_lr")
         if self.settings["presence_weight"] != meta.get("presence_weight", 0.):
@@ -227,6 +255,7 @@ def train(a):
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
     settings["nir_mode"] = a.nir_mode
+    settings.update({k: getattr(a, k, 0.) for k in EXTRA_LOSSES})
     if a.nir_index:
         count = train_set.enable_nir(a.nir_index, dropout=a.nir_mode == "dropout", seed=a.seed)
         settings.update(nir_images=count, nir_index_sha=hashlib.sha256(a.nir_index.read_bytes()).hexdigest(),

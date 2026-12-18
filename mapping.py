@@ -41,6 +41,11 @@ def cli():
     t.add_argument("--nir-index", type=Path, help="Training-only index of matched NIR rasters")
     t.add_argument("--native-lr", type=float, help="Learning rate for new local branch (defaults to --lr)")
     t.add_argument("--focus-weight", type=float, default=0., help="Extra spatial supervision for small and boundary pixels")
+    t.add_argument("--seg-focus", type=float, default=0., help="Additional segmentation boundary weight")
+    t.add_argument("--change-focus", type=float, default=0., help="Additional small-change pixel weight")
+    t.add_argument("--hard-background", type=float, default=0., help="Extra loss on hard negatives in positive change pairs")
+    t.add_argument("--land-ranking", type=float, default=0., help="Override paired ranking for broad land-cover queries")
+    t.add_argument("--parcel-positive", type=float, default=0., help="Override foreground weight for parcel lines")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -103,6 +108,9 @@ def cli():
             p.error("Expected finite --native-lr > 0 and --focus-weight >= 0")
         if not 0 <= a.warmup_ratio < 1 or min(a.workers, a.save_steps) < 0:
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
+        if any(not math.isfinite(v) or v < 0 for v in
+               (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive)):
+            p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")
         if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
