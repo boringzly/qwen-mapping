@@ -1,4 +1,4 @@
-# PowerShell 7, run from the original workstation. Only the aggregate HTML is copied.
+# PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
 param([switch]$Watch, [switch]$ThroughMasks)
 $ErrorActionPreference = 'Stop'
@@ -72,6 +72,35 @@ do {
             }
             $page=$page.Replace('<a style="color:#a0ead7" href="#private-review">影像判读</a>','<a style="color:#a0ead7" href="#ten-gallery">掩膜对照</a><a style="color:#a0ead7" href="#private-review">影像判读</a>')
             $template=$template.Replace('__LAND__', $landJson.Replace('<','\u003c'))
+            $nirJson = '{"items":[]}'
+            if ($page.Contains('"nir":')) {
+                $nirPath = Join-Path $dir 'private-nir.json'
+                if ($ThroughMasks) {
+                    $source = 'work/runs/nir-v1/private-nir.json'
+                    $expected = (& $connect -Command "sha256sum $source").Split(' ')[0]
+                    if ($expected -notmatch '^[a-f0-9]{64}$') {throw 'Missing NIR gallery digest'}
+                    if (-not (Test-Path -LiteralPath $nirPath) -or (Get-FileHash -LiteralPath $nirPath).Hash -ne $expected) {
+                        $transfer = Join-Path $dir "nir-$PID.tmp"
+                        & $connect -Download $source -Destination $transfer
+                        if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'NIR gallery transfer failed'}
+                        [IO.File]::Move($transfer, $nirPath, $true)
+                    }
+                }
+                if (Test-Path -LiteralPath $nirPath) {
+                    $nirJson=[IO.File]::ReadAllText($nirPath)
+                    $nir=$nirJson | ConvertFrom-Json -AsHashtable
+                    $scores=[regex]::Match($page,'id="data" type="application/json">(.+?)</script>').Groups[1].Value | ConvertFrom-Json -AsHashtable
+                    if ($nir.items.Count -ne 20 -or $nir.models.Count -ne 7 -or
+                        $nir.manifest -ne '3e1cc8d0224786049b6986eacc320d994b76f087de7de2b1ddbc28990087e535') {
+                        throw 'Unexpected NIR gallery'
+                    }
+                    foreach ($name in $nir.models.Keys) {
+                        if ($nir.models[$name].rgb -ne $scores.nir.weights[$name].rgb -or
+                            $nir.models[$name].sha256 -ne $scores.nir.weights[$name].sha256) {throw 'Stale NIR gallery'}
+                    }
+                }
+            }
+            $template=$template.Replace('__NIR__', $nirJson.Replace('<','\u003c'))
             $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
             $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))

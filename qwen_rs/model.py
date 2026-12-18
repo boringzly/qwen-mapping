@@ -6,10 +6,29 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
-from .native import (AdaptiveFusion, ContourRefine, NativeFusion, SmallHead, TemporalAlign,
+from .native import (AdaptiveFusion, ContourRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
                      contour_loss, focus_loss, resize)
 
 TASKS = ("segment", "change", "detect")
+
+
+def spectral_distillation(rgb, fused, target, temperature=2.):
+    """One-way Bernoulli KL on valid pixels where the NIR view better matches the label."""
+    size = target.shape[-2:]
+    student = resize(rgb["output"].float(), size)/temperature
+    teacher = resize(fused["output"].detach().float(), size)/temperature
+    truth = target.to(student.device)
+    # Do not transfer a worse or wrong teacher decision. Balance sparse foreground and background.
+    good = ((teacher.detach()-student.detach())*(2*truth-1) > 0) & ((teacher >= 0) == (truth > 0))
+    p = teacher.sigmoid()
+    kl = (F.softplus(student)-F.softplus(teacher)-p*(student-teacher)) * temperature**2
+    total = student.new_zeros(())
+    parts = student.new_zeros(())
+    for cls in (0, 1):
+        valid = truth == cls
+        total = total + (kl*(good & valid)).sum()/valid.sum().clamp_min(1)
+        parts = parts + valid.any().float()
+    return total/parts.clamp_min(1)
 
 
 def conv(in_dim, out_dim):
@@ -151,8 +170,17 @@ class Interpreter(nn.Module):
         self.small_head = SmallHead() if backbone.small_head else None
         self.contour_refine = ContourRefine() if backbone.contour_refine else None
         self.temporal_align = TemporalAlign() if backbone.temporal_align else None
+        self.spectral = None
+        if getattr(backbone, "spectral", False):
+            # Keep the same sampler and dropout streams as the RGB-only control.
+            with torch.random.fork_rng(devices=[]):
+                self.spectral = SpectralFusion()
 
-    def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None):
+    def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None, nir=None, dual=False):
+        if nir is not None and self.spectral is None:
+            raise ValueError("Checkpoint has no NIR branch")
+        if dual and (nir is None or supervise != "segment" or not self.training):
+            raise ValueError("Dual views are only for supervised segmentation training")
         if not 1 <= len(images) <= 2:
             raise ValueError("Supply one RGB image or a co-registered pair")
         if paired_prompt is not None and supervise not in ("segment", "detect"):
@@ -183,6 +211,19 @@ class Interpreter(nn.Module):
         # Instruction and multimodal context modulate every output channel.
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
+        # One Qwen pass for both views. No NIR operation is executed on RGB-only requests.
+        args = (name, logits, language, native, paired_prompt)
+        if nir is not None and name == "segment":
+            enriched, correction = self.spectral(native, nir, x)
+            fused = self._decode(enriched, *args, correction=correction)
+            if not dual:
+                return fused
+            rgb = self._decode(x, *args)
+            rgb["fused"] = fused
+            return rgb
+        return self._decode(x, *args)
+
+    def _decode(self, x, name, logits, language, native, paired_prompt, correction=None):
         head = self.heads[name]
         small = None
         contour = None
@@ -194,7 +235,7 @@ class Interpreter(nn.Module):
             specialist = name == "detect" and self.small_head is not None
             refine = self.contour_refine is not None and name == "segment"
             need_features = specialist or self.adaptive_fusion is not None or refine
-            args = (native, x, decoded, name, need_features, self.temporal_align)
+            args = (native, x, decoded, name, need_features, self.temporal_align, correction)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:

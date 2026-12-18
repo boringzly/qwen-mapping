@@ -1,5 +1,6 @@
 """MS-SWIFT 4.x Python training extension for spatial supervision."""
 from dataclasses import asdict
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -12,7 +13,7 @@ from transformers import set_seed
 
 from .backbone import Tuning
 from .data import datasets, spatial_weights
-from .model import Interpreter, TASKS, pair_ranking
+from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
 from .runtime import build, restore, save, warm_start
 
 
@@ -80,7 +81,7 @@ class SpatialTrainer(Trainer):
         if self.model.native_fusion is not None:
             split_groups(optimizer, self.model.native_fusion, self.settings["native_lr"])
             for branch in (self.model.adaptive_fusion, self.model.small_head,
-                           self.model.contour_refine, self.model.temporal_align):
+                           self.model.contour_refine, self.model.temporal_align, self.model.spectral):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -96,8 +97,11 @@ class SpatialTrainer(Trainer):
                 gradient_checkpointing_kwargs={"use_reentrant": False})
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        mode = self.settings.get("nir_mode", "rgb")
+        dual = model.training and "nir" in inputs and mode in ("dual", "distill")
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
-                     paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"))
+                     paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"),
+                     nir=inputs.get("nir"), dual=dual)
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
         weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"],
                    self.settings.get("presence_weight", 0.), self.settings.get("focus_weight", 0.))
@@ -112,6 +116,21 @@ class SpatialTrainer(Trainer):
             spatial = spatial + spatial2 + self.settings["pair_weight"] * ranking
             logits = torch.cat([logits, other["route"]])
             n = 2
+        if dual:
+            # Same router, same Qwen pass, and one unit of ground-truth supervision per request.
+            fused = pred["fused"]
+            _, aux = Interpreter.losses(fused, inputs["target"], inputs["size"], *weights)
+            if n == 2:
+                _, second = Interpreter.losses(fused["paired"], inputs["paired_target"], inputs["size"], *weights)
+                ranking = pair_ranking(fused, fused["paired"], inputs["target"], inputs["paired_target"], inputs["size"])
+                aux = aux + second + self.settings["pair_weight"]*ranking
+            spatial = .5*(spatial+aux)
+            if mode == "distill":
+                kd = spectral_distillation(pred, fused, inputs["target"])
+                if n == 2:
+                    kd = kd + spectral_distillation(pred["paired"], fused["paired"], inputs["paired_target"])
+                spatial = spatial + self.settings["nir_kd_weight"]*kd
+                self.custom_metrics["train"]["nir_kl"].update(kd.detach()/n)
         # Rare requests must still train the language-only router.
         weight = self.source_weights.get((inputs["task"], inputs["source"]), 1.) if model.training else 1.
         loss = self.route_weights[inputs["task"]]*route + weight*spatial
@@ -143,8 +162,12 @@ class SpatialTrainer(Trainer):
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
         for name in ("local_match", "detail_gate", "presence", "native_fusion", "adaptive_fusion", "small_head",
-                     "contour_refine", "temporal_align"):
+                     "contour_refine", "temporal_align", "spectral"):
             meta["tuning"].setdefault(name, False)
+        meta.setdefault("nir_mode", "rgb")
+        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight"):
+            if self.settings.get(k) != meta.get(k):
+                raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
         if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
@@ -178,7 +201,7 @@ def train(a):
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale,
                     local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
                     native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head,
-                    contour_refine=a.contour_refine, temporal_align=a.temporal_align)
+                    contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb")
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)
@@ -203,6 +226,11 @@ def train(a):
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
+    settings["nir_mode"] = a.nir_mode
+    if a.nir_index:
+        count = train_set.enable_nir(a.nir_index, dropout=a.nir_mode == "dropout", seed=a.seed)
+        settings.update(nir_images=count, nir_index_sha=hashlib.sha256(a.nir_index.read_bytes()).hexdigest(),
+                        nir_kd_weight=.5 if a.nir_mode == "distill" else 0.)
     if getattr(a, "train_sizes", None):
         train_set.train_sizes(a.train_sizes, a.seed)
         settings["train_sizes"] = list(a.train_sizes)

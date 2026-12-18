@@ -40,8 +40,10 @@ class NativeFusion(nn.Module):
         fine = self.stem(F.pad(rgb, (0, w % 2, 0, h % 2), mode="replicate"))
         return fine + resize(self.context(fine), fine.shape[-2:])
 
-    def forward(self, native, global_map, decoded, task, return_features=False, align=None):
+    def forward(self, native, global_map, decoded, task, return_features=False, align=None, correction=None):
         local = self.local_features(native)
+        if correction is not None:
+            local = local + correction
         if task == "change":
             a, b = local.chunk(2)
             local = self.temporal(torch.cat([(a-b).abs(), (a+b)*.5], dim=1))
@@ -60,6 +62,30 @@ class NativeFusion(nn.Module):
             h, w = native.shape[-2:]
             residual = F.pixel_shuffle(z, 2)[..., :h, :w]
         return (residual, features) if return_features else residual
+
+
+class SpectralFusion(nn.Module):
+    """Optional NIR residuals. The 8-bit red/NIR contrast is not calibrated reflectance."""
+    def __init__(self):
+        super().__init__()
+        self.encoder = nn.Sequential(nn.PixelUnshuffle(2), block(8), block(24))
+        self.local = nn.Conv2d(24, 24, 1)
+        self.grid = nn.Conv2d(24, 64, 1)
+        self.gate = nn.Conv2d(64, 64, 1)
+        for layer in (self.local, self.grid):
+            nn.init.zeros_(layer.weight)
+            nn.init.zeros_(layer.bias)
+
+    def forward(self, native, nir, query):
+        if nir.dtype != torch.uint8 or nir.shape != native[:, :1].shape or len(native) != 1:
+            raise ValueError("Expected one aligned uint8 NIR image of shape 1x1xHxW")
+        h, w = native.shape[-2:]
+        red, band = native[:, :1].float(), nir.float()
+        contrast = (band-red)/(band+red).clamp_min(1.)
+        x = torch.cat((band/127.5 - 1, contrast), dim=1)
+        x = self.encoder(F.pad(x, (0, w % 2, 0, h % 2), mode="replicate"))
+        grid = self.grid(F.adaptive_avg_pool2d(x, query.shape[-2:]))
+        return query + grid * self.gate(query).sigmoid(), self.local(x)
 
 
 class TemporalAlign(nn.Module):

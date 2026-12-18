@@ -1,6 +1,10 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 18 日。先读[最新实测和补样建议](LAND_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。两组补充训练和四组大类对照均已完成。已有任务无需重启，先查实际日志和状态。
+更新于 2026 年 12 月 18 日。先读[近红外辅助实验](NIR.md)、[大类实测和补样建议](LAND_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。两组补充训练和四组大类对照均已完成。
+
+## 当前实验
+
+近红外训练、纯 RGB 推理的七组对照已启动。服务器项目目录用 `bash work/scripts/run_nir.sh status` 和 `tail -10 logs/nir-v1.log` 核对实时状态。已有任务无需重启。查看 `work/runs/nir-v1` 下的各组状态、验证结果和汇总。先核验评测完成再发布。重建最终看板用镜像中的 `python -m scripts.nir_report`。未引入后续新增样本。
 
 ## 当前权重和数据
 
@@ -13,7 +17,7 @@
 
 在训练服务器的项目目录执行 `bash work/scripts/run_masks.sh status`。主实验目录为 `work/runs/objects-v1`。四组为 repeat、diverse、contour、align。每组独立从 fixed 出发。在本机用 `& .\scripts\Sync-Dashboard.ps1 -ThroughMasks` 同步私有图集和看板。公开版只取服务器汇总页面，勿上传本机注入图像后的 HTML。
 
-检查 `masks-complete`、`MASKS.md` 和 `logs/land-audit.log`。旧看板进程曾因起点模型将大棚分割路由到检测而退出。已核对错误指令频次和预测矩阵，保留所有错误并按空掩膜计分。接续汇总见 `logs/masks-reporter.log` 和 `logs/masks-v1.log`。无需重跑训练。重新生成看板应在镜像内运行 `python -m scripts.mask_report`，避免用旧版报告覆盖。
+检查 `masks-complete`、`MASKS.md` 和 `logs/land-audit.log`。旧看板进程曾因起点模型将大棚分割路由到检测而退出。已核对错误指令频次和预测矩阵，保留所有错误并按空掩膜计分。接续汇总见 `logs/masks-reporter.log` 和 `logs/masks-v1.log`。无需重跑训练。镜像内 `python -m scripts.mask_report` 只重建上一轮看板。若重新生成，再执行近红外汇总以保留本轮结果。
 
 ## 自适应局部融合实验
 

@@ -9,7 +9,7 @@ import torch
 from PIL import Image
 
 from qwen_rs.backbone import DEFAULT_MODEL
-from qwen_rs.data import datasets, model_inputs, read_inputs
+from qwen_rs.data import datasets, model_inputs, read_inputs, read_nir
 from qwen_rs.model import decode
 from qwen_rs.runtime import evaluate, open_checkpoint
 
@@ -37,6 +37,8 @@ def cli():
     t.add_argument("--small-head", action="store_true", help="Add a stride-two head for small objects")
     t.add_argument("--contour-refine", action="store_true", help="Supervise and refine native segmentation boundaries")
     t.add_argument("--temporal-align", action="store_true", help="Use bidirectional local correspondence at stride 4")
+    t.add_argument("--nir-mode", choices=("rgb", "fusion", "dropout", "dual", "distill"), default="rgb")
+    t.add_argument("--nir-index", type=Path, help="Training-only index of matched NIR rasters")
     t.add_argument("--native-lr", type=float, help="Learning rate for new local branch (defaults to --lr)")
     t.add_argument("--focus-weight", type=float, default=0., help="Extra spatial supervision for small and boundary pixels")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
@@ -69,6 +71,7 @@ def cli():
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
     r.add_argument("--images", type=Path, required=True, nargs="+")
+    r.add_argument("--nir", type=Path, help="Optional aligned uint8 NIR sidecar for single-image segmentation")
     for sub in [e, r]:
         sub.add_argument("--checkpoint", type=Path, required=True)
         sub.add_argument("--model", help="relocated folder for the same pretrained backbone")
@@ -80,6 +83,8 @@ def cli():
         sub.add_argument("--out", type=Path, required=True)
     a = p.parse_args()
     if a.action == "train":
+        if (a.nir_mode != "rgb") != (a.nir_index is not None) or (a.nir_index and not a.native_fusion):
+            p.error("Non-RGB training requires --nir-index, --nir-mode and --native-fusion together")
         if a.smoke:
             a.model = "tiny-" + a.smoke
         a.size = a.size or (96 if a.smoke else 512)
@@ -136,7 +141,12 @@ def inference(a):
                     stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
         inputs, size = read_inputs(a.images, side, native)
+        if getattr(a, "nir", None) is not None:
+            if len(a.images) != 1 or model.spectral is None:
+                raise ValueError("--nir requires one RGB image and an NIR-enabled checkpoint")
+            inputs["nir"] = read_nir(a.nir, size)
         pred = model(**model_inputs(inputs, device), prompt=a.prompt)
+        report["nir_used"] = "nir" in inputs and pred["task"] == "segment"
         output = decode(pred, size, a.threshold)
         report.update(prompt=a.prompt, task=pred["task"], size=size,
                       route_probability=pred["route"].softmax(-1).max().item())

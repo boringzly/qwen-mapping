@@ -55,7 +55,14 @@ def read_images(paths, side):
 
 
 def model_inputs(sample, device):
-    return {k: sample[k].to(device) for k in ("images", "native") if k in sample}
+    return {k: sample[k].to(device) for k in ("images", "native", "nir") if k in sample}
+
+
+def read_nir(path, size):
+    with Image.open(path) as im:
+        if im.mode != "L" or im.size != tuple(size):
+            raise ValueError("NIR must be a single-channel uint8 raster on the original RGB grid")
+        return torch.from_numpy(np.array(im))[None, None]
 
 
 def read_target(root, row, variant, size):
@@ -125,6 +132,7 @@ class Instructions(Dataset):
         self.native = native
         self.items = records(self.root, split)
         self.units = None
+        self.nir_files = {}
         self.scales = ()
         if not self.items:
             raise ValueError(f"Empty {split} set")
@@ -163,6 +171,30 @@ class Instructions(Dataset):
     def __len__(self):
         return len(self.items) if self.units is None else len(self.units)
 
+    def enable_nir(self, index, *, dropout=False, seed=42):
+        """Explicit opt-in only. Drop whole images, not individual queries on the same image."""
+        if not self.native or (dropout and self.split != "train"):
+            raise ValueError("NIR requires native inputs and dropout is for training only")
+        index = Path(index)
+        assets = json.loads(index.read_text(encoding="utf8"))
+        inputs = {row["images"][0] for row, task, *_ in self.items if task == "segment"}
+        if not assets or set(assets)-inputs:
+            raise ValueError("NIR index must match this split's segmentation inputs")
+        keys = sorted(assets)
+        if dropout:
+            random.Random(seed).shuffle(keys)
+            keys = keys[:len(keys)//2]
+        selected = {}
+        for k in keys:
+            entry = assets[k]
+            path = index.parent/entry["path"]
+            if (entry["image"] != k or not path.resolve().is_relative_to(index.parent.resolve())
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha"]):
+                raise ValueError("Inconsistent NIR asset")
+            selected[k] = (path, entry["rgb"])
+        self.nir_files = selected
+        return len(selected)
+
     def train_sizes(self, sizes, seed):
         if (self.split != "train" or not sizes or len(set(sizes)) != len(sizes)
                 or any(s < 32 or s % 32 for s in sizes)):
@@ -186,6 +218,12 @@ class Instructions(Dataset):
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
         sample = dict(**inputs, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
                       source=source_key(row, task)[1], target=read_target(self.root, row, variant, size))
+        if task == "segment" and row["images"][0] in self.nir_files:
+            path, expected = self.nir_files[row["images"][0]]
+            rgb = inputs["native"][0].permute(1, 2, 0).numpy()
+            if hashlib.sha256(rgb.tobytes()).hexdigest() != expected:
+                raise ValueError("NIR and RGB identity mismatch")
+            sample["nir"] = read_nir(path, size)
         if len(indices) == 2:
             other, _, mode, texts = self.items[indices[1]]
             if other["size"] != row["size"]:

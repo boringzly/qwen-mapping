@@ -89,6 +89,24 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="nir" class="box" hidden>
+<div class="flex"><h2>近红外辅助训练，纯 RGB 推理</h2><span class="badge">4B · 十类分割 · 两个训练种子</span></div>
+<p>训练时让模型看第 4 波段，使用时只给红绿蓝三波段。下表的所有模型在验证前已移除近红外分支或从未包含该分支。</p>
+<div id="nirCards" class="cards"></div>
+<p id="nirReadout" class="small"></p>
+<div class="scroll" id="nirRows"></div>
+<p class="small">186 景来自同一批数据。按原空间划分，入选大类窗口的训练景有 119 景，验证景有 31 景。主指标按十个大类等权汇总。改写列仅更改问法。细类验证使用原 30 类中有样本的 26 类。</p>
+<div class="flex"><b>哪些地类受益</b>
+<label>对照指标 <select id="nirMetric"><option value="iou">分割 IoU</option><option value="edge">边界 F1</option><option value="precision">精确率</option><option value="recall">召回率</option><option value="empty_area">空标注图预测占比 ↓</option><option value="reword">改写指令 IoU</option></select></label></div>
+<div class="scroll" id="nirClasses"></div>
+<details><summary>纯 RGB 推理的差值和区间</summary>
+<p class="small">同一批 500 张图，1,000 条指令。按 28 个空间组配对抽样 2,000 次。95% 区间仅反映验证样本波动，跨零时应谨慎判断提升。单位为百分点。</p>
+<div class="scroll" id="nirEffects"></div></details>
+<details><summary>补充对照 · 推理时也提供近红外</summary>
+<p class="small">在同一组权重下增加真实的第 4 波段。这一结果不能用来估计只有 RGB 输入时的效果。</p>
+<div class="scroll" id="nirExtra"></div></details>
+<p class="small">每组从 fixed 继续训练 2,767 步。光谱分支根据近红外和红光对比修正局部特征与全局网格。双视图共享一次 Qwen 前向计算，蒸馏组再让 RGB 输出学习四波段预测中更接近标注的部分。纯 RGB 推理均保留 52,269,550 个增量参数。本次仅评估了分割。</p>
+</section>
 <section class="box"><div id="lanes"></div><p class="small" id="sync"></p></section>
 <section id="masks" class="box" hidden>
 <h2>大类地物 · 分割与变化</h2>
@@ -231,6 +249,30 @@ const diff=(x,y,count=false)=>{
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function table(h,rows){
  return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+if(d.nir?.done){
+ $('nir').hidden=false;
+ const n=d.nir, r=n.results, names={rgb:'RGB 对照',fusion:'全程融合',dropout:'半数用近红外',dual:'双视图',distill:'双视图 + 蒸馏',rgb77:'RGB 对照',distill77:'双视图 + 蒸馏'};
+ const ids=Object.keys(names),seed=k=>k.endsWith('77')?77:42, title=k=>names[k]+' · '+seed(k);
+ const row=a=>'<tr>'+a.map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+ const pp=x=>(x>0?'+':'')+x.toFixed(3), ci=v=>pp(v[0])+' ['+pp(v[1])+', '+pp(v[2])+']';
+ const comparisons=Object.entries(n.effects);
+ $('nirCards').innerHTML=['distill','distill77'].flatMap(k=>{
+   const b=r[seed(k)===42?'rgb':'rgb77'].broad;
+   return [['macro','十类均值'],['edge','边界 F1']].map(([m,label])=>'<div class="card"><span>蒸馏 '+seed(k)+' · '+label+'</span><div class="num">'+pct(r[k].broad[m])+'</div>'+diff(r[k].broad[m],b[m])+'<div class="small">RGB 对照　'+pct(b[m])+'</div></div>');
+ }).join('');
+ $('nirReadout').textContent='蒸馏相对同种子 RGB 对照的十类均值变化及 95% 区间（百分点）　'+['distill − rgb','distill77 − rgb77'].map((k,i)=>(i?77:42)+'　'+ci(n.effects[k])).join('　·　');
+ $('nirRows').innerHTML=table(['训练方案 · 种子','十类均值','像素 IoU','边界 F1','空图面积 ↓','改写均值','细类均值','自动路由 / 1000'], ids.map(k=>{
+   const a=r[k].broad;
+   return row([title(k),...[a.macro,a.iou,a.edge,a.empty_area,r[k].reword.macro,r[k].fine.macro].map(pct),a.routed]);
+ }));
+ $('nirMetric').onchange=()=>{
+   const m=$('nirMetric').value||'iou';
+   $('nirClasses').innerHTML=table(['地类',...ids.map(title)],n.categories.map(c=>row([c,...ids.map(k=>pct(m==='reword'?r[k].reword.classes[c].iou:r[k].broad.classes[c][m]))])));
+ };
+ $('nirMetric').onchange();
+ $('nirEffects').innerHTML=table(['方案差值','十类均值变化','下界','上界'],comparisons.map(([k,v])=>row([k.split(' − ').map(title).join(' − '),...v.map(pp)])));
+ $('nirExtra').innerHTML=table(['训练方案 · 种子','纯 RGB','带近红外','差值','下界','上界'],Object.entries(n.extra).map(([k,v])=>row([title(k),pct(r[k].broad.macro),pct(r[k].fused.macro),...v.map(pp)])));
 }
 $('lines').innerHTML=Array.from({length:30},(_,i)=>'<path transform="translate('+i*11+' '+(-i*3)+')" d="M 70 280 Q -30 140 160 150 T 342 96 Q 287 23 398 10 T 552 -86"/>').join('');
 $('time').textContent=d.updated+' · 北京时间';

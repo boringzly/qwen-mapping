@@ -1,5 +1,6 @@
 """End-to-end MS-SWIFT check on small generated arrays. No download required."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -75,6 +76,15 @@ class TrainerTest(unittest.TestCase):
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "visual.blocks.0." in k))
             torch.testing.assert_close(reference, second, rtol=1e-5, atol=1e-6)
+            path = root/"trainm.png"
+            with Image.open(root/"traina.png") as rgb:
+                digest = hashlib.sha256(rgb.tobytes()).hexdigest()
+            index = {"traina.png": dict(image="traina.png", path=path.name, rgb=digest,
+                                        sha=hashlib.sha256(path.read_bytes()).hexdigest())}
+            (root/"nir.json").write_text(json.dumps(index))
+            spectral = train("nir", 1, "--nir-mode", "distill", "--nir-index", str(root/"nir.json"),
+                             "--init-from", str(root/"run1"/"final"))
+            self.assertTrue(spectral["spectral.grid.weight"].count_nonzero())
 
 
 if __name__ == "__main__":
