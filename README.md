@@ -1,6 +1,8 @@
 # Qwen 遥感指令解译
 
-[4B 近红外辅助训练与纯 RGB 部署](docs/NIR.md)沿用 186 景数据和大类划分。训练可选近红外，默认推理只需要 RGB。
+[4B 近红外七组实测](docs/NIR_RESULTS.md) · [最新离线交互看板](docs/4B-nir.html) · [训练与纯 RGB 部署](docs/NIR.md) · [新增卫星和航空数据](docs/EXTENSION.md)
+
+186 景实验中，近红外辅助蒸馏未稳定提高纯 RGB 的十类平均 IoU。默认推理只需要 RGB。
 
 [固定实验看板](docs/RESULTS.md) · [大类分割与变化实测](docs/LAND_RESULTS.md) · [大类映射](docs/LAND.md) · [变化与边界结构](docs/MASKS.md) · [十类补充与多尺寸实测](docs/OBJECTS_RESULTS.md) · [4B 自适应局部融合与小目标头](docs/ADAPTIVE.md) · [整景分割实测](docs/SCENE_RESULTS.md)
 
