@@ -92,6 +92,7 @@ details p{margin:.6em 0}
 <section id="refine" class="box" hidden>
 <div class="flex"><h2>4B · 分割边界与小变化</h2><span class="badge" id="rfStatus"></span></div>
 <p class="small">同一批 14,600 条训练指令。每个起点分别做联合续训、加强边界和小变化监督、再加入掩膜细化层。每组独立起跑。刷新页面查看已通过校验的结果。</p>
+<p class="small" id="rfSides" hidden>追加两组只改变边界监督。在距相反类别 3–6 像素的内外两侧分别约束漏分和多画，排除无效区附近的像素。</p>
 <div class="flex"><b id="rfNow"></b><label>正式验证<select id="rfView"><option value="seg">分割与边界</option><option value="cd">小变化与误报</option><option value="pair">同图差值与区间</option></select></label></div>
 <div class="scroll" id="rfRows"></div>
 <p class="small" id="rfNote"></p>
@@ -304,14 +305,15 @@ function table(h,rows){
 if(d.refine){
  const f=d.refine, all=Object.entries(f.rows), short=Object.entries(f.short);
  const stages={parent:'原权重',queued:'等待',train:'训练',trained:'训练结束',panel:'短测验证',segment:'分割验证',change:'变化验证',legacy:'旧任务复测',complete:'完成'};
- const arm={control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化'};
+ const arm={control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'};
  const label=k=>esc(k.split('-')[0])+' · '+(arm[k.split('-')[1]?.replace('pilot_','')]||'原权重');
  const busy=r=>['train','panel','segment','change','legacy'].includes(r.state);
  const cells=(v,on)=>'<tr'+(on?' class="active"':'')+'>'+v.map(x=>'<td>'+(x??'—')+'</td>').join('')+'</tr>';
  const state=r=>r.state.startsWith('failed-')?'<span class="bad">异常 · '+esc(r.state.slice(7))+'</span>':stages[r.state]||'待核验';
  const steps=r=>r.total?r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>':'—';
  $('refine').hidden=false;
- $('rfStatus').textContent='正式验证完成 '+all.filter(([,r])=>r.state==='complete').length+' / 6';
+ $('rfStatus').textContent='正式验证完成 '+all.filter(([,r])=>r.state==='complete').length+' / '+all.filter(([,r])=>r.total).length;
+ $('rfSides').hidden=!f.rows['joint4-sides'];
  $('rfNow').textContent=f.done?'全部评测完成':[...short,...all].filter(([,r])=>busy(r)||r.state.startsWith('failed-')).map(([k,r])=>k+' · '+(stages[r.state]||'请检查')).join('　');
  $('rfPilot').open=!all.some(([,r])=>r.total&&r.satellite);
  $('rfPanel').innerHTML=table(['起点与方案','状态','步数','卫星 IoU','边界 F1','小变化 IoU','精确率','召回率','零命中 / 224','极小零命中 / 96','空图面积 ↓','路由 / 584'],

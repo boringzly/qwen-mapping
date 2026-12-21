@@ -18,6 +18,7 @@ COMMON = ["--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",
           "--change-tversky",".25"]
 BALANCE = ["--seg-focus",".08","--change-rescue",".08","--change-guard",".015"]
 ARMS = {"control": [], "refined": BALANCE+["--mask-refine"], "loss": BALANCE}
+ARMS["sides"] = ARMS["refined"]+["--land-sides",".3"]
 PILOT = 160
 STEPS = 2767
 
@@ -26,7 +27,7 @@ def spec(name):
     parent,arm = name.split("-")
     short = arm.startswith("pilot_")
     arm = arm.removeprefix("pilot_")
-    require(parent in PARENTS and arm in ARMS and not (short and arm=="loss"), "Unknown experiment")
+    require(parent in PARENTS and arm in ARMS and not (short and arm in ("loss","sides")), "Unknown experiment")
     return parent,arm,PILOT if short else STEPS
 
 
@@ -56,19 +57,19 @@ def verify(name):
             and sha==checksum(last/"rs.safetensors"),"Unfinished training")
     meta = parse(dest/"final/rs.json")
     ref = parse(PREVIOUS/parent/"final/rs.json")
-    tune = dict(ref["tuning"],mask_refine=arm=="refined")
+    tune = dict(ref["tuning"],mask_refine="--mask-refine" in cmd)
     require(dict({"mask_refine":False},**meta["tuning"])==tune and meta["nir_mode"]=="rgb" and
             meta["train_units"]==11068 and meta["pairs"]==3532 and meta["seed"]==42 and
             all(meta[k]==ref[k] for k in ("size","model","tasks","spec","smoke","pos_weights","pair_weight")),
             "Changed training setup")
     for key in ("lr","vision_lr","native_lr","land_contour","land_exclusion","change_tversky",
-                "seg_focus","change_rescue","change_guard"):
+                "seg_focus","change_rescue","change_guard","land_sides"):
         flag = "--"+key.replace("_","-")
         require(meta.get(key,0.)==(float(cmd[cmd.index(flag)+1]) if flag in cmd else 0.),"Drift: "+key)
     require(meta["land_d4"] and meta["date_jitter"],"Missing augmentation")
     tensors = load_file(str(dest/"final/rs.safetensors"))
     require(all(torch.isfinite(p).all().item() for p in tensors.values()),"Nonfinite parameters")
-    if arm=="refined":
+    if tune["mask_refine"]:
         for task in ("segment","change"):
             require(bool(torch.count_nonzero(tensors[f"mask_refine.delta.{task}.weight"])),"Inactive branch")
     return dict(sha256=sha,parameters=sum(p.numel() for p in tensors.values()))

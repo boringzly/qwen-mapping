@@ -199,7 +199,7 @@ do {
                                 throw 'Different refinement examples'
                             }
                             foreach ($key in $rf.predictions.Keys) {
-                                if ($key -notmatch '^(joint4|small4)-(refined|control|loss)$' -or
+                                if ($key -notmatch '^(joint4|small4)-(refined|control|loss|sides)$' -or
                                     $rf.models[$key] -ne $summary.refine.rows[$key].sha256 -or
                                     $rf.predictions[$key].Count -ne $ext.items.Count) {throw 'Different refinement model'}
                                 $week.predictions[$key]=$rf.predictions[$key]

@@ -58,6 +58,8 @@ def get_phase(cache,root,name,phase,sha):
 
 def snapshot(cache):
     short,rows = {},{}
+    expanded = any((ROOT/f"sides{i}.queued").exists() for i in range(2))
+    arms = (*ARMS_ORDER,"sides") if expanded else ARMS_ORDER
     for parent,sha in PARENTS.items():
         base = dict(sha256=sha,state="parent",step=0,total=0)
         row = rows[parent] = base.copy()
@@ -72,7 +74,7 @@ def snapshot(cache):
             if (ROOT/(name+".train.done")).exists():
                 r.update(parse(ROOT/name/"checked.json"))
                 panel_result(name,r)
-        for arm in ARMS_ORDER:
+        for arm in arms:
             name = parent+"-"+arm
             r = rows[name] = progress(name,STEPS)
             if not (ROOT/(name+".train.done")).exists():
@@ -82,6 +84,8 @@ def snapshot(cache):
                 if (ROOT/(name+"."+phase+".done")).exists():
                     r.update(get_phase(cache,ROOT,name,phase,r["sha256"]))
     finished = all((ROOT/f"lane{i}.finished").exists() for i in range(2))
+    if expanded:
+        finished = finished and all((ROOT/f"sides{i}.finished").exists() for i in range(2))
     done = finished and all("small" in r for r in short.values()) and all(
         r["state"] in ("parent","complete") and all(k in r for k in ("satellite","small","det"))
         for r in rows.values())
@@ -112,6 +116,9 @@ def comparisons(rows,cache):
         control,loss,refined = [parent+"-"+arm for arm in ARMS_ORDER]
         pairs.extend((a,b) for a,b in [(parent,control),(parent,loss),(parent,refined),
                                        (control,loss),(control,refined),(loss,refined)] if a in names and b in names)
+        sides = parent+"-sides"
+        if sides in names:
+            pairs.extend([(parent,sides),(refined,sides)])
     delta = paired_masks(groups,LABELS["satellite"],names=names,contrasts=pairs) if pairs else {}
     for a,b in pairs:
         i,j = names.index(a),names.index(b)

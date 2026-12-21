@@ -4,6 +4,8 @@
 
 ## 当前实验
 
+12 月 21 日 14 时又登记 2 个 sides 对照，接在对应卡的原队列后，合计 8 个正式组。检查两条 lane 和两条 sides 完成标记。原队列运行时 sides 等待同卡锁，避免重复启动。看板按分割、变化、旧任务验证逐项发布。看板私有图例中的航空彩钢房有可能显示路由错误，图层缺失会保留为空，不填造预测。
+
 12 月 21 日上午启动 [4B 分割边界与小变化续训](REFINE.md)。两条队列对应 joint4 和 small4，运行在服务器 Docker 里。先看 `logs/refine-lane0.log`、`logs/refine-lane1.log` 和 `logs/refine-watch.log`，核查 `work/runs/refine-v1/summary.json` 及最新训练记录。每组独立从周末原权重出发。两组短测对照、两组短测细化和六组正式训练各自有独立目录。只以完成核验的阶段为准，不把短测结果写入正式表。
 
 原工作区看板使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughRefine`。服务器和本机都有观察进程，切账号后先查状态。全量结束后检查 done 及两条队列的 finished 标记，重新核对汇总、对照区间和掩膜层，再更新公开结果。未替换默认模型。

@@ -6,8 +6,22 @@ gpu=${1:?GPU 0 or 1}
 case "$gpu" in 0) p=joint4 ;; 1) p=small4 ;; *) exit 2 ;; esac
 root=work/runs/refine-v1
 mkdir -p "$root" logs
+mode=${2:-all}
+if [[ $mode == sides ]]; then
+  # Wait behind the original lane, including its verification steps.
+  exec 8>"logs/refine-sides-$gpu.lock"
+  flock -n 8 || exit 3
+  touch "$root/sides$gpu.queued"
+elif [[ $mode != pilot && $mode != all ]]; then
+  exit 2
+fi
 exec 9>"logs/refine-$gpu.lock"
-flock -n 9 || exit 3
+if [[ $mode == sides ]]; then
+  flock -w 28800 9 || exit 4
+  [[ -f "$root/lane$gpu.finished" ]] || exit 5
+else
+  flock -n 9 || exit 3
+fi
 
 mark() {
   printf '%s\n' "$2" >"$root/$1.state.tmp"
@@ -29,8 +43,18 @@ phase() {
   touch "$donefile"
 }
 
+if [[ $mode == sides ]]; then
+  for part in train segment change legacy; do
+    phase "$p-sides" "$part"
+  done
+  mark "$p-sides" complete
+  touch "$root/sides$gpu.finished"
+  echo "$(date -u) sides complete"
+  exit 0
+fi
+
 phase "$p-pilot_control" train
-if [[ ${2:-all} == pilot ]]; then exit 0; fi
+if [[ $mode == pilot ]]; then exit 0; fi
 phase "$p" panel
 phase "$p-pilot_control" panel
 mark "$p-pilot_control" complete

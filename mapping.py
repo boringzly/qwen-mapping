@@ -51,6 +51,7 @@ def cli():
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
+    t.add_argument("--land-sides", type=float, default=0., help="Supervise inner and outer bands of land-cover edges")
     t.add_argument("--change-tversky", type=float, default=0., help="Weight of the precision-oriented change objective")
     t.add_argument("--change-rescue", type=float, default=0., help="Encourage hits on small positive change pairs")
     t.add_argument("--change-guard", type=float, default=0., help="Suppress strong responses away from annotated change")
@@ -118,7 +119,7 @@ def cli():
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
-                a.land_exclusion,a.land_contour,a.change_tversky,a.change_rescue,a.change_guard)):
+                a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

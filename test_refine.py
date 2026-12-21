@@ -9,7 +9,7 @@ import torch
 
 from qwen_rs.backbone import Tuning
 from qwen_rs.runtime import build, open_checkpoint, save, warm_start
-from qwen_rs.mask_training import local_change
+from qwen_rs.mask_training import local_change, land_sides
 from scripts import refine_report
 from scripts.refine import PARENTS, ARMS, PREVIOUS, args
 
@@ -46,9 +46,31 @@ class RefineTests(unittest.TestCase):
                 self.assertNotIn("--init-from",args(name,"checkpoint-500"))
                 cmd[cmd.index("--out")+1] = "dest"
                 commands.append(cmd)
-            base,enhanced,loss = commands
+            base,enhanced,loss,sides = commands
             self.assertEqual(enhanced,loss+["--mask-refine"])
             self.assertEqual(loss[:len(base)],base)
+            self.assertEqual(sides,enhanced+["--land-sides",".3"])
+
+    def test_signed_bands_do_not_penalize_misalignment_or_void(self):
+        t = torch.zeros(1,1,32,32)
+        t[...,16:] = 1
+        t[...,0,15] = -1
+        z = torch.zeros_like(t,requires_grad=True)
+        land_sides(z,t).backward()
+        g = z.grad[0,0]
+        self.assertFalse(g[:7].any())
+        self.assertTrue((g[16,10:14]>0).all())
+        self.assertTrue((g[16,18:22]<0).all())
+        self.assertFalse(g[16,14:18].any())
+        self.assertFalse(g[16,:10].any())
+        self.assertFalse(g[16,22:].any())
+        self.assertAlmostEqual(float(g[g>0].sum()),.3,places=5)
+        self.assertAlmostEqual(float(g[g<0].sum()),-.2,places=5)
+        for value in (-1.,0.,1.):
+            self.assertEqual(land_sides(z,torch.full_like(t,value)).item(),0.)
+        thin = torch.zeros_like(t)
+        thin[...,16] = 1
+        self.assertEqual(land_sides(z,thin).item(),0.)
 
     def test_hit_and_background_gradients(self):
         gold = torch.zeros(1,1,32,32)

@@ -10,6 +10,7 @@
 | control | 新变化图对与分割、检测回放，统一使用 joint4 的联合监督 | 相对起点的续训效果 |
 | loss | control + 分割边界邻域与小变化正负监督 | 与 control 比较额外监督 |
 | refined | loss + 共享特征和分任务的掩膜细化层 | 与 loss 比较结构增益，与 control 比较整套改动 |
+| sides（追加） | refined + 大类分割边界内外两侧约束 | 与 refined 比较相同结构下的边界监督 |
 
 先对每个起点做 160 步 control 和 refined 短测。短测独立调度学习率，结束后丢弃优化器状态。正式三组各从**原权重**独立续训 2,767 步，按 refined、control、loss 的顺序在每条 GPU 队列执行。只用一组训练种子。对 small4 来说，control 还引入了 joint4 的监督配置，不能把它相对原权重的变化全部归因于新增样本。
 
@@ -18,6 +19,12 @@
 - 768 全局长边，原图局部分支，视觉最后四层、语言最后四层 rank 8 LoRA，多尺度与同图双指令。主学习率 1e-5，视觉 3e-7，局部 2e-4，预热比例 0.05。共同使用分割旋转翻转、同图排他 0.25、轮廓 Dice 0.15、单期亮度扰动、变化 Tversky 0.25，其他参数见 [refine.py](../scripts/refine.py)。
 - 额外监督将分割边界周围两像素的 BCE 加权 0.08。只对变化面积 ≤1% 的正图，在每个标注前景像素的 5×5 邻域内鼓励至少一个前景像素命中，权重 0.08。背景响应不能满足命中要求。距离标注与无效区超过两像素的背景中，对分值最高的 0.5% 图幅像素施加低权重 0.015 的抑制，不足时用零损失补足。空标注也参与该项。
 - 细化层读取指令调节后的局部特征、局部高频、四倍池化上下文和初始掩膜概率、局部最大值与极差。经共享投影、膨胀深度卷积与分任务子像素修正输出原图掩膜。修正头初始化为零。检测沿用原结构。联合可训练参数由 52,269,550 增到 52,271,286。旧增量仍可读取。
+
+## 追加的边界实验
+
+12 月 21 日 14 时追加。首次正式分割验证发现，两个起点的 control 和 refined 均有居民地外扩，精确率下降且召回率上升。为检验较窄的边界邻域是否足够，增加 sides。它从相同原权重独立训练 2,767 步，只在 refined 的配置上加 `--land-sides .3`，不修改任何推理参数。由于追加设计参考了首轮验证结果，结论属于探索性发现，后续需用新区域独立复核。
+
+对每条大类指令，在原像素网格计算距相反类别 3–6 像素的内外区域，距离取行列差的较大值。任一侧为空则跳过该掩膜的额外约束，半径 6 内有无效像素的位置全部排除。内侧 BCE 权重 0.4，外侧 0.6，分别按各自像素数取平均。原始 BCE、Dice、轮廓和边界邻域监督继续保留。该项覆盖十类，没有按验证集逐类调权。
 
 ## 看结果
 
@@ -34,7 +41,7 @@
 在原工作区先用以下命令检查两条队列。日志与权重只保存在服务器。禁止重复启动运行中的任务。
 
 ```powershell
-& .\runs\handoff\Connect-Project.ps1 -Command 'date; nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv; tail -n 3 logs/refine-lane*.log logs/refine-watch.log; ls work/runs/refine-v1/*.finished'
+& .\runs\handoff\Connect-Project.ps1 -Command 'date; nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv; tail -n 3 logs/refine-lane*.log logs/refine-watch.log; find work/runs/refine-v1 -maxdepth 1 -name "*.finished"'
 & .\scripts\Sync-Dashboard.ps1 -ThroughRefine
 & .\scripts\Start-Review.ps1
 ```
@@ -49,4 +56,6 @@ nohup bash work/scripts/run_refine.sh "$gpu" >>"logs/refine-lane$gpu.log" 2>&1 <
 nohup flock -n logs/refine-watch.lock tools/container env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 python -u -m scripts.refine_report --watch >>logs/refine-watch.log 2>&1 </dev/null &
 ```
 
-服务端在 `work/runs/refine-v1` 写入 summary.json 和 RESULTS.md。短测完成时后者仅含短测，六组正式评测及配对核验全部完成后再写完整表。本机通过 `Sync-Dashboard.ps1 -ThroughRefine -Watch` 同步，重启电脑或换登录会话后可重新启动。核对增量 SHA、评测清单、自动路由和 66 个私有图例后，仅将公开汇总与文档更新提交 Git。本机看板、样本、判读、私钥、权重与原始日志不提交。
+追加任务由 `bash work/scripts/run_refine.sh "$gpu" sides` 单独排队，等候原队列释放同卡锁，且要求该卡的 lane 完成标记存在。已排队时有 sides0.queued、sides1.queued，完成时为 sides0.finished、sides1.finished。若等待超时或原队列故障，先核查原队列和进程再恢复。
+
+服务端在 `work/runs/refine-v1` 写入 summary.json 和 RESULTS.md。短测完成时后者仅含短测，六组正式评测和已登记的两组追加评测及配对核验全部完成后再写完整表。本机通过 `Sync-Dashboard.ps1 -ThroughRefine -Watch` 同步，重启电脑或换登录会话后可重新启动。核对增量 SHA、评测清单、自动路由和 66 个私有图例后，仅将公开汇总与文档更新提交 Git。本机看板、样本、判读、私钥、权重与原始日志不提交。

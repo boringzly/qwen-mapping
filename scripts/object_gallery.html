@@ -31,7 +31,7 @@
    parcel:['B','parcel_ref','parcel'],air:['B','low','C'],old:['prior','A','B','C']};
  for(const parent of ['joint4','small4']){
    const keys=[parent];
-   for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化'})){
+   for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){
      const key=parent+'-'+arm;
      if(week[key]){keys.push(key);labels[key]=parent+' · '+title}
    }

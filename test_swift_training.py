@@ -55,7 +55,7 @@ class TrainerTest(unittest.TestCase):
                        "--seg-focus", ".25", "--change-focus", ".25", "--hard-background", ".1",
                        "--land-ranking", ".5", "--parcel-positive", "12",
                        "--land-d4", "--date-jitter", "--land-exclusion", ".25",
-                       "--land-contour", ".15", "--change-tversky", ".25",
+                       "--land-contour", ".15", "--land-sides", ".3", "--change-tversky", ".25",
                        "--box-iou-weight", "1", "--center-pos-weight", "2", "--save-steps", "3",
                        "--epochs", str(epochs), "--accumulate", "1", "--data", tmp,
                        "--out", str(root/name), *args]
@@ -69,7 +69,7 @@ class TrainerTest(unittest.TestCase):
             meta = json.loads((root/"run1"/"final"/"rs.json").read_text(encoding="utf8"))
             for key, value in dict(seg_focus=.25, change_focus=.25, hard_background=.1,
                                    land_ranking=.5, parcel_positive=12., land_d4=True, date_jitter=True,
-                                   land_exclusion=.25, land_contour=.15, change_tversky=.25,
+                                   land_exclusion=.25, land_contour=.15, land_sides=.3, change_tversky=.25,
                                    change_rescue=.08, change_guard=.015).items():
                 self.assertEqual(meta[key], value)
             first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))

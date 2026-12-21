@@ -5,7 +5,7 @@ import torch
 from torch.nn import functional as F
 
 MASK_FLAGS = ("land_d4", "date_jitter")
-MASK_WEIGHTS = ("land_exclusion", "land_contour", "change_tversky", "change_rescue", "change_guard")
+MASK_WEIGHTS = ("land_exclusion", "land_contour", "land_sides", "change_tversky", "change_rescue", "change_guard")
 
 
 def transform(x, code):
@@ -74,6 +74,24 @@ def change_tversky(logits, target):
     return gold.any()*(1-(tp+1)/(tp+.7*fp+.3*fn+1))
 
 
+def side_bands(target):
+    """Chebyshev distance 3..6 from the opposite class. Do not extend a label across NoData."""
+    planes = torch.cat((target==0,target>0,target<0),1).float()
+    near = F.max_pool2d(planes[:,:2],5,1,2)
+    far = F.max_pool2d(planes,13,1,6)
+    rings = (far[:,:2]>near) & (far[:,2:]==0)
+    return rings[:,:1] & (target>0),rings[:,1:] & (target==0)
+
+
+def land_sides(logits,target):
+    """Average sides separately. Do not shrink thin features without a supported interior."""
+    inside,outside = side_bands(target)
+    z = resize(logits,target)
+    def mean_error(values,region):
+        return (F.softplus(values)*region).sum()/region.sum().clamp_min(1)
+    return (inside.any() & outside.any()) * (.4*mean_error(-z,inside)+.6*mean_error(z,outside))
+
+
 def local_change(logits, target, rescue, guard):
     """Supervise local hits inside small changes and hard negatives beyond a 2-pixel margin."""
     z = resize(logits,target)
@@ -103,10 +121,14 @@ def extra_loss(pred, sample, settings):
         a,ta = pred["output"],sample["target"]
         if settings.get("land_contour"):
             loss = settings["land_contour"]*boundary_dice(a,ta)
+        if settings.get("land_sides"):
+            loss = loss + settings["land_sides"]*land_sides(a,ta)
         if "paired" in pred:
             b,tb = pred["paired"]["output"],sample["paired_target"]
             if settings.get("land_contour"):
                 loss = loss + settings["land_contour"]*boundary_dice(b,tb)
+            if settings.get("land_sides"):
+                loss = loss + settings["land_sides"]*land_sides(b,tb)
             if settings.get("land_exclusion"):
                 loss = loss + settings["land_exclusion"]*exclusion(a,b,ta,tb)
     return loss
