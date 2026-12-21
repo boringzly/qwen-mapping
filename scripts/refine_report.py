@@ -60,6 +60,8 @@ def snapshot(cache):
     short,rows = {},{}
     expanded = any((ROOT/f"sides{i}.queued").exists() for i in range(2))
     arms = (*ARMS_ORDER,"sides") if expanded else ARMS_ORDER
+    cutoff = (ROOT/"pause-full").exists()
+    extra = cutoff or any(ROOT.glob("*-pilot_sides.panel.done"))
     for parent,sha in PARENTS.items():
         base = dict(sha256=sha,state="parent",step=0,total=0)
         row = rows[parent] = base.copy()
@@ -68,7 +70,7 @@ def snapshot(cache):
         short[parent] = base.copy()
         short[parent]["state"] = progress(parent,0)["state"]
         panel_result(parent,short[parent])
-        for arm in ("control","refined"):
+        for arm in (arms if extra else ("control","refined")):
             name = parent+"-pilot_"+arm
             r = short[name] = progress(name,PILOT)
             if (ROOT/(name+".train.done")).exists():
@@ -77,6 +79,9 @@ def snapshot(cache):
         for arm in arms:
             name = parent+"-"+arm
             r = rows[name] = progress(name,STEPS)
+            if cutoff and arm in ("loss","sides") and not (ROOT/(name+".plan.json")).exists():
+                r["state"] = "paused"
+                continue
             if not (ROOT/(name+".train.done")).exists():
                 continue
             r.update(parse(ROOT/name/"checked.json"))
@@ -86,10 +91,12 @@ def snapshot(cache):
     finished = all((ROOT/f"lane{i}.finished").exists() for i in range(2))
     if expanded:
         finished = finished and all((ROOT/f"sides{i}.finished").exists() for i in range(2))
-    done = finished and all("small" in r for r in short.values()) and all(
+    if cutoff:
+        finished = all((ROOT/f"cutoff{i}.finished").exists() for i in range(2))
+    done = finished and all("small" in r or r["state"]=="deferred" for r in short.values()) and all(
         r["state"] in ("parent","complete") and all(k in r for k in ("satellite","small","det"))
         for r in rows.values())
-    return dict(done=done,finished=finished,short=short,rows=rows)
+    return dict(done=done,finished=finished,cutoff=cutoff,short=short,rows=rows)
 
 
 def comparisons(rows,cache):
@@ -136,12 +143,12 @@ def comparisons(rows,cache):
 
 
 def markdown(data):
-    rows = data["rows"]
+    rows = {k:v for k,v in data["rows"].items() if v["state"] in ("parent","complete")}
     blocks = ["# 4B 分割边界和小变化对照","## 160 步独立短测",
               table(["模型","新卫星 IoU","边界 F1","小变化 IoU","精确率","召回率","零命中 / 224",
                      "极小零命中 / 96","空图面积","正确路由 / 584"],
                     [[k,*[r[f] for f in COLUMNS]] for k,r in data["short"].items() if "small" in r])]
-    if data["done"]:
+    if data["done"] or (data["finished"] and data.get("cutoff")):
         blocks += ["## 正式验证",
             table(["模型","新卫星 IoU","边界 F1","原卫星 IoU","边界 F1","航空 IoU","边界 F1","旧检测 F1"],
                   [[k,*[r[g][f] for g in ("satellite","broad","aerial") for f in ("macro","edge")],r["det"]]
@@ -170,13 +177,13 @@ def publish(cache):
     data.update(comparisons(data["rows"],cache))
     d["refine"] = data
     d["updated"] = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
-    if all("small" in r for r in data["short"].values()):
+    if all("small" in r or r["state"]=="deferred" for r in data["short"].values()):
         atomic(ROOT/"RESULTS.md",markdown(data))
     atomic(ROOT/"summary.json",json.dumps(data,ensure_ascii=False,allow_nan=False))
     atomic(path,render(d))
     print(d["updated"],[(k,r["state"],r["step"]) for k,r in {**data["rows"],**data["short"]}.items()
                         if r["state"] not in ("queued","complete")],flush=True)
-    return data["done"]
+    return data["done"] or (data.get("cutoff") and data["finished"])
 
 
 if __name__=="__main__":

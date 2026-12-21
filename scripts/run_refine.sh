@@ -6,6 +6,10 @@ gpu=${1:?GPU 0 or 1}
 case "$gpu" in 0) p=joint4 ;; 1) p=small4 ;; *) exit 2 ;; esac
 root=work/runs/refine-v1
 mkdir -p "$root" logs
+if [[ -e "$root/pause-full" ]]; then
+  echo "Paused by request. Check the training cutoff before resuming."
+  exit 75
+fi
 mode=${2:-all}
 if [[ $mode == sides ]]; then
   # Wait behind the original lane, including its verification steps.

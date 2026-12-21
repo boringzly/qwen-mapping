@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'">
+<title>遥感智能解译｜同图对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f7f7;font:16px/1.55 system-ui,"Microsoft YaHei",sans-serif;color:#102e3c}header{background:#102e3c;color:white}header>div,main{width:min(95%,1860px);margin:auto}
+header>div,.row,nav{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}header>div{padding:18px 0}
+h1{font-size:clamp(21px,2vw,32px);margin:0;font-weight:650}header span{color:#b2dcdb}main{padding:18px 0}nav{justify-content:start;gap:8px}
+button,select{color:inherit;border:1px solid #bed0d2;background:#fff;border-radius:6px;font:inherit;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true]{background:#006f67;color:white;border-color:#006f67}h2{font-size:clamp(20px,1.65vw,29px);margin:15px 0 0}p{margin:6px 0}
+#grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0}figure{margin:0;min-width:0}
+figcaption{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:clamp(16px,1.2vw,23px);font-weight:650}
+figcaption span{font-size:15px;color:#006f67}canvas{display:block;width:100%;aspect-ratio:1;margin-top:7px;cursor:crosshair;border-radius:4px}
+aside{border-left:4px solid #08776b;padding:10px 0 10px 16px;font-size:clamp(16px,1.28vw,22px)}.hint,footer{color:#496470;font-size:14px}
+footer{padding-top:14px}.dot{display:inline-block;width:13px;height:13px;margin:0 5px 0 12px;border-radius:2px}
+input{accent-color:#007c70;vertical-align:middle}#legend{margin:0 0 0 -12px}.tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+@media(max-width:920px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{nav,.tools,.hint{display:none}#grid{grid-template-columns:repeat(4,minmax(0,1fr))}*{print-color-adjust:exact}}
+</style>
+<header><div><h1>遥感智能解译　同图对照</h1><span>4B 联合训练版　优化前后　仅供内部判读</span></div></header>
+<main>
+<nav id="nav" aria-label="选择验证案例"></nav>
+<h2 id="claim"></h2><p id="prompt"></p>
+<div class="row"><div id="legend"></div>
+<div class="tools"><label>显示 <select id="mode"><option value="diff">误差对照</option><option value="mask">预测范围</option><option value="raw">原图</option></select></label>
+<label>透明度 <input id="opacity" type="range" min="0" max="100" value="65"></label>
+<button id="focus">局部放大</button><button id="all">查看全图</button></div></div>
+<div id="grid"></div>
+<aside id="summary"></aside><p class="hint" id="help"></p>
+<footer>选例用于解释模型行为，汇总指标以完整验证集为准。变化图底图采用第二期影像。掩膜阈值为 0.5，交并比按整幅图计算。案例不含地理坐标。</footer>
+</main>
+<script type="application/json" id="cases">__CASES__</script>
+<script>
+'use strict';
+const cases=JSON.parse(document.getElementById('cases').textContent),$=id=>document.getElementById(id);
+const titles=['典型找回','较好找回','新增漏检','空图响应','居民地','耕地','道路','大棚'];
+const labels=['找到了变化位置，但只覆盖了标注的一小部分','这处小变化从完全漏检变为大部分命中','原版找到的局部变化，优化后完全漏掉','空标注图仍有大面积预测，需要人工核查','居民地范围有向外围扩展的现象','耕地预测与标注的重合度略有提高','道路分割仍需关注断点和边缘','大棚提取需要兼顾连片区域和单体边缘'];
+let active=0,gen=0,data,zoom=1,cx=.5,cy=.5;
+const img=url=>new Promise((ok,fail)=>{const v=new Image();v.onload=()=>ok(v);v.onerror=fail;v.src=url});
+const cv=n=>{const c=document.createElement('canvas');c.width=c.height=n;return c};
+const fmt=n=>n.toLocaleString('zh-CN');
+const swatch=(color,title)=>'<span class="dot" style="background:'+color+'"></span>'+title;
+const colors=['#37D9EC','#24D383','#FF612C','#477BFF'];
+function makeLayer(mask,gold,n){
+ let tp=0,fp=0,fn=0,lo=n,hi=-1,up=n,down=-1;
+ const original=cv(n),diff=cv(n),a=original.getContext('2d'),b=diff.getContext('2d');
+ const raw=a.createImageData(n,n),err=b.createImageData(n,n);
+ for(let i=0;i<mask.length;i+=4){
+  const yes=mask[i]>127,g=gold[i]>127;
+  if(g&&yes)tp++;else if(g)fn++;else if(yes)fp++;
+  if(yes){raw.data.set([55,217,236,255],i);let x=i/4%n,y=Math.floor(i/4/n);lo=Math.min(lo,x);hi=Math.max(hi,x);up=Math.min(up,y);down=Math.max(down,y)}
+  if(g||yes)err.data.set(yes?(g?[36,211,131,255]:[255,97,44,255]):[71,123,255,255],i);
+ }
+ a.putImageData(raw,0,0);b.putImageData(err,0,0);
+ return {original,diff,tp,fp,fn,area:tp+fp,iou:tp+fp+fn?(100*tp/(tp+fp+fn)).toFixed(2)+'%':'均空',box:[lo,up,hi,down]};
+}
+function focusRegion(){
+ const {n,gold,now}=data;const [l,t,r,b]=(active===0?now:gold.area?gold:now).box;
+ cx=(l+r+1)/2/n;cy=(t+b+1)/2/n;zoom=Math.max(1,Math.min(10,n/(Math.max(r-l+1,b-t+1)*2.8)));paint();
+}
+function paint(){
+ if(!data)return;
+ const {n,first,base,old,now,gold}=data;
+ const diff=$('mode').value==='diff',raw=$('mode').value==='raw', side=n/zoom;
+ const clip=x=>Math.max(0,Math.min(n-side,x*n-side/2)),x=clip(cx),y=clip(cy);
+ const show=first?[[first,null],[base,gold],[base,old],[base,now]]:[[base,null],[base,gold],[base,old],[base,now]];
+ $('legend').innerHTML=raw?'仅显示底图':swatch(colors[0],diff?'原标注':'标注或预测')+(diff?swatch(colors[1],'命中')+swatch(colors[2],'标注外预测')+swatch(colors[3],'漏分'):'');
+ show.forEach(([im,m],i)=>{
+  const canvas=$('c'+i),ctx=canvas.getContext('2d');
+  ctx.globalAlpha=1;ctx.imageSmoothingEnabled=true;ctx.drawImage(im,x,y,side,side,0,0,n,n);
+  if(m&&!raw){ctx.globalAlpha=+$('opacity').value/100;ctx.imageSmoothingEnabled=false;ctx.drawImage(i>1&&diff?m.diff:m.original,x,y,side,side,0,0,n,n)}
+  canvas.onclick=evt=>{const r=canvas.getBoundingClientRect();cx=(x+side*(evt.clientX-r.left)/r.width)/n;cy=(y+side*(evt.clientY-r.top)/r.height)/n;zoom=Math.min(12,zoom*2);paint()};
+ });
+ $('help').textContent='当前显示 '+zoom.toFixed(1)+' 倍。点击任意图像可同步放大，按左右键切换案例，按空格查看全图。';
+}
+async function draw(i){
+ const version=++gen;active=i;data=null;
+ [...$('nav').children].forEach((el,j)=>el.setAttribute('aria-pressed',String(i===j)));
+ const row=cases[i],n=row.size[0];if(n!==row.size[1])throw Error('Unexpected size');
+ const [base,g,a,b,first]=await Promise.all([row.image,row.truth,row.joint4,row['joint4-refined'],row.earlier].map(v=>v?img(v):null));
+ if(version!==gen)return;
+ const pixels=m=>{const c=cv(n).getContext('2d');c.drawImage(m,0,0);return c.getImageData(0,0,n,n).data};
+ const ref=pixels(g),gold=makeLayer(ref,ref,n),old=makeLayer(pixels(a),ref,n),now=makeLayer(pixels(b),ref,n);
+ data={n,first,base,old,now,gold};
+ const reason=i===0?'333 对找回的影像中，交并比排第 167 位':i===1?'333 对找回的影像中，交并比最高':row.title;
+ $('claim').textContent=labels[i];$('prompt').textContent='指令「'+row.prompt+'」　'+reason+'　'+n+' × '+n;
+ const metric=v=>gold.area?'交并比 '+v.iou:'预测 '+(100*v.area/(n*n)).toFixed(2)+'%';
+ $('grid').innerHTML=[[first?'第一期影像':'卫星影像',''],[first?'第二期与标注':'原始标注',fmt(gold.area)+' 像素'],['优化前',metric(old)],['优化后',metric(now)]].map(([s,t],j)=>'<figure><figcaption>'+s+'<span>'+t+'</span></figcaption><canvas width="'+n+'" height="'+n+'" id="c'+j+'"></canvas></figure>').join('');
+ $('summary').textContent=gold.area?'标注共 '+fmt(gold.area)+' 个像素。优化前命中 '+fmt(old.tp)+' 个，优化后命中 '+fmt(now.tp)+' 个。优化后的标注外预测为 '+fmt(now.fp)+' 个像素，漏掉 '+fmt(now.fn)+' 个标注像素。':'标注中没有变化。原版预测了 '+fmt(old.fp)+' 个像素，优化版预测了 '+fmt(now.fp)+' 个。需要结合两期影像判断是否属于误报或标注遗漏。';
+ zoom=1;cx=cy=.5;if(i<3)focusRegion();else paint();
+}
+titles.forEach((v,i)=>{const b=document.createElement('button');b.textContent=v;b.onclick=()=>draw(i);$('nav').appendChild(b)});
+$('all').onclick=()=>{zoom=1;cx=cy=.5;paint()};$('focus').onclick=()=>data&&focusRegion();
+$('mode').onchange=$('opacity').oninput=paint;
+document.addEventListener('keydown',e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();draw((active+(e.key==='ArrowRight'?1:cases.length-1))%cases.length)}
+ if(e.code==='Space'){e.preventDefault();$('all').click()}});
+draw(0);
+</script></html>

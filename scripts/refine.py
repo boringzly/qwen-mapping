@@ -27,7 +27,7 @@ def spec(name):
     parent,arm = name.split("-")
     short = arm.startswith("pilot_")
     arm = arm.removeprefix("pilot_")
-    require(parent in PARENTS and arm in ARMS and not (short and arm in ("loss","sides")), "Unknown experiment")
+    require(parent in PARENTS and arm in ARMS, "Unknown experiment")
     return parent,arm,PILOT if short else STEPS
 
 
@@ -76,6 +76,11 @@ def verify(name):
 
 
 def run(name,phase):
+    if (ROOT/"pause-full").exists() and phase=="train" and spec(name)[2]==STEPS:
+        # Some older shell runners are already running. Never let them fall through to evaluation.
+        atomic(ROOT/(name+".paused"),"before train\n")
+        print("Planned stop before full training",name,flush=True)
+        raise SystemExit(75)
     import torch
     torch.set_num_threads(2)
     require(torch.cuda.device_count()==1,"Use one isolated GPU")

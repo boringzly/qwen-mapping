@@ -45,7 +45,8 @@ do {
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
         $extensionReady=$page.Contains('"extension": {"done": true')
-        $refineReady=$page -match '"refine":\s*\{"done":\s*true'
+        $refineReady=($page -match '"refine":\s*\{"done":\s*true') -or
+            ($page -match '"refine":\s*\{"done":\s*false,\s*"finished":\s*true,\s*"cutoff":\s*true')
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
         if (Test-Path -LiteralPath (Join-Path $dir 'review/index.html')) {
             $section = @'
