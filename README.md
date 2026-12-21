@@ -1,6 +1,6 @@
 # Qwen 遥感指令解译
 
-[4B 分割边界与小变化续训](docs/REFINE.md) · [原工作区实时看板](http://127.0.0.1:17869/#refine)
+[4B 分割边界与小变化续训](docs/REFINE.md) · [实测对照](docs/REFINE_RESULTS.md) · [原工作区实时看板](http://127.0.0.1:17869/#refine)
 
 本轮从 joint4 和 small4 独立出发，比较等步数续训、加强监督、加强监督加掩膜细化。短测和完整验证分别展示。
 
