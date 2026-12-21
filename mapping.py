@@ -36,6 +36,7 @@ def cli():
     t.add_argument("--adaptive-fusion", action="store_true", help="Weight native detail by prompt and location")
     t.add_argument("--small-head", action="store_true", help="Add a stride-two head for small objects")
     t.add_argument("--contour-refine", action="store_true", help="Supervise and refine native segmentation boundaries")
+    t.add_argument("--mask-refine", action="store_true", help="Refine native masks with local contrast and context")
     t.add_argument("--temporal-align", action="store_true", help="Use bidirectional local correspondence at stride 4")
     t.add_argument("--nir-mode", choices=("rgb", "fusion", "dropout", "dual", "distill"), default="rgb")
     t.add_argument("--nir-index", type=Path, help="Training-only index of matched NIR rasters")
@@ -51,6 +52,8 @@ def cli():
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
     t.add_argument("--change-tversky", type=float, default=0., help="Weight of the precision-oriented change objective")
+    t.add_argument("--change-rescue", type=float, default=0., help="Encourage hits on small positive change pairs")
+    t.add_argument("--change-guard", type=float, default=0., help="Suppress strong responses away from annotated change")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -105,7 +108,7 @@ def cli():
         if a.vision_lr is None:
             a.vision_lr = a.lr * .05
         if (a.native_lr is not None or a.adaptive_fusion or a.small_head or a.contour_refine
-                or a.temporal_align) and not a.native_fusion:
+                or a.temporal_align or a.mask_refine) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
         if a.native_lr is None:
             a.native_lr = a.lr
@@ -115,7 +118,7 @@ def cli():
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
-                a.land_exclusion,a.land_contour,a.change_tversky)):
+                a.land_exclusion,a.land_contour,a.change_tversky,a.change_rescue,a.change_guard)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

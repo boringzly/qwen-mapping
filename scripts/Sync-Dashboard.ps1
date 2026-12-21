@@ -1,7 +1,8 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
-param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend)
+param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend, [switch]$ThroughRefine)
 $ErrorActionPreference = 'Stop'
+if ($ThroughRefine) {$ThroughWeekend=$true}
 if ($ThroughWeekend) {$ThroughExtension=$true}
 if ($ThroughExtension) {$ThroughMasks=$true}
 $project = Split-Path -Parent $PSScriptRoot
@@ -19,6 +20,7 @@ do {
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
         $extensionReady=$page.Contains('"extension": {"done": true')
+        $refineReady=$page -match '"refine":\s*\{"done":\s*true'
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
         if (Test-Path -LiteralPath (Join-Path $dir 'review/index.html')) {
             $section = @'
@@ -156,6 +158,31 @@ do {
                         if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
                             $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
                     }
+                    $digest=$summary.refine.gallery
+                    if ($digest -match '^[a-f0-9]{64}$') {
+                        $rfPath=Join-Path $dir 'private-refine.json'
+                        if ($ThroughRefine -and (-not (Test-Path -LiteralPath $rfPath) -or
+                                (Get-FileHash -LiteralPath $rfPath).Hash -ne $digest)) {
+                            $transfer=Join-Path $dir "refine-$PID.tmp"
+                            & $connect -Download 'work/runs/refine-v1/private-refine.json' -Destination $transfer
+                            if ((Get-FileHash -LiteralPath $transfer).Hash -ne $digest) {throw 'Refinement transfer failed'}
+                            [IO.File]::Move($transfer,$rfPath,$true)
+                        }
+                        if ((Test-Path -LiteralPath $rfPath) -and (Get-FileHash -LiteralPath $rfPath).Hash -eq $digest) {
+                            $rf=[IO.File]::ReadAllText($rfPath)|ConvertFrom-Json -AsHashtable
+                            if ($rf.base -ne $week.base -or $rf.predictions.Count -ne ($summary.refine.detail.Count-2)) {
+                                throw 'Different refinement examples'
+                            }
+                            foreach ($key in $rf.predictions.Keys) {
+                                if ($key -notmatch '^(joint4|small4)-(refined|control|loss)$' -or
+                                    $rf.models[$key] -ne $summary.refine.rows[$key].sha256 -or
+                                    $rf.predictions[$key].Count -ne $ext.items.Count) {throw 'Different refinement model'}
+                                $week.predictions[$key]=$rf.predictions[$key]
+                                $week.models[$key]=$rf.models[$key]
+                            }
+                            $weekJson=$week|ConvertTo-Json -Depth 12 -Compress
+                        }
+                    }
                 }
             }
             $template=$template.Replace('__WEEKEND__', $weekJson.Replace('<','\u003c'))
@@ -166,7 +193,8 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughWeekend -or $weekendReady) -and (-not $ThroughExtension -or $extensionReady) -and
+        if ((-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
+            (-not $ThroughExtension -or $extensionReady) -and
             $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
               ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}
     } catch {
@@ -175,5 +203,5 @@ do {
     } finally {
         if (Test-Path -LiteralPath $temp) {Remove-Item -LiteralPath $temp}
     }
-    if ($Watch) {Start-Sleep -Seconds $(if ($ThroughWeekend) {150} else {75})}
+    if ($Watch) {Start-Sleep -Seconds $(if ($ThroughRefine) {75} elseif ($ThroughWeekend) {150} else {75})}
 } while ($Watch -and [datetime]::UtcNow -lt $end)

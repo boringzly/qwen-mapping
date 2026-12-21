@@ -89,6 +89,19 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="refine" class="box" hidden>
+<div class="flex"><h2>4B · 分割边界与小变化</h2><span class="badge" id="rfStatus"></span></div>
+<p class="small">同一批 14,600 条训练指令。每个起点分别做联合续训、加强边界和小变化监督、再加入掩膜细化层。每组独立起跑。刷新页面查看已通过校验的结果。</p>
+<div class="flex"><b id="rfNow"></b><label>正式验证<select id="rfView"><option value="seg">分割与边界</option><option value="cd">小变化与误报</option><option value="pair">同图差值与区间</option></select></label></div>
+<div class="scroll" id="rfRows"></div>
+<p class="small" id="rfNote"></p>
+<details id="rfPilot" open><summary style="cursor:pointer;font-weight:600">独立短测 · 160 步</summary>
+<div class="scroll" id="rfPanel"></div>
+<p class="small">卫星十类各 20 条。变化按标注面积抽取，224 对小变化含 96 对极小变化，另有 160 对空标注。小变化精确率、召回率按像素统计。短测不参与正式训练，分布与完整验证不同。</p></details>
+<details><summary style="cursor:pointer">结构和训练条件</summary>
+<p>Qwen3-VL-4B → 多尺度全局特征 + 指令调节的原图特征 → 初始掩膜 → 共享细化层 → 分割或变化的像素修正。检测沿用原分支。</p>
+<p class="small">细化层融合局部纹理、池化上下文与初始掩膜梯度，新增 1,736 个可训练参数。全部使用 RGB、全局长边 768、最后四层视觉层及语言 LoRA。变化和分割掩膜沿用相同阈值。每个模型只有一份联合增量。</p></details>
+</section>
 <section id="weekend" class="box" hidden>
 <div class="flex"><h2>周末实验 · 4B 双卡队列</h2><span class="badge" id="weekStatus"></span></div>
 <p class="small">同一起点，独立训练。进度条仅表示训练步数，验证通过后逐项显示结果。以页首快照时间为准，刷新本机页面查看更新。</p>
@@ -287,6 +300,46 @@ const diff=(x,y,count=false)=>{
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 function table(h,rows){
  return '<table><thead><tr>'+h.map(v=>'<th scope="col">'+v+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>';
+}
+if(d.refine){
+ const f=d.refine, all=Object.entries(f.rows), short=Object.entries(f.short);
+ const stages={parent:'原权重',queued:'等待',train:'训练',trained:'训练结束',panel:'短测验证',segment:'分割验证',change:'变化验证',legacy:'旧任务复测',complete:'完成'};
+ const arm={control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化'};
+ const label=k=>esc(k.split('-')[0])+' · '+(arm[k.split('-')[1]?.replace('pilot_','')]||'原权重');
+ const busy=r=>['train','panel','segment','change','legacy'].includes(r.state);
+ const cells=(v,on)=>'<tr'+(on?' class="active"':'')+'>'+v.map(x=>'<td>'+(x??'—')+'</td>').join('')+'</tr>';
+ const state=r=>r.state.startsWith('failed-')?'<span class="bad">异常 · '+esc(r.state.slice(7))+'</span>':stages[r.state]||'待核验';
+ const steps=r=>r.total?r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>':'—';
+ $('refine').hidden=false;
+ $('rfStatus').textContent='正式验证完成 '+all.filter(([,r])=>r.state==='complete').length+' / 6';
+ $('rfNow').textContent=f.done?'全部评测完成':[...short,...all].filter(([,r])=>busy(r)||r.state.startsWith('failed-')).map(([k,r])=>k+' · '+(stages[r.state]||'请检查')).join('　');
+ $('rfPilot').open=!all.some(([,r])=>r.total&&r.satellite);
+ $('rfPanel').innerHTML=table(['起点与方案','状态','步数','卫星 IoU','边界 F1','小变化 IoU','精确率','召回率','零命中 / 224','极小零命中 / 96','空图面积 ↓','路由 / 584'],
+   short.map(([k,r])=>cells([label(k),state(r),steps(r),...[r.macro,r.edge,r.small,r.precision,r.recall].map(pct),r.miss,r.tiny_miss,pct(r.empty),r.routed],busy(r))));
+ function showRefine(){
+   const key=$('rfView').value, cd=key==='cd';
+   if(key==='pair'){
+     const ci=a=>a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']';
+     const pairs=Object.entries(f.delta);
+     $('rfRows').innerHTML=pairs.length?table(['模型差值','新卫星 IoU','边界 F1','小变化 IoU','新增命中','失去命中'],
+       pairs.map(([k,r])=>cells([k.split(' − ').map(label).join(' − '),ci(r.macro),ci(r.edge),ci(r.small),r.gained,r.lost]))):'等待首组完整变化评测。';
+     $('rfNote').textContent='差值单位为百分点。95% 区间按新卫星 79 个空间组或变化图对配对抽样 2,000 次。新增和失去命中按 3,964 对小变化统计，未包含训练种子的波动。';
+     return;
+   }
+   const h=cd?['变化 IoU','小变化 IoU','精确率','召回率','零命中 / 3964','极小 IoU','零命中 / 803','空图面积 ↓','空图预测 ≥1% ↓']:
+     key==='seg'?['新卫星 IoU','边界 F1','原卫星 IoU','边界 F1','航空 IoU','边界 F1','旧检测 F1']:['新卫星 IoU','边界 F1','精确率','召回率','原卫星 IoU','原边界 F1'];
+   $('rfRows').innerHTML=table(['起点与方案','状态','步数',...h],all.map(([k,r])=>{
+     const a=r.satellite?.classes[key],b=r.broad?.classes[key];
+     const v=cd?[pct(r.cd),pct(r.small),pct(r.small_precision),pct(r.small_recall),r.small_miss,pct(r.tiny),r.tiny_miss,pct(r.empty),f.detail[k]?.large_empty]:
+       (key==='seg'?[r.satellite?.macro,r.satellite?.edge,r.broad?.macro,r.broad?.edge,r.aerial?.macro,r.aerial?.edge,r.det]:[a?.iou,a?.edge,a?.precision,a?.recall,b?.iou,b?.edge]).map(pct);
+     return cells([label(k),state(r),steps(r),...v],busy(r));
+   }));
+   $('rfNote').textContent=cd?'22,248 对影像。小变化 ≤1%，极小变化 ≤0.1%。零命中表示与标注无重合像素。精确率、召回率按小变化像素计算。12,603 对空标注上的预测需复核，变化标注以建设用地为主。':
+     '卫星十类各 100 条，航空七类共 420 条。边界 F1 在原图上容许 2 像素偏差。下拉可查看单类效果。';
+ }
+ for(const key of Object.keys(f.rows.joint4.satellite.classes)) $('rfView').add(new Option(key,key));
+ $('rfView').onchange=showRefine;
+ showRefine();
 }
 if(d.weekend){
  const w=d.weekend, all=Object.entries(w.rows), stages={queued:'等待',standby:'候补',deferred:'到时未启动',unregistered:'未登记',train:'训练',segment:'分割验证',boundary:'地块验证',change:'变化验证',legacy:'旧任务复测',complete:'已完成',check:'核验'};

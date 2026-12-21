@@ -4,7 +4,13 @@
 
 ## 当前实验
 
-周末队列已结束，前后两批的四个结束标记齐全。北京时间 12 月 21 日 00:46 结束汇总，34 组完整评测已核对，6 组候补未启动。finished 为真，done 为假是因为候补到时跳过。观察进程已正常退出，无需重启或补跑。权重在服务器项目目录 `work/runs/weekend-v1/<组名>/final`，未切换默认权重。比较整体变化时看 joint4，小变化看 small4、combo、hard、tiny 的不同取舍，卫星分割看 cd4，同时对照上轮 B。优先检查 3,964 对小变化的完全漏检和空图预测面积。未开展新的训练。
+12 月 21 日上午启动 [4B 分割边界与小变化续训](REFINE.md)。两条队列对应 joint4 和 small4，运行在服务器 Docker 里。先看 `logs/refine-lane0.log`、`logs/refine-lane1.log` 和 `logs/refine-watch.log`，核查 `work/runs/refine-v1/summary.json` 及最新训练记录。每组独立从周末原权重出发。两组短测对照、两组短测细化和六组正式训练各自有独立目录。只以完成核验的阶段为准，不把短测结果写入正式表。
+
+原工作区看板使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughRefine`。服务器和本机都有观察进程，切账号后先查状态。全量结束后检查 done 及两条队列的 finished 标记，重新核对汇总、对照区间和掩膜层，再更新公开结果。未替换默认模型。
+
+## 上轮结果
+
+周末队列已结束，前后两批的四个结束标记齐全。北京时间 12 月 21 日 00:46 结束汇总，34 组完整评测已核对，6 组候补未启动。finished 为真，done 为假是因为候补到时跳过。周末观察进程已正常退出，无需重启或补跑。权重在服务器项目目录 `work/runs/weekend-v1/<组名>/final`，未切换默认权重。比较整体变化时看 joint4，小变化看 small4、combo、hard、tiny 的不同取舍，卫星分割看 cd4，同时对照上轮 B。优先检查 3,964 对小变化的完全漏检和空图预测面积。
 
 复核使用容器内 `python -m scripts.weekend_results`。本机用 `& .\scripts\Sync-Dashboard.ps1 -ThroughWeekend` 拉取最终汇总和 11 组私有预测，`& .\scripts\Start-Review.ps1` 恢复本机入口。公开版只取服务器的无图像汇总。原始影像、逐图明细、专家判读和权重不提交。
 

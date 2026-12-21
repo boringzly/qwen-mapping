@@ -97,7 +97,8 @@ class SpatialTrainer(Trainer):
         if self.model.native_fusion is not None:
             split_groups(optimizer, self.model.native_fusion, self.settings["native_lr"])
             for branch in (self.model.adaptive_fusion, self.model.small_head,
-                           self.model.contour_refine, self.model.temporal_align, self.model.spectral):
+                           self.model.contour_refine, self.model.temporal_align, self.model.spectral,
+                           self.model.mask_refine):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -192,7 +193,7 @@ class SpatialTrainer(Trainer):
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
         for name in ("local_match", "detail_gate", "presence", "native_fusion", "adaptive_fusion", "small_head",
-                     "contour_refine", "temporal_align", "spectral"):
+                     "contour_refine", "temporal_align", "spectral", "mask_refine"):
             meta["tuning"].setdefault(name, False)
         meta.setdefault("nir_mode", "rgb")
         for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight"):
@@ -234,7 +235,8 @@ def train(a):
     tuning = Tuning(a.rank, a.text_layers, a.vision_layers, a.expert_layers, a.multiscale,
                     local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
                     native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head,
-                    contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb")
+                    contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb",
+                    mask_refine=getattr(a,"mask_refine",False))
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)

@@ -31,12 +31,13 @@ class Tuning:
     contour_refine: bool = False
     temporal_align: bool = False
     spectral: bool = False
+    mask_refine: bool = False
 
     def __post_init__(self):
         if self.spectral and not self.native_fusion:
             raise ValueError("Spectral fusion requires native RGB features")
-        if (self.contour_refine or self.temporal_align) and not self.native_fusion:
-            raise ValueError("Contour and temporal refinement require native RGB features")
+        if (self.contour_refine or self.temporal_align or self.mask_refine) and not self.native_fusion:
+            raise ValueError("Mask and temporal refinement require native RGB features")
         if (self.adaptive_fusion or self.small_head) and not self.native_fusion:
             raise ValueError("Adaptive fusion and the small-object head require native RGB features")
 
@@ -135,6 +136,7 @@ class Backbone(nn.Module):
         self.small_head = tune.small_head
         self.contour_refine = tune.contour_refine
         self.temporal_align = tune.temporal_align
+        self.mask_refine = tune.mask_refine
         self.spectral = tune.spectral
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]

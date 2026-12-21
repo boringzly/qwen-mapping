@@ -5,7 +5,7 @@ import torch
 from torch.nn import functional as F
 
 MASK_FLAGS = ("land_d4", "date_jitter")
-MASK_WEIGHTS = ("land_exclusion", "land_contour", "change_tversky")
+MASK_WEIGHTS = ("land_exclusion", "land_contour", "change_tversky", "change_rescue", "change_guard")
 
 
 def transform(x, code):
@@ -74,10 +74,31 @@ def change_tversky(logits, target):
     return gold.any()*(1-(tp+1)/(tp+.7*fp+.3*fn+1))
 
 
+def local_change(logits, target, rescue, guard):
+    """Supervise local hits inside small changes and hard negatives beyond a 2-pixel margin."""
+    z = resize(logits,target)
+    gold = target>0
+    count = gold.sum()
+    small = (count>0) & (100*count <= (target>=0).sum())
+    # One strong true-positive response per local patch suffices for this *auxiliary* term.
+    # Mask before pooling so nearby false positives cannot satisfy a hit.
+    hits = F.max_pool2d(z.masked_fill(~gold,-torch.inf),5,1,2)
+    missed = F.softplus(-hits.masked_fill(~gold,0.))
+    positive = (missed*gold).sum()/count.clamp_min(1)
+    # Avoid uncertain registration at object edges. On empty pairs keep a low-weight guard.
+    safe = F.max_pool2d((target!=0).float(),5,1,2)==0
+    k = max(1,z.numel()//200)
+    hard = z.masked_fill(~safe,-torch.inf).flatten().topk(k,sorted=False).values
+    return rescue*small*positive + guard*F.softplus(hard).mean()
+
+
 def extra_loss(pred, sample, settings):
     loss = 0.
     if sample["task"] == "change" and settings.get("change_tversky"):
         loss = settings["change_tversky"]*change_tversky(pred["output"],sample["target"])
+    if sample["task"] == "change" and (settings.get("change_rescue") or settings.get("change_guard")):
+        loss = loss + local_change(pred["output"], sample["target"], settings.get("change_rescue",0.),
+                                   settings.get("change_guard",0.))
     if sample["task"] == "segment" and sample["source"] == "land-cover-v2":
         a,ta = pred["output"],sample["target"]
         if settings.get("land_contour"):

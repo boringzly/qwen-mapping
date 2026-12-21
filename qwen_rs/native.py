@@ -117,6 +117,32 @@ class TemporalAlign(nn.Module):
         return resize(delta, a.shape[-2:])
 
 
+class MaskRefine(nn.Module):
+    """Shared local context, separate zero-initialized subpixel corrections for the two masks."""
+    def __init__(self):
+        super().__init__()
+        self.reduce = nn.Conv2d(24, 12, 1, bias=False)
+        self.mix = nn.Sequential(nn.Conv2d(39, 24, 1, bias=False), nn.GroupNorm(6, 24), nn.GELU(),
+                                 nn.Conv2d(24, 24, 3, padding=2, dilation=2, groups=24, bias=False),
+                                 nn.GroupNorm(6, 24), nn.GELU())
+        self.delta = nn.ModuleDict({k:nn.Conv2d(24, 4, 1) for k in ("segment","change")})
+        for head in self.delta.values():
+            nn.init.zeros_(head.weight)
+            nn.init.zeros_(head.bias)
+
+    def forward(self, features, logits, task):
+        h,w = logits.shape[-2:]
+        x = self.reduce(features)
+        detail = x - F.avg_pool2d(x, 3, 1, 1, count_include_pad=False)
+        context = resize(F.avg_pool2d(x, 4, 4, ceil_mode=True), x.shape[-2:])
+        # The previous mask is a cue, not a gate. A missed patch can still receive a correction.
+        prior = resize(logits.detach().sigmoid(), x.shape[-2:])
+        peak = F.max_pool2d(prior, 3, 1, 1)
+        spread = peak + F.max_pool2d(-prior, 3, 1, 1)
+        z = self.mix(torch.cat((x,detail,context,prior,peak,spread),1))
+        return logits + F.pixel_shuffle(self.delta[task](z),2)[..., :h, :w]
+
+
 class ContourRefine(nn.Module):
     """Predict a boundary and a gated pixel correction from instruction-conditioned features."""
     def __init__(self):

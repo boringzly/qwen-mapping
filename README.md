@@ -1,6 +1,10 @@
 # Qwen 遥感指令解译
 
-[周末 34 组实测](docs/WEEKEND_RESULTS.md) · [最新离线交互看板](docs/4B-weekend.html) · [卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [周末首批](docs/WEEKEND.md) · [追加分割与变化实验](docs/SUNDAY.md) · [换账号接续](docs/HANDOFF.md)
+[4B 分割边界与小变化续训](docs/REFINE.md) · [原工作区实时看板](http://127.0.0.1:17869/#refine)
+
+本轮从 joint4 和 small4 独立出发，比较等步数续训、加强监督、加强监督加掩膜细化。短测和完整验证分别展示。
+
+[周末 34 组实测](docs/WEEKEND_RESULTS.md) · [周末离线交互看板](docs/4B-weekend.html) · [卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [周末首批](docs/WEEKEND.md) · [追加分割与变化实验](docs/SUNDAY.md) · [换账号接续](docs/HANDOFF.md)
 
 4B 等步数比较中，新增卫星样本让新区域十类平均 IoU 提高 0.738 个百分点，边界 F1 提高 0.391 个百分点。加入 15% 航空图后，航空七类平均 IoU 提高 10.436 个百分点。小变化仍需改善精确率。
 

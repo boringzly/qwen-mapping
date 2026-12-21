@@ -21,13 +21,13 @@ PAIRS = [
 GALLERY = ("cd4","full4","joint4","small4","combo","tiny","hard","photo2","low","parcel_ref","parcel")
 
 
-def gallery(rows, names, counts):
+def gallery(rows, names, counts, *, root=ROOT, models=GALLERY, filename="private-weekend.json"):
     anchor = PREVIOUS/"private-extension.json"
     base = parse(anchor)
     require(base["models"]["B"]==weights("B") and len(base["items"])==66,"Gallery reference changed")
     predictions = {}
-    for name in GALLERY:
-        dest = ROOT/"scores"/name
+    for name in models:
+        dest = root/"scores"/name
         out = []
         for phase in ("satellite","aerial","change","broad"):
             path = dest/f"private-{phase}.json"
@@ -35,7 +35,7 @@ def gallery(rows, names, counts):
             require(sample["weight"]==rows[name]["sha256"],"Gallery checkpoint changed")
             if phase=="change":
                 require(checksum(path)==parse(dest/"change.checked.json")["result"],"Change images changed")
-                selected=choose_change(list(read(ROOT/name/"change/review.jsonl")))
+                selected=choose_change(list(read(root/name/"change/review.jsonl")))
                 for (ix,_),item in zip(selected,sample["items"],strict=True):
                     require(counts[ix,names.index(name)].tolist()==item.pop("counts"),"Change examples differ")
             else:
@@ -50,7 +50,8 @@ def gallery(rows, names, counts):
         require(len(out)==66,"Incomplete examples")
         predictions[name]=out
     result=dict(base=checksum(anchor),models={k:rows[k]["sha256"] for k in predictions},predictions=predictions)
-    atomic(ROOT/"private-weekend.json",json.dumps(result,ensure_ascii=False))
+    atomic(root/filename,json.dumps(result,ensure_ascii=False))
+    return checksum(root/filename)
 
 
 def compare(rows,names,counts,positive,pixels):

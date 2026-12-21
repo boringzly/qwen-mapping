@@ -29,6 +29,17 @@
  const week=JSON.parse($('gaWeek').textContent).predictions;
  const groups={long:['B','cd4','full4','joint4','small4'],recall:['B','tiny','hard','combo','photo2'],
    parcel:['B','parcel_ref','parcel'],air:['B','low','C'],old:['prior','A','B','C']};
+ for(const parent of ['joint4','small4']){
+   const keys=[parent];
+   for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化'})){
+     const key=parent+'-'+arm;
+     if(week[key]){keys.push(key);labels[key]=parent+' · '+title}
+   }
+   if(keys.length>1){
+     groups[parent]=keys;
+     $('gaGroup').add(new Option(parent+' · 分割边界与小变化',parent));
+   }
+ }
  Object.assign(labels,{cd4:'cd4 · 扩充变化',full4:'full4 · 同时扩窗',joint4:'joint4 · 联合增强',small4:'small4 · 增加小变化',
    tiny:'tiny · 局部监督',hard:'hard · 难背景',combo:'combo · 组合',photo2:'photo2 · 单期亮度',
    parcel_ref:'parcel_ref · 地块对照',parcel:'parcel · 加地块监督',low:'low · 5% 航空'});

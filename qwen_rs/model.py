@@ -6,7 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
-from .native import (AdaptiveFusion, ContourRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
+from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
                      contour_loss, focus_loss, resize)
 
 TASKS = ("segment", "change", "detect")
@@ -170,6 +170,10 @@ class Interpreter(nn.Module):
         self.small_head = SmallHead() if backbone.small_head else None
         self.contour_refine = ContourRefine() if backbone.contour_refine else None
         self.temporal_align = TemporalAlign() if backbone.temporal_align else None
+        self.mask_refine = None
+        if getattr(backbone, "mask_refine", False):
+            with torch.random.fork_rng(devices=[]):
+                self.mask_refine = MaskRefine()
         self.spectral = None
         if getattr(backbone, "spectral", False):
             # Keep the same sampler and dropout streams as the RGB-only control.
@@ -234,7 +238,8 @@ class Interpreter(nn.Module):
             out = head[-1](decoded)
             specialist = name == "detect" and self.small_head is not None
             refine = self.contour_refine is not None and name == "segment"
-            need_features = specialist or self.adaptive_fusion is not None or refine
+            enhance = self.mask_refine is not None and name in ("segment","change")
+            need_features = specialist or self.adaptive_fusion is not None or refine or enhance
             args = (native, x, decoded, name, need_features, self.temporal_align, correction)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
@@ -250,6 +255,8 @@ class Interpreter(nn.Module):
             out = resize(out, residual.shape[-2:]) + residual
             if refine:
                 out, contour = self.contour_refine(features, out)
+            if enhance:
+                out = self.mask_refine(features, out, name)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}

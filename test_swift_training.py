@@ -50,7 +50,8 @@ class TrainerTest(unittest.TestCase):
                        "--local-match", "--detail-gate", "--presence-weight", ".15",
                        "--native-fusion", "--native-lr", ".0004", "--focus-weight", ".25",
                        "--adaptive-fusion", "--small-head",
-                       "--contour-refine", "--temporal-align",
+                       "--contour-refine", "--temporal-align", "--mask-refine",
+                       "--change-rescue", ".08", "--change-guard", ".015",
                        "--seg-focus", ".25", "--change-focus", ".25", "--hard-background", ".1",
                        "--land-ranking", ".5", "--parcel-positive", "12",
                        "--land-d4", "--date-jitter", "--land-exclusion", ".25",
@@ -68,7 +69,8 @@ class TrainerTest(unittest.TestCase):
             meta = json.loads((root/"run1"/"final"/"rs.json").read_text(encoding="utf8"))
             for key, value in dict(seg_focus=.25, change_focus=.25, hard_background=.1,
                                    land_ranking=.5, parcel_positive=12., land_d4=True, date_jitter=True,
-                                   land_exclusion=.25, land_contour=.15, change_tversky=.25).items():
+                                   land_exclusion=.25, land_contour=.15, change_tversky=.25,
+                                   change_rescue=.08, change_guard=.015).items():
                 self.assertEqual(meta[key], value)
             first = load_file(str(root/"run1"/"checkpoint-3"/"rs.safetensors"))
             opt = torch.load(root/"run1"/"checkpoint-3"/"optimizer.pt", weights_only=True, map_location="cpu")
@@ -80,7 +82,7 @@ class TrainerTest(unittest.TestCase):
                          "layers.1.mlp.experts.", "v_proj.up.weight", "visual.blocks.1.", "pyramid.gate",
                          "local_match.delta.", "detail_gate.out.", "presence.score.", "native_fusion.stem.",
                          "adaptive_fusion.instruction.", "small_head.refine.", "contour_refine.delta.",
-                         "temporal_align.delta."]:
+                         "temporal_align.delta.", "mask_refine.delta.segment.", "mask_refine.delta.change."]:
                 self.assertTrue(any(not torch.equal(v, second[k]) for k, v in first.items() if part in k), part)
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "layers.0.mlp.experts." in k))
             self.assertTrue(all(torch.equal(v, second[k]) for k, v in first.items() if "visual.blocks.0." in k))

@@ -1,0 +1,101 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from dataclasses import asdict
+from unittest.mock import patch
+
+import torch
+
+from qwen_rs.backbone import Tuning
+from qwen_rs.runtime import build, open_checkpoint, save, warm_start
+from qwen_rs.mask_training import local_change
+from scripts import refine_report
+from scripts.refine import PARENTS, ARMS, PREVIOUS, args
+
+
+class RefineTests(unittest.TestCase):
+    def test_panel_requires_done_marker_digest_and_matching_weights(self):
+        with tempfile.TemporaryDirectory() as path, patch.object(refine_report,"ROOT",Path(path)):
+            root = Path(path)
+            row = dict(sha256="checkpoint")
+            name = "joint4-pilot_control"
+            panel = root/(name+".panel.json")
+            contents = dict.fromkeys(refine_report.COLUMNS,0)
+            contents.update(panel=refine_report.PANEL,sha256="checkpoint")
+            panel.write_text(json.dumps(contents))
+            refine_report.panel_result(name,row)
+            self.assertNotIn("miss",row)
+            panel.with_suffix(".sha256").write_text(refine_report.checksum(panel))
+            panel.with_suffix(".done").touch()
+            with self.assertRaises(ValueError):
+                refine_report.panel_result(name,dict(sha256="other"))
+            refine_report.panel_result(name,row)
+            self.assertEqual(row["state"],"complete")
+            panel.write_text("{}")
+            with self.assertRaises(ValueError):
+                refine_report.panel_result(name,row)
+
+    def test_independent_starts(self):
+        for parent in PARENTS:
+            commands = []
+            for arm in ARMS:
+                name = parent+"-"+arm
+                cmd = args(name)
+                self.assertEqual(cmd[cmd.index("--init-from")+1],str(PREVIOUS/parent/"final"))
+                self.assertNotIn("--init-from",args(name,"checkpoint-500"))
+                cmd[cmd.index("--out")+1] = "dest"
+                commands.append(cmd)
+            base,enhanced,loss = commands
+            self.assertEqual(enhanced,loss+["--mask-refine"])
+            self.assertEqual(loss[:len(base)],base)
+
+    def test_hit_and_background_gradients(self):
+        gold = torch.zeros(1,1,32,32)
+        gold[...,3,3] = 1
+        gold[...,25,25] = -1
+        z = torch.zeros_like(gold)
+        z[...,3,4] = 9
+        z[...,25,25] = 10
+        z[...,18,18] = 5
+        local_change(z.requires_grad_(),gold,.08,.015).backward()
+        self.assertLess(z.grad[...,3,3].item(),0.)
+        self.assertEqual(z.grad[...,3,4].item(),0.)
+        self.assertEqual(z.grad[...,25,25].item(),0.)
+        self.assertGreater(z.grad[...,18,18].item(),0.)
+        for value in (-1.,1.):
+            z.grad = None
+            local_change(z,torch.full_like(gold,value),.08,.015).backward()
+            self.assertFalse(z.grad.count_nonzero())
+        self.assertGreater(local_change(z,gold*0,.08,.015).item(),0.)
+
+    def test_warm_start_odd_pixels_and_paired_queries(self):
+        torch.set_num_threads(2)
+        with self.assertRaises(ValueError):
+            Tuning(mask_refine=True)
+        cpu = torch.device("cpu")
+        for kind in ("tiny-dense","tiny-moe"):
+            old = Tuning(native_fusion=True,adaptive_fusion=True)
+            new = Tuning(native_fusion=True,adaptive_fusion=True,mask_refine=True)
+            settings = dict(model=kind,smoke=True,tuning=asdict(old),size=64)
+            updated = dict(settings,tuning=asdict(new))
+            with tempfile.TemporaryDirectory() as path:
+                before = build(kind,old,cpu).eval()
+                save(before,path,settings)
+                after = build(kind,new,cpu).eval()
+                warm_start(after,path,updated)
+                for task in ("segment","change","detect"):
+                    n = 2 if task=="change" else 1
+                    kw = dict(images=torch.randn(n,3,64,64),prompt="a",supervise=task,
+                              native=torch.randint(256,(n,3,69,81),dtype=torch.uint8),
+                              paired_prompt="b" if task=="segment" else None)
+                    first,second = before(**kw),after(**kw)
+                    torch.testing.assert_close(first["output"],second["output"],rtol=0,atol=0)
+                    if task=="segment":
+                        torch.testing.assert_close(first["paired"]["output"],second["paired"]["output"])
+                    if task!="detect":
+                        self.assertEqual(second["output"].shape[-2:],(69,81))
+                        second["output"].mean().backward()
+                        self.assertTrue(after.mask_refine.delta[task].weight.grad.count_nonzero())
+                save(after,path,updated)
+                self.assertIsNotNone(open_checkpoint(path,cpu)[0].mask_refine)

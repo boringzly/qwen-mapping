@@ -12,9 +12,10 @@ from scripts.night import EVAL, check_result, read, checksum, parse, require, at
 from scripts.weekend import ALL_JOBS, JOBS, ROOT, PARCEL_VAL, steps, sunday
 
 
-def read_phase(name,phase,sha):
+def read_phase(name,phase,sha,*,root=None):
+    root = ROOT if root is None else root
     if phase=="segment":
-        dest=ROOT/"scores"/name
+        dest=root/"scores"/name
         result,truth={},{}
         for variant in PHASES:
             path=dest/(variant+".json")
@@ -30,10 +31,10 @@ def read_phase(name,phase,sha):
                 result[key+"_rewrite"]=masks(r,LABELS[key])[0]["macro"]
         return result
     if phase=="boundary":
-        r=parse(ROOT/name/"boundary.json")
+        r=parse(root/name/"boundary.json")
         require(r["sha256"]==sha and r["manifest"]==PARCEL_VAL and r["n"]==118,"Different parcel set")
         return {"lines":r}
-    folder=ROOT/name/phase
+    folder=root/name/phase
     path=folder/"result.json"
     require(parse(folder/"checked.json")==dict(manifest=EVAL[phase][1],result=checksum(path)), "Unverified output")
     r=parse(path)
