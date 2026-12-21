@@ -10,14 +10,13 @@ from scripts.land_gallery import jpeg
 from scripts.night import EVAL, atomic, check_val, checksum, parse, read, require
 from scripts.night_analysis import load_cases
 from scripts.refine import ROOT, PREVIOUS, PARENTS
+from scripts.refine_report import overlap_levels
 from scripts.review_cases import mask_uri
 
 
 def quality(counts, positive, pixels):
     keep = (positive>0)&(positive*100<=pixels)
-    t,f,n = counts[keep].transpose(2,0,1)
-    union = t+f+n
-    levels = [t>0,10*t>=union,4*t>=union,2*t>=union]
+    levels = overlap_levels(counts[keep])
     gained = levels[0][:,1] & ~levels[0][:,0]
     return dict(n=int(keep.sum()),thresholds=[mask.sum(0).tolist() for mask in levels],
                 recovered=[int(mask[gained,1].sum()) for mask in levels])

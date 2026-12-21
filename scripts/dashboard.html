@@ -321,6 +321,25 @@ if(d.refine){
    short.map(([k,r])=>cells([label(k),state(r),steps(r),...[r.macro,r.edge,r.small,r.precision,r.recall].map(pct),r.miss,r.tiny_miss,pct(r.empty),r.routed],busy(r))));
  function showRefine(){
    const key=$('rfView').value, cd=key==='cd';
+   if(key.startsWith('budget-')){
+     const n=key.slice(7);
+     $('rfRows').innerHTML=table(['起点与方案','状态','全部有提示','模拟复核','小变化命中','其中 IoU ≥10%','较大变化命中','空标注'],
+       all.map(([k,r])=>{
+         const q=f.detail[k],s=q?.budget?.[n];
+         return cells([label(k),state(r),q?.nonempty,s?.reviewed,s?.small_hit,s?.small_10,s?.big_hit,s?.empty],busy(r));
+       }));
+     $('rfNote').textContent='模拟每组最多复核 '+n+' 对。将全部 22,248 对中有提示的图对按预测变化面积占比从大到小排序，同分按验证顺序，再对照标注。命中要求至少一个像素重合。小变化占比不超过 1%。未实测人工耗时。';
+     return;
+   }
+   if(key==='overlap'){
+     $('rfRows').innerHTML=table(['起点与方案','状态','任意重合','IoU ≥10%','IoU ≥25%','IoU ≥50%','空图有响应','空图 ≥0.1%','空图 ≥1%'],
+       all.map(([k,r])=>{
+         const q=f.detail[k];
+         return cells([label(k),state(r),...(q?.overlap??Array(4).fill(null)),q?.any_empty,q?.medium_empty,q?.large_empty],busy(r));
+       }));
+     $('rfNote').textContent='前四列按 3,964 对小变化逐对计算预测与标注的交并比。后三列统计 12,603 对空标注中，预测非空及预测面积达到相应占比的图对数。各列为累计数，不能相加。空图响应需人工核实。';
+     return;
+   }
    if(key==='pair'){
      const ci=a=>a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']';
      const pairs=Object.entries(f.delta);
@@ -340,6 +359,8 @@ if(d.refine){
    $('rfNote').textContent=cd?'22,248 对影像。小变化 ≤1%，极小变化 ≤0.1%。零命中表示与标注无重合像素。精确率、召回率按小变化像素计算。12,603 对空标注上的预测需复核，变化标注以建设用地为主。':
      '卫星十类各 100 条，航空七类共 420 条。边界 F1 在原图上容许 2 像素偏差。下拉可查看单类效果。';
  }
+ if(f.detail?.joint4?.overlap) $('rfView').add(new Option('命中质量与空图响应','overlap'));
+ for(const n of Object.keys(f.detail?.joint4?.budget??{})) $('rfView').add(new Option('模拟复核 '+n+' 对','budget-'+n));
  for(const key of Object.keys(f.rows.joint4.satellite.classes)) $('rfView').add(new Option(key,key));
  $('rfView').onchange=showRefine;
  showRefine();

@@ -5,6 +5,8 @@ import sys
 import time
 import traceback
 
+import numpy as np
+
 from scripts.dashboard import DEST, render
 from scripts.extension_eval import LABELS
 from scripts.extension_scores import masks, paired_masks
@@ -99,6 +101,38 @@ def snapshot(cache):
     return dict(done=done,finished=finished,cutoff=cutoff,short=short,rows=rows)
 
 
+def overlap_levels(counts):
+    """Cumulative per-pair overlap tests on nonempty change labels."""
+    hit,fp,fn = counts.transpose(2,0,1)
+    union = hit+fp+fn
+    require(((hit+fn)>0).all(),"Overlap requires positive pairs")
+    return (hit>0,10*hit>=union,4*hit>=union,2*hit>=union)
+
+
+def review_counts(levels,empty_fp,area,i):
+    return dict(overlap=[int(test[:,i].sum()) for test in levels],
+                any_empty=int((empty_fp>0).sum()),
+                medium_empty=int((1000*empty_fp>=area).sum()),
+                large_empty=int((100*empty_fp>=area).sum()))
+
+
+def review_budget(counts,pos,area,budgets=(5000,8000,10000)):
+    """Order by predicted area only. Ground truth is used after the queue is frozen."""
+    tp,fp,fn = counts.T
+    fraction = (tp+fp)/area
+    order = np.argsort(-fraction,kind="stable")
+    available = int((fraction>0).sum())
+    small = (pos>0)&(100*pos<=area)
+    summary = {}
+    for limit in budgets:
+        idx = order[:min(available,limit)]
+        summary[str(limit)] = dict(
+            reviewed=len(idx),small_hit=int((small[idx] & (tp[idx]>0)).sum()),
+            small_10=int((small[idx] & (10*tp[idx]>=(tp+fp+fn)[idx])).sum()),
+            big_hit=int((~small[idx] & (tp[idx]>0)).sum()),empty=int((pos[idx]==0).sum()))
+    return available,summary
+
+
 def comparisons(rows,cache):
     """Pair all available evaluated models by ground truth. Rebuild when a new model is ready."""
     names = [k for k,r in rows.items() if "cd" in r]
@@ -110,6 +144,7 @@ def comparisons(rows,cache):
     hit,fp,fn = counts.transpose(2,0,1)
     small = (pos>0)&(100*pos<=area)
     empty = pos==0
+    levels = overlap_levels(counts[small])
     out = {}
     groups,gold = {},{}
     for i,k in enumerate(names):
@@ -117,7 +152,9 @@ def comparisons(rows,cache):
         source = folders[k].parent/"scores"/k/"satellite.json"
         main,groups[k],truth = masks(parse(source),LABELS["satellite"])
         require(gold.setdefault("truth",truth)==truth and main==rows[k]["satellite"],"Satellite mismatch")
-        out[k] = dict(large_empty=int((100*fp[empty,i]>=area[empty]).sum()))
+        out[k] = review_counts(levels,fp[empty,i],area[empty],i)
+        out[k]["nonempty"],out[k]["budget"] = review_budget(counts[:,i],pos,area)
+        require(out[k]["overlap"][0]+rows[k]["small_miss"]==int(small.sum()),"Inconsistent hit count")
     pairs = []
     for parent in PARENTS:
         control,loss,refined = [parent+"-"+arm for arm in ARMS_ORDER]
@@ -131,7 +168,8 @@ def comparisons(rows,cache):
         i,j = names.index(a),names.index(b)
         r = delta[b+" − "+a]
         old,new = hit[small,i]>0,hit[small,j]>0
-        r.update(gained=int((~old&new).sum()),lost=int((old&~new).sum()))
+        recovered = [int((~old & test[:,j]).sum()) for test in levels]
+        r.update(gained=recovered[0],lost=int((old&~new).sum()),recovered=recovered)
         ci = paired_iou(hit[small][:,[i,j]],(hit+fp+fn)[small][:,[i,j]])
         r["small"] = [float(x[1]) for x in ci]
         require(abs(r["small"][0]-100*(rows[b]["small"]-rows[a]["small"]))<1e-8,
@@ -156,6 +194,24 @@ def markdown(data):
             table(["模型","变化 IoU","小变化 IoU","精确率","召回率","零命中 / 3964","极小 IoU","零命中 / 803",
                    "空图面积","空图预测 ≥1% / 12603"],
                   [[k,*[r[f] for f in FIELDS],data["detail"][k]["large_empty"]] for k,r in rows.items()]),
+            "## 线索命中与范围质量",
+            "前四列按 3,964 对小变化逐对统计，后三列按 12,603 对空标注的预测面积统计。各列为累计图对数，不能相加。"
+            "空标注中的预测需人工核实，不能直接认定为误报。",
+            table(["模型","任意重合","IoU ≥10%","IoU ≥25%","IoU ≥50%","空图有响应","空图 ≥0.1%","空图 ≥1%"],
+                  [[k,*r["overlap"],r["any_empty"],r["medium_empty"],r["large_empty"]]
+                   for k,r in data["detail"].items() if k in rows]),
+            "下表限定在原先完全漏检、本次至少命中一个标注像素的图对内。差值方向为前者相对后者。",
+            table(["对比","新增命中","其中 IoU ≥10%","其中 IoU ≥25%","其中 IoU ≥50%"],
+                  [[k,*r["recovered"]] for k,r in data["delta"].items()]),
+            "## 相同复核量下的模拟",
+            "在全部 22,248 对中，排除预测为空的影像对，按预测变化面积占图幅比例降序排列，同分沿用验证顺序。"
+            "截取队列后再对照标注。未用真值排序，未修改掩膜阈值。小变化与较大变化命中均要求至少一个标注像素重合。"
+            "这只是按图对计的模拟，未实测人工耗时，不能推算其他地区的误报率。",
+            table(["队列上限","模型","全部有提示","实际复核","小变化命中","其中 IoU ≥10%","较大变化命中","空标注"],
+                  [[limit,k,r["nonempty"],*[r["budget"][str(limit)][field] for field in
+                        ("reviewed","small_hit","small_10","big_hit","empty")]]
+                   for limit in (5000,8000,10000) for k,r in data["detail"].items() if k in rows]),
+            "## 配对差值",
             "差值为百分点，括号内为配对重采样 2,000 次的 95% 区间。分割按 79 个空间组，变化按图对重采样。",
             table(["对比","新卫星 IoU","新边界 F1","小变化 IoU","新增命中","失去命中"],
                   [[k,*[f"{r[f][0]:+.3f} ({r[f][1]:+.3f}, {r[f][2]:+.3f})" for f in ("macro","edge","small")],

@@ -70,6 +70,26 @@ class RefineTests(unittest.TestCase):
         self.assertEqual(result["n"],2)
         self.assertEqual(result["recovered"],[2,1,1,1])
 
+    def test_review_counts_are_cumulative_and_include_exact_thresholds(self):
+        import numpy as np
+        counts = np.array([[[v,0,100-v]] for v in (0,1,10,25,50,100)])
+        levels = refine_report.overlap_levels(counts)
+        result = refine_report.review_counts(levels,np.array([0,1,10,100]),np.full(4,10000),0)
+        self.assertEqual(result,dict(overlap=[5,4,3,2],any_empty=3,medium_empty=2,large_empty=1))
+        with self.assertRaisesRegex(ValueError,"Overlap requires positive pairs"):
+            refine_report.overlap_levels(np.array([[[0,8,0]]]))
+
+    def test_review_order_uses_area_only_and_never_queues_empty_predictions(self):
+        import numpy as np
+        counts = np.array([[0,10,0],[2,8,8],[0,0,90],[18,0,2],[1,0,9]])
+        pos = counts[:,0]+counts[:,2]
+        area = np.array([1000,1000,1000,1000,1000])
+        n,results = refine_report.review_budget(counts,pos,area,(2,3,5))
+        self.assertEqual(n,4)
+        self.assertEqual(results["2"],dict(reviewed=2,small_hit=0,small_10=0,big_hit=1,empty=1))
+        self.assertEqual(results["3"]["small_10"],1)
+        self.assertEqual(results["5"],dict(reviewed=4,small_hit=2,small_10=2,big_hit=1,empty=1))
+
     def test_panel_requires_done_marker_digest_and_matching_weights(self):
         with tempfile.TemporaryDirectory() as path, patch.object(refine_report,"ROOT",Path(path)):
             root = Path(path)
