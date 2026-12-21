@@ -91,8 +91,8 @@ details p{margin:.6em 0}
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
 <section id="refine" class="box" hidden>
 <div class="flex"><h2>4B · 分割边界与小变化</h2><span class="badge" id="rfStatus"></span></div>
-<p class="small">同一批 14,600 条训练指令。每个起点分别做联合续训、加强边界和小变化监督、再加入掩膜细化层。每组独立起跑。刷新页面查看已通过校验的结果。</p>
-<p class="small" id="rfSides" hidden>追加两组只改变边界监督。在距相反类别 3–6 像素的内外两侧分别约束漏分和多画，排除无效区附近的像素。</p>
+<p class="small">正式实验从两个起点独立续训，使用同一批 14,600 条训练指令。比较直接续训与加强监督并加入掩膜细化的效果。下拉可按任务、类别和复核量查看结果。</p>
+<p class="small" id="rfSides" hidden>独立短测还比较了单独加强监督，以及在细化模型上约束边界两侧的方案。后者只约束距相反类别 3–6 像素的有效区域。</p>
 <div class="flex"><b id="rfNow"></b><label>正式验证<select id="rfView"><option value="seg">分割与边界</option><option value="cd">小变化与误报</option><option value="pair">同图差值与区间</option></select></label></div>
 <div class="scroll" id="rfRows"></div>
 <p class="small" id="rfNote"></p>
@@ -101,7 +101,7 @@ details p{margin:.6em 0}
 <p class="small">卫星十类各 20 条。变化按标注面积抽取，224 对小变化含 96 对极小变化，另有 160 对空标注。小变化精确率、召回率按像素统计。短测不参与正式训练，分布与完整验证不同。</p></details>
 <details><summary style="cursor:pointer">结构和训练条件</summary>
 <p>Qwen3-VL-4B → 多尺度全局特征 + 指令调节的原图特征 → 初始掩膜 → 共享细化层 → 分割或变化的像素修正。检测沿用原分支。</p>
-<p class="small">细化层融合局部纹理、池化上下文与初始掩膜梯度，新增 1,736 个可训练参数。全部使用 RGB、全局长边 768、最后四层视觉层及语言 LoRA。变化和分割掩膜沿用相同阈值。每个模型只有一份联合增量。</p></details>
+<p class="small">细化层融合局部纹理、池化上下文与初始掩膜概率及局部极差，新增 1,736 个可训练参数。全部使用 RGB、全局长边 768、最后四层视觉层及语言 LoRA。变化和分割掩膜沿用相同阈值。每个模型只有一份联合增量。</p></details>
 </section>
 <section id="weekend" class="box" hidden>
 <div class="flex"><h2>周末实验 · 4B 双卡队列</h2><span class="badge" id="weekStatus"></span></div>

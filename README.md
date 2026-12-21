@@ -1,8 +1,8 @@
 # Qwen 遥感指令解译
 
-[4B 分割边界与小变化续训](docs/REFINE.md) · [实测对照](docs/REFINE_RESULTS.md) · [原工作区实时看板](http://127.0.0.1:17869/#refine)
+[4B 分割边界与小变化续训](docs/REFINE.md) · [实测对照](docs/REFINE_RESULTS.md) · [离线指标看板](docs/4B-refine.html) · [原工作区图像看板](http://127.0.0.1:17869/#refine)
 
-本轮从 joint4 和 small4 独立出发，比较等步数续训、加强监督、加强监督加掩膜细化。短测和完整验证分别展示。
+本轮从 joint4 和 small4 独立出发。4 组正式验证、8 组独立短测已完成。与相同步数的直接续训相比，加强监督并细化掩膜的小变化完全漏检分别少 205、168 对，但小变化像素精确率和 IoU 均下降。保留原模型。
 
 [周末 34 组实测](docs/WEEKEND_RESULTS.md) · [周末离线交互看板](docs/4B-weekend.html) · [卫星与航空三组实测](docs/EXTENSION_RESULTS.md) · [周末首批](docs/WEEKEND.md) · [追加分割与变化实验](docs/SUNDAY.md) · [换账号接续](docs/HANDOFF.md)
 

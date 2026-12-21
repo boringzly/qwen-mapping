@@ -4,11 +4,13 @@
 
 ## 当前实验
 
+**已结束，等待下一步安排。** 12 月 21 日北京时间 15:25:21、15:33:52 两条截止队列相继结束，两张卡均已释放。结果见[经核验的实验记录](REFINE_RESULTS.md)和[离线指标看板](4B-refine.html)。两份原权重、4 份正式增量、8 份短测增量均已核验。服务器 `work/runs/refine-v1/<组名>/final` 保存本次权重。正式比较看 control 和 refined，loss 与 sides 仅有短测。全部正式结果中，joint4-control 的整体变化 IoU 最高，small4-control 的小变化 IoU 最高，small4-refined 完全漏检最少。保留原默认权重。
+
 12 月 21 日按用户安排，北京时间 16 时前结束。保留 `work/runs/refine-v1/pause-full`，不要自动恢复。检查 `logs/refine-cutoff0.log`、`logs/refine-cutoff1.log` 与 `cutoff0.finished`、`cutoff1.finished`。正式组仅运行两个起点的 refined 和 control，loss、sides 四组正式训练暂停，剩余时间补独立短测。两条原队列在 loss 开始前有计划地退出，核对 paused 标记和未生成的训练计划，详见[截止与复核说明](REFINE.md)。
 
 12 月 21 日上午启动 [4B 分割边界与小变化续训](REFINE.md)。两条队列对应 joint4 和 small4，运行在服务器 Docker 里。先看 `logs/refine-lane0.log`、`logs/refine-lane1.log` 和 `logs/refine-watch.log`，核查 `work/runs/refine-v1/summary.json` 及最新训练记录。每组独立从周末原权重出发。只以完成核验的阶段为准，不把短测结果写入正式表。
 
-原工作区看板使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughRefine`。截止队列结束后应当看到 cutoff 和 finished 为真，done 为假。航空彩钢房有路由错误时不补画掩膜。本地离线演示在 `runs/refine-v1/遥感解译同图演示.html`，含样本，禁止提交。未替换默认模型。
+原工作区看板使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughRefine`。截止队列结束时 cutoff 和 finished 为真，done 为假。航空彩钢房有路由错误时不补画掩膜。本地离线演示在 `runs/refine-v1/遥感解译同图演示.html`，含样本，禁止提交。重新核验只需在原容器内用 CPU 执行 `python -m scripts.refine_report`，无需训练。
 
 ## 上轮结果
 
