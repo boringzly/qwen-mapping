@@ -13,6 +13,31 @@ New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
 $end = [datetime]::UtcNow.AddHours($(if ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
+# Bound stalled network transfers only in the dedicated -File watcher process.
+# Terminate the transfer, leaving Connect-Project's cleanup and the retry loop intact.
+$cli=[Environment]::GetCommandLineArgs()
+$fileIndex=[Array]::IndexOf([string[]]($cli | ForEach-Object {$_.ToLowerInvariant()}),'-file')
+$guard=$null
+if ($Watch -and $IsWindows -and $fileIndex -ge 0 -and
+    [IO.Path]::GetFileName($cli[$fileIndex+1]) -eq 'Sync-Dashboard.ps1') {
+    $guard=Start-ThreadJob -ArgumentList $PID,([datetime]::Now) -ScriptBlock {
+        param($ownerPid,$start)
+        while ($true) {
+            Start-Sleep -Seconds 30
+            $query="ParentProcessId=$ownerPid AND (Name='ssh.exe' OR Name='scp.exe')"
+            foreach ($child in Get-CimInstance Win32_Process -Filter $query -ErrorAction SilentlyContinue) {
+                if ($child.CreationDate -ge $start -and $child.CreationDate -lt [datetime]::Now.AddMinutes(-3)) {
+                    $transfer=Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+                    if ($transfer -and $transfer.StartTime -lt [datetime]::Now.AddMinutes(-3) -and
+                        $transfer.Name -in @('ssh','scp')) {
+                        Stop-Process -InputObject $transfer -ErrorAction SilentlyContinue
+                    }
+                }
+            }
+        }
+    }
+}
+try {
 do {
     try {
         & $connect -Download 'work/runs/dashboard/index.html' -Destination $temp
@@ -205,3 +230,6 @@ do {
     }
     if ($Watch) {Start-Sleep -Seconds $(if ($ThroughRefine) {75} elseif ($ThroughWeekend) {150} else {75})}
 } while ($Watch -and [datetime]::UtcNow -lt $end)
+} finally {
+    if ($guard) {Remove-Job -Job $guard -Force}
+}
