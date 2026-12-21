@@ -1,14 +1,20 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 18 日。先读[周末双卡队列](WEEKEND.md)、[卫星和航空三组结果](EXTENSION_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 21 日。先读[周末实测](WEEKEND_RESULTS.md)、[卫星和航空三组结果](EXTENSION_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+周末队列已结束，前后两批的四个结束标记齐全。北京时间 12 月 21 日 00:46 结束汇总，34 组完整评测已核对，6 组候补未启动。finished 为真，done 为假是因为候补到时跳过。观察进程已正常退出，无需重启或补跑。权重在服务器项目目录 `work/runs/weekend-v1/<组名>/final`，未切换默认权重。比较整体变化时看 joint4，小变化看 small4、combo、hard、tiny 的不同取舍，卫星分割看 cd4，同时对照上轮 B。优先检查 3,964 对小变化的完全漏检和空图预测面积。未开展新的训练。
+
+复核使用容器内 `python -m scripts.weekend_results`。本机用 `& .\scripts\Sync-Dashboard.ps1 -ThroughWeekend` 拉取最终汇总和 11 组私有预测，`& .\scripts\Start-Review.ps1` 恢复本机入口。公开版只取服务器的无图像汇总。原始影像、逐图明细、专家判读和权重不提交。
+
+## 周末执行记录
 
 周末已登记首批 14 组、[追加 18 组及 8 组候补](SUNDAY.md)。两张卡各自接续。通过私有连接脚本只读检查服务器项目目录的 `bash work/scripts/run_weekend.sh status`、`bash work/scripts/run_sunday.sh status`、`logs/weekend-lane*.log`、`logs/sunday-lane*.log` 和 `logs/weekend_report.log`。看到 waiting on first-stage lock 表示追加任务在等同卡首批结束。不要重启活动队列。核对 `work/runs/weekend-v1/summary.json` 的 done、finished、各组阶段及完成标记。周日晚按步数分时停开新任务，deferred 为到时未启动，和 failed 分开报告。
 
 接手后先确认是否存在失败组，按[复核流程](WEEKEND.md)处理。完整评测后先比较 0%、5%、15% 航空和四川地块监督，再按[追加对照表](SUNDAY.md)分离训练量、扩充变化图、新增分割窗口、小变化比例和损失函数的影响。优先大类 IoU、边界 F1、小变化 IoU、精确率、召回、零命中和空图。保持整份联合权重，未核验的组不作实测报告。将经核验汇总同步至看板和 Git。
 
-本机 `http://127.0.0.1:17869/#weekend` 显示快照。服务器 `scripts.weekend_report --watch` 和原 Windows 工作区的 `& .\scripts\Sync-Dashboard.ps1 -ThroughWeekend -Watch` 均已启动。若本机关机后需要恢复，检查 `scripts/Start-Review.ps1` 和本机同步进程。单次更新省略 `-Watch`。旧版看板重建会覆盖新阶段，恢复顺序为 masks、nir、extension、weekend。保留所有历史检查点、私有图集与专家判读，不提交私有内容。
+本机 `http://127.0.0.1:17869/#weekend` 显示快照。旧版看板重建会覆盖新阶段，恢复顺序为 masks、nir、extension、weekend。保留所有历史检查点、私有图集与专家判读，不提交私有内容。
 
 2026 年 12 月 18 日 16 时 53 分完成[4B 新卫星及航空三组对照](EXTENSION.md)全部训练和评测。结果在 `work/runs/extension-v1/RESULTS.md` 和 `summary.json`。上轮 RGB 与 A、B、C 的 66 组同图对照已同步本机。B 相对 A 提高新卫星十类均值及边界，C 主要改进航空。小变化零命中 B 最少，像素 IoU 则 A 最高。各组模型在 `work/runs/extension-v1/{A,B,C}/final`。仍未替换默认权重。
 

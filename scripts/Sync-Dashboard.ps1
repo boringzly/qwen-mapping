@@ -131,6 +131,34 @@ do {
                     }
                 }
             }
+            $weekJson='{"predictions":{}}'
+            if ($weekendReady -and $extensionReady -and (Test-Path -LiteralPath $extPath)) {
+                $weekPath=Join-Path $dir 'private-weekend.json'
+                if ($ThroughWeekend) {
+                    $source='work/runs/weekend-v1/private-weekend.json'
+                    $expected=(& $connect -Command "if test -s $source; then sha256sum $source; else echo pending; fi").Split(' ')[0]
+                    if ($expected -match '^[a-f0-9]{64}$' -and (-not (Test-Path -LiteralPath $weekPath) -or
+                            (Get-FileHash -LiteralPath $weekPath).Hash -ne $expected)) {
+                        $transfer=Join-Path $dir "weekend-$PID.tmp"
+                        & $connect -Download $source -Destination $transfer
+                        if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'Weekend gallery transfer failed'}
+                        [IO.File]::Move($transfer,$weekPath,$true)
+                    }
+                }
+                if (Test-Path -LiteralPath $weekPath) {
+                    $weekJson=[IO.File]::ReadAllText($weekPath)
+                    $week=$weekJson|ConvertFrom-Json -AsHashtable
+                    if ($week.base -ne (Get-FileHash -LiteralPath $extPath).Hash -or $week.predictions.Count -ne 11) {
+                        throw 'Weekend gallery reference mismatch'
+                    }
+                    foreach ($key in $week.predictions.Keys) {
+                        $model=$summary.weekend.rows[$key]
+                        if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
+                            $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
+                    }
+                }
+            }
+            $template=$template.Replace('__WEEKEND__', $weekJson.Replace('<','\u003c'))
             $template=$template.Replace('__EXTENSION__', $extJson.Replace('<','\u003c'))
             $page=$page.Replace('<!--PRIVATE_LINK-->','<a style="color:#a0ead7" href="#ten-gallery">掩膜对照</a>')
             $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")

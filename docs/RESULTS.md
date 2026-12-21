@@ -2,6 +2,12 @@
 
 固定入口 · [实验配置](ADAPTIVE.md) · [本机图像判读说明](REVIEW.md) · [完整实验记录](EXPERIMENTS.md) · [换账号接续](HANDOFF.md)
 
+## 4B 周末实验
+
+[34 组结果与同图对照区间](WEEKEND_RESULTS.md) · [下载周末交互看板](4B-weekend.html) · [首批配置](WEEKEND.md) · [追加方案](SUNDAY.md)
+
+32 个优先组和 2 个候补组均完成评测。新卫星分割均值最高为 cd4 的 36.730%，整体变化 IoU 最高为 joint4 的 35.848%。检查小变化时同时比较完全漏检数和标注外预测。原工作区的本机看板可切换 11 份周末模型的预测，公开版仅有汇总指标。
+
 ## 4B 新卫星与航空
 
 [逐类实测和配对区间](EXTENSION_RESULTS.md) · [下载交互看板](4B-extension.html) · [数据与配置](EXTENSION.md) · [周末首批 14 组](WEEKEND.md) · [追加 18 组及 8 组候补](SUNDAY.md)

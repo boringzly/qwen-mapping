@@ -1,5 +1,9 @@
 <section class="box" id="ten-gallery">
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
+<label id="gaStudy" hidden>实验对照<select id="gaGroup">
+<option value="long">周末 · 长训练与小变化</option><option value="recall">周末 · 漏检与多画</option>
+<option value="parcel">周末 · 地块监督迁移</option><option value="air">航空比例 · 0%、5%、15%</option>
+<option value="old">上轮 · RGB 与 A、B、C</option></select></label>
 <p class="small" id="gaExtensionInfo" hidden>跨区域对照来自原卫星、新卫星、航空和双时相验证。分割每类按清单顺序分别取有目标和空标注的第一条。变化示例按标注面积分层，按样本编号依次选取。每张图均使用原始分辨率和相同指令。</p>
 <p class="small">大类对照中，同一图号有两条不同地物指令。变化图可切换时相。十类补充样本按清单顺序各取一张正图和一张负图，没有负图时取另一张正图。预测使用原图，全局长边 768。</p>
 <label id="gaDates" hidden>底图时相<select id="gaDate"><option value="image">第二期</option><option value="earlier">第一期</option></select></label>
@@ -15,12 +19,19 @@
 <script type="application/json" id="gaLand">__LAND__</script>
 <script type="application/json" id="gaNir">__NIR__</script>
 <script type="application/json" id="gaExtension">__EXTENSION__</script>
+<script type="application/json" id="gaWeek">__WEEKEND__</script>
 <script>
 (()=>{
  const $=id=>document.getElementById(id),land=[...JSON.parse($('gaExtension').textContent).items,...JSON.parse($('gaNir').textContent).items,...JSON.parse($('gaLand').textContent).items];
  const rows=[...land,...JSON.parse($('gaData').textContent).items];
  const labels={truth:'原始标注',before:'扩充前',fixed:'固定 768',mixed:'混合尺寸',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'};
  Object.assign(labels,{prior:'上轮 RGB',A:'A 旧卫星续训',B:'B 新卫星',C:'C 新卫星 + 航空'});
+ const week=JSON.parse($('gaWeek').textContent).predictions;
+ const groups={long:['B','cd4','full4','joint4','small4'],recall:['B','tiny','hard','combo','photo2'],
+   parcel:['B','parcel_ref','parcel'],air:['B','low','C'],old:['prior','A','B','C']};
+ Object.assign(labels,{cd4:'cd4 · 扩充变化',full4:'full4 · 同时扩窗',joint4:'joint4 · 联合增强',small4:'small4 · 增加小变化',
+   tiny:'tiny · 局部监督',hard:'hard · 难背景',combo:'combo · 组合',photo2:'photo2 · 单期亮度',
+   parcel_ref:'parcel_ref · 地块对照',parcel:'parcel · 加地块监督',low:'low · 5% 航空'});
  for(const [k,v] of Object.entries({rgb:'RGB 对照 42',fusion:'全程融合 42',dropout:'半数融合 42',dual:'双视图 42',distill:'双视图 + 蒸馏 42',rgb77:'RGB 对照 77',distill77:'双视图 + 蒸馏 77'})){
    labels[k]=v+' · RGB';
    if(!k.startsWith('rgb'))labels[k+'_nir']=v+' · 四波段';
@@ -32,14 +43,17 @@
    const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
    $('gaSpectral').hidden=$('gaNirInfo').hidden=!('rgb' in r);
    $('gaExtensionInfo').hidden=!('prior' in r);
-   const keys=Object.keys(labels).filter(k=>k in r&&($('gaBands').value==='nir'?!k.startsWith('rgb'):!k.endsWith('_nir')));
+   const study='prior' in r && !!week.cd4;
+   $('gaStudy').hidden=!study;
+   const keys=study?['truth',...groups[$('gaGroup').value]]:Object.keys(labels).filter(k=>k in r&&($('gaBands').value==='nir'?!k.startsWith('rgb'):!k.endsWith('_nir')));
+   const layer=k=>study&&k in week?week[k][+$('gaSample').value]:r[k];
    $('gaDates').hidden=!r.earlier;
    $('gaModes').hidden=r.task==='detect';
    const compare=r.task!=='detect' && $('gaMode').value==='error';
    $('gaLegend').textContent=compare?'青色为原标注。预测图上，绿色为命中，橙红为标注外预测，蓝色为漏分。':'青色为原标注，橙色为模型预测。';
    $('gaGrid').innerHTML=keys.map(k=>'<div><b id="gaTitle'+k+'"></b><canvas style="display:block;margin-top:6px;width:100%;border-radius:7px" id="ga'+k+'"></canvas></div>').join('');
    $('gaPrompt').textContent=r.prompt+'　'+w+' × '+h;
-   const [base,...layers]=await Promise.all([img(r.earlier?r[$('gaDate').value]:r.image),...keys.map(k=>typeof r[k]==='string'?img(r[k]):r[k])]);
+   const [base,...layers]=await Promise.all([img(r.earlier?r[$('gaDate').value]:r.image),...keys.map(layer).map(v=>typeof v==='string'?img(v):v)]);
    if(n!==generation)return;
    let truth;
    const scores={},hit=[43,211,118],extra=[255,79,29],miss=[48,125,255];
@@ -70,11 +84,12 @@
     keys.forEach((k,i)=>{
      const c=$('ga'+k);c.width=w;c.height=h;const ctx=c.getContext('2d');
      ctx.drawImage(base,0,0);ctx.globalAlpha=+$('gaOpacity').value/100;ctx.drawImage(overlays[i],0,0);
-     $('gaTitle'+k).textContent=labels[k]+(r[k]==null?' · 路由错误':Array.isArray(r[k])?' · '+r[k].length+' 框':scores[k]||'');
+     const v=layer(k);
+     $('gaTitle'+k).textContent=labels[k]+(v==null?' · 路由错误':Array.isArray(v)?' · '+v.length+' 框':scores[k]||'');
     });
    }
    $('gaOpacity').oninput=paint;paint();
  }
- $('gaSample').onchange=show;$('gaDate').onchange=show;$('gaMode').onchange=show;$('gaBands').onchange=show;show();
+ $('gaSample').onchange=show;$('gaDate').onchange=show;$('gaMode').onchange=show;$('gaBands').onchange=show;$('gaGroup').onchange=show;show();
 })();
 </script>

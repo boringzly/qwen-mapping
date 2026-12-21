@@ -38,11 +38,11 @@ def masks(report,labels):
     return summary,groups,gold
 
 
-def paired_masks(data, labels, repeats=2000):
+def paired_masks(data, labels, repeats=2000, *, names=NAMES, contrasts=CONTRASTS):
     """Use a shared draw over source groups, preserving all prompt/label correlations."""
-    ids=sorted(data["prior"])
-    require(all(sorted(data[n])==ids for n in NAMES), "Unmatched spatial groups")
-    cube=np.array([[[data[n][g].get(label,[0]*len(FIELDS)) for label in labels] for n in NAMES] for g in ids],
+    ids=sorted(data[names[0]])
+    require(all(sorted(data[n])==ids for n in names), "Unmatched spatial groups")
+    cube=np.array([[[data[n][g].get(label,[0]*len(FIELDS)) for label in labels] for n in names] for g in ids],
                   dtype=np.float64)
     rng=np.random.default_rng(42)
     total=len(ids)
@@ -58,11 +58,11 @@ def paired_masks(data, labels, repeats=2000):
     recall=g_hit/np.maximum(1,g)
     edge=2*precision*recall/np.maximum(1e-12,precision+recall)
     output={}
-    for a,b in CONTRASTS:
+    for a,b in contrasts:
         row={}
         for key,field in (("macro",iou),("edge",edge)):
             means=field.mean(axis=-1)
-            delta=100*(means[:,NAMES.index(b)]-means[:,NAMES.index(a)])
+            delta=100*(means[:,names.index(b)]-means[:,names.index(a)])
             resampled=delta[1+total:][valid[1+total:]]
             row[key]=[float(v) for v in (delta[0], *np.percentile(resampled,[2.5,97.5]))]
             if total<=10:
