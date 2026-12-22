@@ -1,8 +1,14 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 21 日。先读[周末实测](WEEKEND_RESULTS.md)、[卫星和航空三组结果](EXTENSION_RESULTS.md)、[看板](RESULTS.md)与[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 22 日。先读[本轮局部监督对照](COVERAGE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+12 月 22 日 14:27 启动 coverage-v1。两条 160 步短测已验完。GPU 0 为 control，GPU 1 为 local，正式训练均从周末 joint4 独立起步。每组 2,742 步后依次做分割、变化和旧任务评测。已检查两组通过 250 步并保存检查点。请查 `logs/coverage-lane0.log`、`logs/coverage-lane1.log`、`logs/coverage-v1-watch.log`，以及 `work/runs/coverage-v1/summary.json` 的 done、rows、hard 和 delta。不要根据旧实验的截止状态判断本轮进度。
+
+新增风机批次因原图带框已整批排除出本轮训练清单。历史权重可能受影响。保留上轮暂停标记和原默认权重。原工作区执行 `& .\scripts\Sync-Dashboard.ps1 -ThroughCoverage` 可单次刷新[本机看板](http://127.0.0.1:17869/#coverage)。如需重新汇总，使用 `scripts.coverage_report`。正式评测全部结束后，核验聚合结果再同步到 Git。私有图库与逐条记录不能提交。
+
+## 12 月 21 日的边界与小变化实验
 
 **已结束，等待下一步安排。** 12 月 21 日北京时间 15:25:21、15:33:52 两条截止队列相继结束，两张卡均已释放。结果见[经核验的实验记录](REFINE_RESULTS.md)和[离线指标看板](4B-refine.html)。两份原权重、4 份正式增量、8 份短测增量均已核验。服务器 `work/runs/refine-v1/<组名>/final` 保存本次权重。正式比较看 control 和 refined，loss 与 sides 仅有短测。全部正式结果中，joint4-control 的整体变化 IoU 最高，small4-control 的小变化 IoU 最高，small4-refined 完全漏检最少。保留原默认权重。
 

@@ -47,7 +47,7 @@ def panel():
     return stream(),hashlib.sha256(json.dumps(ids).encode()).hexdigest()
 
 
-def measure(name,folder,sha):
+def measure(name,folder,sha, *, results_root=ROOT):
     require(checksum(folder/"final/rs.safetensors")==sha,"Weight drift")
     samples,manifest = panel()
     device = torch.device("cuda")
@@ -66,7 +66,7 @@ def measure(name,folder,sha):
                   precision=t/max(1,t+f),recall=t/(t+n),miss=sum(not r["tp"] for r in small),
                   tiny_miss=sum(not r["tp"] for r in tiny),empty=cd["empty_false_pixel_rate"],
                   routed=seg["routed"]+cd["routed"])
-    path = ROOT/(name+".panel.json")
+    path = results_root/(name+".panel.json")
     atomic(path,json.dumps(record,allow_nan=False))
     atomic(path.with_suffix(".sha256"),checksum(path))
     print(name,record,flush=True)

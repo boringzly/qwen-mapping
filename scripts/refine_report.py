@@ -23,27 +23,29 @@ FIELDS = ("cd","small","small_precision","small_recall","small_miss","tiny","tin
 ARMS_ORDER = ("control","loss","refined")
 
 
-def progress(name,total):
+def progress(name,total,*,root=None):
+    root = ROOT if root is None else root
     step = 0
-    state = ROOT/(name+".state")
-    log = ROOT/name/"logging.jsonl"
+    state = root/(name+".state")
+    log = root/name/"logging.jsonl"
     status = state.read_text().strip() if state.exists() else "queued"
     if log.exists():
         for line in reversed(log.read_text().splitlines()):
             if "global_step/max_steps" in line and line.endswith("}"):
                 step = int(json.loads(line)["global_step/max_steps"].split("/")[0])
                 break
-    if (ROOT/(name+".train.done")).exists():
+    if (root/(name+".train.done")).exists():
         step = total
         if status=="train":
             status = "trained"
     return dict(state=status,step=step,total=total)
 
 
-def panel_result(name,row):
-    if not (ROOT/(name+".panel.done")).exists():
+def panel_result(name,row,*,root=None):
+    root = ROOT if root is None else root
+    if not (root/(name+".panel.done")).exists():
         return
-    path = ROOT/(name+".panel.json")
+    path = root/(name+".panel.json")
     require(checksum(path)==path.with_suffix(".sha256").read_text(),"Panel changed")
     r = parse(path)
     require(r["sha256"]==row["sha256"] and r["panel"]==PANEL,"Unmatched panel")
@@ -133,13 +135,14 @@ def review_budget(counts,pos,area,budgets=(5000,8000,10000)):
     return available,summary
 
 
-def comparisons(rows,cache):
+def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.json"):
     """Pair all available evaluated models by ground truth. Rebuild when a new model is ready."""
+    root = ROOT if root is None else root
     names = [k for k,r in rows.items() if "cd" in r]
-    key = tuple((k,rows[k]["sha256"]) for k in names)
+    key = (root,filename,tuple(contrasts),tuple((k,rows[k]["sha256"]) for k in names))
     if key in cache:
         return cache[key]
-    folders = {k:(PREVIOUS if k in PARENTS else ROOT)/k for k in names}
+    folders = {k:(PREVIOUS if k in PARENTS else root)/k for k in names}
     counts,pos,area = load_cases(names,folders=folders)
     hit,fp,fn = counts.transpose(2,0,1)
     small = (pos>0)&(100*pos<=area)
@@ -155,7 +158,7 @@ def comparisons(rows,cache):
         out[k] = review_counts(levels,fp[empty,i],area[empty],i)
         out[k]["nonempty"],out[k]["budget"] = review_budget(counts[:,i],pos,area)
         require(out[k]["overlap"][0]+rows[k]["small_miss"]==int(small.sum()),"Inconsistent hit count")
-    pairs = []
+    pairs = [(a,b) for a,b in contrasts if a in names and b in names]
     for parent in PARENTS:
         control,loss,refined = [parent+"-"+arm for arm in ARMS_ORDER]
         pairs.extend((a,b) for a,b in [(parent,control),(parent,loss),(parent,refined),
@@ -175,18 +178,18 @@ def comparisons(rows,cache):
         require(abs(r["small"][0]-100*(rows[b]["small"]-rows[a]["small"]))<1e-8,
                 "Paired estimates disagree")
     models = [k for k in names if k not in PARENTS]
-    digest = gallery(rows,names,counts,root=ROOT,models=models,filename="private-refine.json") if models else None
+    digest = gallery(rows,names,counts,root=root,models=models,filename=filename) if models else None
     cache[key] = dict(detail=out,delta=delta,gallery=digest)
     return cache[key]
 
 
-def markdown(data):
+def markdown(data, *, title="4B 分割边界和小变化对照"):
     rows = {k:v for k,v in data["rows"].items() if v["state"] in ("parent","complete")}
-    blocks = ["# 4B 分割边界和小变化对照","## 160 步独立短测",
+    blocks = ["# "+title,"## 160 步独立短测",
               table(["模型","新卫星 IoU","边界 F1","小变化 IoU","精确率","召回率","零命中 / 224",
                      "极小零命中 / 96","空图面积","正确路由 / 584"],
                     [[k,*[r[f] for f in COLUMNS]] for k,r in data["short"].items() if "small" in r])]
-    if data["done"] or (data["finished"] and data.get("cutoff")):
+    if data["done"] or (data.get("finished") and data.get("cutoff")):
         blocks += ["## 正式验证",
             table(["模型","新卫星 IoU","边界 F1","原卫星 IoU","边界 F1","航空 IoU","边界 F1","旧检测 F1"],
                   [[k,*[r[g][f] for g in ("satellite","broad","aerial") for f in ("macro","edge")],r["det"]]

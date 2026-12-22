@@ -1,7 +1,9 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
-param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend, [switch]$ThroughRefine)
+param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend,
+      [switch]$ThroughRefine, [switch]$ThroughCoverage)
 $ErrorActionPreference = 'Stop'
+if ($ThroughCoverage) {$ThroughRefine=$true}
 if ($ThroughRefine) {$ThroughWeekend=$true}
 if ($ThroughWeekend) {$ThroughExtension=$true}
 if ($ThroughExtension) {$ThroughMasks=$true}
@@ -12,7 +14,7 @@ $dir = Join-Path $project 'runs/dashboard'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
-$end = [datetime]::UtcNow.AddHours($(if ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
+$end = [datetime]::UtcNow.AddHours($(if ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
 # Bound stalled network transfers only in the dedicated -File watcher process.
 # Terminate the transfer, leaving Connect-Project's cleanup and the retry loop intact.
 $cli=[Environment]::GetCommandLineArgs()
@@ -45,6 +47,7 @@ do {
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
         $extensionReady=$page.Contains('"extension": {"done": true')
+        $coverageReady=$page -match '"coverage":\s*\{"done":\s*true'
         $refineReady=($page -match '"refine":\s*\{"done":\s*true') -or
             ($page -match '"refine":\s*\{"done":\s*false,\s*"finished":\s*true,\s*"cutoff":\s*true')
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
@@ -184,27 +187,34 @@ do {
                         if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
                             $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
                     }
-                    $digest=$summary.refine.gallery
-                    if ($digest -match '^[a-f0-9]{64}$') {
-                        $rfPath=Join-Path $dir 'private-refine.json'
-                        if ($ThroughRefine -and (-not (Test-Path -LiteralPath $rfPath) -or
+                    foreach ($study in @('refine','coverage')) {
+                        $report=$summary[$study]
+                        $digest=$report.gallery
+                        if ($digest -notmatch '^[a-f0-9]{64}$') {continue}
+                        $isNew=$study -eq 'coverage'
+                        $download=if ($isNew) {$ThroughCoverage} else {$ThroughRefine}
+                        $parents=if ($isNew) {1} else {2}
+                        $allowed=if ($isNew) {'^(control|local)$'} else {'^(joint4|small4)-(refined|control|loss|sides)$'}
+                        $rfPath=Join-Path $dir "private-$study.json"
+                        if ($download -and (-not (Test-Path -LiteralPath $rfPath) -or
                                 (Get-FileHash -LiteralPath $rfPath).Hash -ne $digest)) {
-                            $transfer=Join-Path $dir "refine-$PID.tmp"
-                            & $connect -Download 'work/runs/refine-v1/private-refine.json' -Destination $transfer
-                            if ((Get-FileHash -LiteralPath $transfer).Hash -ne $digest) {throw 'Refinement transfer failed'}
+                            $transfer=Join-Path $dir "$study-$PID.tmp"
+                            & $connect -Download "work/runs/$study-v1/private-$study.json" -Destination $transfer
+                            if ((Get-FileHash -LiteralPath $transfer).Hash -ne $digest) {throw "$study transfer failed"}
                             [IO.File]::Move($transfer,$rfPath,$true)
                         }
                         if ((Test-Path -LiteralPath $rfPath) -and (Get-FileHash -LiteralPath $rfPath).Hash -eq $digest) {
                             $rf=[IO.File]::ReadAllText($rfPath)|ConvertFrom-Json -AsHashtable
-                            if ($rf.base -ne $week.base -or $rf.predictions.Count -ne ($summary.refine.detail.Count-2)) {
-                                throw 'Different refinement examples'
+                            if ($rf.base -ne $week.base -or $rf.predictions.Count -ne ($report.detail.Count-$parents)) {
+                                throw "Different $study examples"
                             }
                             foreach ($key in $rf.predictions.Keys) {
-                                if ($key -notmatch '^(joint4|small4)-(refined|control|loss|sides)$' -or
-                                    $rf.models[$key] -ne $summary.refine.rows[$key].sha256 -or
-                                    $rf.predictions[$key].Count -ne $ext.items.Count) {throw 'Different refinement model'}
-                                $week.predictions[$key]=$rf.predictions[$key]
-                                $week.models[$key]=$rf.models[$key]
+                                if ($key -cnotmatch $allowed -or -not $report.detail.Contains($key) -or
+                                    -not $rf.models[$key] -or $rf.models[$key] -ne $report.rows[$key].sha256 -or
+                                    $rf.predictions[$key].Count -ne $ext.items.Count) {throw "Different $study model"}
+                                $id=if ($isNew) {"coverage-$key"} else {$key}
+                                $week.predictions[$id]=$rf.predictions[$key]
+                                $week.models[$id]=$rf.models[$key]
                             }
                             $weekJson=$week|ConvertTo-Json -Depth 12 -Compress
                         }
@@ -219,7 +229,8 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
+        if ((-not $ThroughCoverage -or $coverageReady) -and
+            (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
             (-not $ThroughExtension -or $extensionReady) -and
             $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
               ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}

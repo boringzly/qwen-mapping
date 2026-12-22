@@ -5,7 +5,8 @@ import torch
 from torch.nn import functional as F
 
 MASK_FLAGS = ("land_d4", "date_jitter")
-MASK_WEIGHTS = ("land_exclusion", "land_contour", "land_sides", "change_tversky", "change_rescue", "change_guard")
+MASK_WEIGHTS = ("land_exclusion", "land_contour", "land_sides", "change_tversky", "change_rescue",
+                "change_guard", "tile_overlap")
 
 
 def transform(x, code):
@@ -110,6 +111,29 @@ def local_change(logits, target, rescue, guard):
     return rescue*small*positive + guard*F.softplus(hard).mean()
 
 
+def tile_overlap(logits, target, side=32):
+    """Per positive window Tversky error plus mean response on hard background windows.
+
+    One query per call. Sum *pixel* intersections before pooling to prevent a
+    displaced prediction with the correct area from satisfying the objective.
+    """
+    p = resize(logits, target).sigmoid()
+    gold, background = (target > 0).float(), (target == 0).float()
+    cells = F.avg_pool2d(torch.cat((p*gold, p*background, gold, background), dim=1),
+                         side, stride=side, ceil_mode=True, divisor_override=1)
+    hit, extra, area, negatives = cells.chunk(4, dim=1)
+    positive = area > 0
+    error = .6*extra + .4*(area-hit)
+    local = (error/(hit+error+1.) * positive).sum()/positive.sum().clamp_min(1)
+    # Zero-fill the fixed budget when there are fewer eligible windows. Exclude
+    # partial background slivers at NoData borders from hard negative selection.
+    valid_bg = (~positive) & (negatives >= side*side/2)
+    response = (extra/negatives.clamp_min(1)).masked_fill(~valid_bg, 0.)
+    k = max(1, response.numel()//20)
+    hard = response.flatten().topk(k, sorted=False).values.mean()
+    return local + .5*hard
+
+
 def extra_loss(pred, sample, settings):
     loss = 0.
     if sample["task"] == "change" and settings.get("change_tversky"):
@@ -131,4 +155,10 @@ def extra_loss(pred, sample, settings):
                 loss = loss + settings["land_sides"]*land_sides(b,tb)
             if settings.get("land_exclusion"):
                 loss = loss + settings["land_exclusion"]*exclusion(a,b,ta,tb)
+    weight = settings.get("tile_overlap", 0.)
+    land = sample["task"] == "segment" and sample["source"] == "land-cover-v2"
+    if weight and (land or sample["task"] == "change"):
+        loss = loss + weight*tile_overlap(pred["output"], sample["target"])
+        if land and "paired" in pred:
+            loss = loss + weight*tile_overlap(pred["paired"]["output"], sample["paired_target"])
     return loss

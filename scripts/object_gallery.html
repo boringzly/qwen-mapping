@@ -11,6 +11,7 @@
 <p class="small" id="gaNirInfo" hidden>每类按验证清单取第一张有目标和第一张空标注图。数字 42 和 77 是训练种子。底图始终显示 RGB，只有标为四波段的预测使用了近红外。</p>
 <label id="gaModes">掩膜显示<select id="gaMode"><option value="error">与标注对比</option><option value="raw">独立预测</option></select></label>
 <p class="small" id="gaLegend"></p>
+<p id="gaTurbine" hidden><strong>数据质量提醒</strong>　这批风机原图中发现了预先绘制的标注框，历史预测仅供排查。当前两组续训已隔离该批次。</p>
 <div class="flex"><b id="gaPrompt"></b><label>覆盖强度 <input type="range" id="gaOpacity" min="0" max="100" value="62"></label></div>
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr));gap:14px;margin-top:16px" id="gaGrid"></div>
 <p class="small">覆盖强度调为零可单看原图。单图 IoU 按前景交并比计算，双方均空时不计。标注外的预测需复核。专家判读仍在下方原判读区保存。</p>
@@ -29,6 +30,12 @@
  const week=JSON.parse($('gaWeek').textContent).predictions;
  const groups={long:['B','cd4','full4','joint4','small4'],recall:['B','tiny','hard','combo','photo2'],
    parcel:['B','parcel_ref','parcel'],air:['B','low','C'],old:['prior','A','B','C']};
+ const coverage=['coverage-control','coverage-local'].filter(k=>week[k]);
+ if(coverage.length){
+   groups.coverage=['joint4',...coverage];
+   labels['coverage-control']='续训对照';labels['coverage-local']='局部监督';
+   $('gaGroup').add(new Option('joint4 · 局部监督对照','coverage'));
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){
@@ -52,6 +59,7 @@
  let generation=0;
  async function show(){
    const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
+   $('gaTurbine').hidden=r.name!=='风机';
    $('gaSpectral').hidden=$('gaNirInfo').hidden=!('rgb' in r);
    $('gaExtensionInfo').hidden=!('prior' in r);
    const study='prior' in r && !!week.cd4;

@@ -89,6 +89,21 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="coverage" class="box" hidden>
+<div class="flex"><h2>4B · 局部监督能否改善分割和小变化判读</h2><span class="badge" id="cvStatus"></span></div>
+<p class="small">从 joint4 分别续训一轮。两组使用相同的 14,500 条指令，实验组额外计算 32 × 32 像素小块内的重叠误差，并抑制背景上的强响应。两组均使用纯 RGB 推理。</p>
+<div class="scroll" id="cvRows"></div>
+<div class="scroll" id="cvChange"></div>
+<p class="small">完整变化验证含 22,248 对影像，以建设用地变化为主。小变化占图幅不超过 1%，极小变化不超过 0.1%。完全漏检指预测与标注没有重合。空标注上的预测还需人工核实。</p>
+<div id="cvDiff" class="scroll"></div>
+<details id="cvHard" hidden open><summary>上轮六个版本都漏掉了哪些小变化</summary>
+<div class="scroll" id="cvLimits"></div><p class="small" id="cvHardNote"></p></details>
+<details id="cvClasses" hidden><summary>新卫星十类的分割与边界</summary><div class="scroll" id="cvByClass"></div></details>
+<details id="cvPilot" open><summary>160 步独立短测 · 584 条验证指令</summary>
+<div class="scroll" id="cvPanel"></div>
+<p class="small">卫星十类各 20 条，224 对小变化含 96 对极小变化，另有 160 对空标注。短测取自正式验证集，主要用于检查训练是否稳定。正式实验重新从 joint4 起训。</p></details>
+<p class="small" id="cvAudit"></p>
+</section>
 <section id="refine" class="box" hidden>
 <div class="flex"><h2>4B · 分割边界与小变化</h2><span class="badge" id="rfStatus"></span></div>
 <p class="small">正式实验从两个起点独立续训，使用同一批 14,600 条训练指令。比较直接续训与加强监督并加入掩膜细化的效果。下拉可按任务、类别和复核量查看结果。</p>
@@ -311,6 +326,45 @@ if(d.refine){
  const cells=(v,on)=>'<tr'+(on?' class="active"':'')+'>'+v.map(x=>'<td>'+(x??'—')+'</td>').join('')+'</tr>';
  const state=r=>r.state.startsWith('failed-')?'<span class="bad">异常 · '+esc(r.state.slice(7))+'</span>':stages[r.state]||'待核验';
  const steps=r=>r.total?r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>':'—';
+ if(d.coverage){
+   const c=d.coverage, models=Object.entries(c.rows), short=Object.entries(c.short);
+   const name=k=>({joint4:'joint4 起点',control:'续训对照',local:'局部监督'})[k.replace('pilot_','')];
+   $('coverage').hidden=false;
+   $('cvStatus').textContent=c.done?'正式验证完成':'已完成 '+models.filter(([,r])=>r.state==='complete').length+' / 2 组 · 刷新查看进度';
+   $('cvRows').innerHTML=table(['正式实验','状态','训练步数','新卫星 mIoU','边界 F1','原卫星 mIoU','边界 F1','航空 mIoU','边界 F1','检测 F1@50'],
+     models.map(([k,r])=>cells([name(k),state(r),steps(r),...['satellite','broad','aerial'].flatMap(t=>[pct(r[t]?.macro),pct(r[t]?.edge)]),pct(r.det)],busy(r))));
+   $('cvChange').innerHTML=table(['正式实验','变化 IoU','小变化 IoU','精确率','召回率','全漏 / 3964','极小 IoU','全漏 / 803','空图预测面积','空图预测 ≥1% / 12603'],
+     models.map(([k,r])=>cells([name(k),...[r.cd,r.small,r.small_precision,r.small_recall].map(pct),r.small_miss,pct(r.tiny),r.tiny_miss,pct(r.empty),c.detail[k]?.large_empty],busy(r))));
+   const pair=c.delta['local − control'];
+   if(c.hard){
+     $('cvHard').hidden=false;
+     const {silent,outside,mixed,tiny,empty}=c.hard;
+     const count=silent.n+outside.n+mixed.n;
+     const cell=q=>q?q.hit+' / '+q.quality:'—';
+     $('cvLimits').innerHTML=table(['上轮均未命中','图对数','对照 · 找回 / IoU ≥10%','局部监督 · 找回 / IoU ≥10%'],
+       [['全部未画出变化',silent],['全部画在标注外',outside],['部分未画，其余画在标注外',mixed]]
+       .map(([k,v])=>cells([k,v.n,cell(v.control),cell(v.local)])));
+     $('cvHardNote').textContent='上轮两个起点及四个续训版本共同漏检 '+count+' 对，其中极小变化 '+tiny.n+' 对。找回要求至少一个像素重合。另有 '+empty.n+
+       ' 对空标注图在六个版本中预测面积均达 1%。本轮仍达该比例的图对数为对照组 '+(empty.control?.remaining??'待验证')+'、局部监督组 '+(empty.local?.remaining??'待验证')+'。这些图对仅用于诊断，未加入训练。';
+   }
+   if(pair){
+     const ci=a=>a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']';
+     $('cvDiff').innerHTML=table(['配对差值','新卫星 mIoU','边界 F1','小变化 IoU','新增命中','失去命中'],
+       [cells(['局部监督 − 对照',ci(pair.macro),ci(pair.edge),ci(pair.small),pair.gained,pair.lost])])+
+       '<p class="small">前三项为百分点及 95% 区间。分割按 79 个空间组、变化按图对配对抽样 2,000 次。区间未反映多次训练的波动。</p>';
+   }
+   const hasSeg=models.some(([,r])=>r.total&&r.satellite);
+   $('cvClasses').hidden=!hasSeg;
+   $('cvPilot').open=!hasSeg;
+   $('cvByClass').innerHTML=table(['地类',...models.flatMap(([k])=>[name(k)+' IoU','边界 F1'])],
+     Object.keys(c.rows.joint4.satellite.classes).map(key=>cells([esc(key),...models.flatMap(([,r])=>{
+       const a=r.satellite?.classes[key];return [pct(a?.iou),pct(a?.edge)];
+     })])));
+   $('cvPanel').innerHTML=table(['短测','卫星 mIoU','边界 F1','小变化 IoU','精确率','召回率','全漏 / 224','极小全漏 / 96','空图预测面积','路由 / 584'],
+     short.map(([k,r])=>cells([name(k),...[r.macro,r.edge,r.small,r.precision,r.recall].map(pct),r.miss,r.tiny_miss,pct(r.empty),r.routed])));
+   const q=c.audit.screen.removed;
+   $('cvAudit').textContent='训练清单已隔离整批新增风机指令，共 '+q.images+' 条，其中 '+q.flagged+' 张影像检出疑似标注框。起点权重可能已接触过该批样本。';
+ }
  $('refine').hidden=false;
  const paused=all.filter(([,r])=>r.state==='paused').length;
  $('rfStatus').textContent='正式验证完成 '+all.filter(([,r])=>r.state==='complete').length+' / '+(all.filter(([,r])=>r.total).length-paused)+(paused?'　另有 '+paused+' 组暂缓':'');

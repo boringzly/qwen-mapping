@@ -55,6 +55,7 @@ def cli():
     t.add_argument("--change-tversky", type=float, default=0., help="Weight of the precision-oriented change objective")
     t.add_argument("--change-rescue", type=float, default=0., help="Encourage hits on small positive change pairs")
     t.add_argument("--change-guard", type=float, default=0., help="Suppress strong responses away from annotated change")
+    t.add_argument("--tile-overlap", type=float, default=0., help="Local overlap and hard background loss on land and change masks")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -119,7 +120,8 @@ def cli():
             p.error("Invalid warmup ratio, worker count or checkpoint interval")
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
-                a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard)):
+                a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard,
+                a.tile_overlap)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")
