@@ -90,13 +90,22 @@ details p{margin:.6em 0}
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
 <section id="zoom" class="box" hidden>
-<div class="flex"><h2>4B · 分割边界与小变化复验</h2><span class="badge" id="zmStatus"></span></div>
+<div class="flex" id="zoom-compare"><h2>4B · 分割边界与小变化复验</h2><span class="badge" id="zmStatus"></span></div>
 <p class="small" id="zmData"></p>
 <div class="flex"><b id="zmNow"></b><label>对照项目<select id="zmView">
-<option value="main">综合结果与进度</option><option value="change">小变化与空标注</option>
+<option value="main">综合结果与进度</option><option value="previous">与上轮比 · 大类、边界和小变化</option><option value="change">小变化与空标注</option>
 <option value="hard">上轮共同漏检</option><option value="paired">同图差值与区间</option>
 <option value="classes">卫星十类边界 F1</option><option value="iou">卫星十类 IoU</option>
 </select></label></div>
+<div id="zmCompareTools" hidden>
+<div class="flex"><label>参照模型<select id="zmReference"></select></label>
+<label>分割口径<select id="zmDomain">
+<option value="satellite">新卫星 · 10 类</option><option value="focus">新卫星 · 重点 7 类</option>
+<option value="broad">原卫星 · 10 类</option><option value="oldFocus">原卫星 · 重点 7 类</option>
+<option value="aerial">航空 · 7 类</option>
+</select></label></div>
+<p class="small" id="zmCompareLegend"></p>
+</div>
 <div class="scroll" id="zmRows"></div>
 <p class="small" id="zmNote"></p>
 <div id="decoder" hidden style="border-top:1px solid var(--line);margin-top:20px;padding-top:16px">
@@ -367,13 +376,45 @@ if(d.refine){
    $('zmStatus').textContent='正式验证完成 '+rows.filter(([,r])=>r.state==='complete').length+' / '+rows.length;
    $('zmNow').textContent=z.done?'所有阶段已核验':current.map(([k,r])=>titles[k]+' · '+(stages[r.state]||'请检查')).join('　');
    $('zmData').textContent=(z.ready?'两批共 6,600 对变化影像已核验。':'新样本核验中。')+'每组独立训练 2,742 步。表中空白项等待验证，刷新页面可查看进度。';
+   const focusLabels=['耕地','林地','水域','草地','居民地','道路','大棚'];
+   $('zmReference').add(new Option(titles.base+' · local','base'));
+   for(const [k,r] of rows)if(r.satellite)$('zmReference').add(new Option(titles[k],k));
    function showZoom(){
      const view=$('zmView').value, base=d.coverage.rows.local;
      const ref={...base,state:'parent',total:0};
      const list=[['base',ref],...rows];
      const q=k=>k==='base'?d.coverage.detail.local:z.detail[k];
      let html,note;
-     if(view==='main'){
+     $('zmCompareTools').hidden=view!=='previous';
+     if(view==='previous'){
+       const domain=$('zmDomain').value, selected=$('zmReference').value;
+       const focus=domain==='focus'||domain==='oldFocus';
+       const field=focus?(domain==='focus'?'satellite':'broad'):domain;
+       const score=(r,key)=>{
+         const s=r[field];
+         if(!focus||!s)return s?.[key];
+         const values=focusLabels.map(c=>s.classes[c]?.[key==='macro'?'iou':'edge']);
+         return values.every(Number.isFinite)?values.reduce((a,b)=>a+b,0)/values.length:null;
+       };
+       const metrics=(k,r)=>[score(r,'macro'),score(r,'edge'),r.small,r.small_miss,r.tiny_miss,q(k)?.any_empty,r.empty];
+       const compare=list.find(([k])=>k===selected);
+       const refValues=metrics(...compare);
+       function value(v,i,reference){
+         if(!Number.isFinite(v))return '—';
+         const count=i>=3&&i<=5;
+         const actual=count?v.toLocaleString('en-US'):pct(v);
+         if(reference||!Number.isFinite(refValues[i]))return actual;
+         const diff=+(count?v-refValues[i]:(v-refValues[i])*100).toFixed(count?0:3);
+         const sign=diff>0?'+':'', color=!diff||i>=5?'#476073':(count?diff<0:diff>0)?'#086c59':'#a03f1a';
+         return actual+'<br><small style="color:'+color+'">'+sign+diff.toFixed(count?0:3)+'</small>';
+       }
+       const shown=[compare,...list.filter(([k,r])=>k!==selected&&(r.satellite||Number.isFinite(r.small)))];
+       html=table(['模型','分割 mIoU ↑','边界 F1 ↑','小变化 IoU ↑','全漏 / 3964 ↓','极小全漏 / 803 ↓','空图有提示','空图预测面积'],
+         shown.map(([k,r])=>cells([titles[k],...metrics(k,r).map((v,i)=>value(v,i,k===selected))],k===selected)));
+       $('zmCompareLegend').textContent='首行为参照。上行是实测值，下行是相对参照的差值，百分比指标用百分点，计数用图对数。只显示已有评测的模型。'+
+         (focus?'重点七类按'+focusLabels.join('、')+'等权计算。':'各地类等权计算。');
+       note='变化统计固定使用 22,248 对验证影像，极小变化包含在小变化内。空标注提示需人工复核。横线表示评测尚未完成。更换随机种子后，差值也包含训练波动。';
+     }else if(view==='main'){
        html=table(['模型','状态','训练步数','卫星 mIoU','边界 F1','航空 mIoU','变化 IoU','小变化 IoU','全漏 / 3964','检测 F1@50'],
          list.map(([k,r])=>cells([titles[k],state(r),steps(r),...[r.satellite?.macro,r.satellite?.edge,r.aerial?.macro,r.cd,r.small].map(pct),r.small_miss,pct(r.det)],busy(r))));
        note='卫星十类各 100 条验证指令，边界容差为原图 2 像素。变化验证 22,248 对，以建设用地变化为主。';
@@ -404,14 +445,26 @@ if(d.refine){
      $('zmNote').textContent=note;
    }
    $('zmView').onchange=showZoom;
+   $('zmReference').onchange=$('zmDomain').onchange=showZoom;
+   function openComparison(){
+     if(location.hash==='#zoom-compare'){
+       $('zmView').value='previous';
+       $('zmReference').value='base';
+       showZoom();
+     }
+   }
+   window.addEventListener('hashchange',openComparison);
    showZoom();
+   openComparison();
    if(z.decoder){
      const dc=z.decoder;
      $('decoder').hidden=false;
      const nav=document.querySelector('header nav');
-     if(nav)for(const [id,label] of [['decoder','错分与漏检分析'],['zoom','训练进度']]){
+     if(nav)for(const [id,label] of [['decoder','错分与漏检分析'],['zoom-compare','与上轮比'],['zoom','训练进度']]){
        const link=document.createElement('a');
        link.href='#'+id;link.textContent=label;link.style.color='#a0ead7';
+       if(id==='zoom-compare')link.onclick=()=>{ $('zmView').value='previous';$('zmReference').value='base';showZoom(); };
+       if(id==='zoom')link.onclick=()=>{ $('zmView').value='main';showZoom(); };
        nav.prepend(link);
      }
      $('dcError').hidden=!dc.errors.length;
