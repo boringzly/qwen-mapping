@@ -99,6 +99,22 @@ details p{margin:.6em 0}
 </select></label></div>
 <div class="scroll" id="zmRows"></div>
 <p class="small" id="zmNote"></p>
+<div id="decoder" hidden style="border-top:1px solid var(--line);margin-top:20px;padding-top:16px">
+<div class="flex"><h2>相同权重下的掩膜对照</h2>
+<label>模型<select id="dcRun"></select></label></div>
+<div class="flex"><label>分析项目<select id="dcView">
+<option value="area">过滤小面积提示的代价</option>
+<option value="shapes">共同漏检与图斑形状</option>
+<option value="segment">原图引导与边界</option>
+<option value="zones">各地类错分位置</option>
+<option value="change">置信度与小变化</option>
+<option value="components">逐图斑覆盖率</option>
+</select></label><b id="dcTitle"></b></div>
+<p class="small" id="dcDetails"></p>
+<div class="scroll" id="dcTable"></div>
+<p id="dcNote" class="small"></p>
+<p id="dcError" class="bad" hidden>部分辅助指标未通过核验，已保留原始评测。</p>
+</div>
 <details><summary>怎样读这 12 组对照</summary>
 <p class="small">前两组从 joint4 出发，用种子 77 复验上轮局部监督。其余组均从上轮局部监督权重继续训练。每组 14,500 条指令，分割与检测不换样，变化主库按尺寸、正负和面积分档等量换样。A、B 两批互不重复，各 3,300 对。</p>
 <p class="small">局部放大在训练时抽取约三分之一的指定任务样本，分割优先选择地类边界，变化优先选择有变化的位置，空标注随机取窗。约束空图只对空标注图中得分最高的 0.1% 像素追加惩罚。正式评测始终使用完整输入，掩膜阈值 0.5，检测框阈值 0.3。</p>
@@ -389,6 +405,98 @@ if(d.refine){
    }
    $('zmView').onchange=showZoom;
    showZoom();
+   if(z.decoder){
+     const dc=z.decoder;
+     $('decoder').hidden=false;
+     $('dcError').hidden=!dc.errors.length;
+     const named={base:'原始掩膜',box:'两次均值滤波',guided:'亮度引导滤波',low:'阈值 0.35',high:'阈值 0.65',trim:'去掉孤立弱响应',grow:'保留相邻弱响应'};
+     const ci=a=>a?a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']':'—';
+     function updateOptions(){
+       const view=$('dcView').value,select=$('dcRun'),old=select.value;
+       select.replaceChildren();
+       select.parentElement.hidden=view==='shapes';
+       if(view==='area'&&dc.previous){
+         select.add(new Option('上轮 · 局部监督','previousLocal'));
+         select.add(new Option('上轮 · 续训对照','previousControl'));
+       }
+       for(const [key,v] of Object.entries(dc.runs)){
+         if(view==='zones'?v.segment?.zones:v[view==='segment'?'segment':'change'])select.add(new Option(titles[key],key));
+       }
+       if(view==='zones'&&dc.examples)select.add(new Option('上轮 · 图库 4 例','examples'));
+       if(['segment','change'].includes(view)&&dc.pilot)select.add(new Option('CPU 小样本检查','pilot'));
+       if([...select.options].some(o=>o.value===old))select.value=old;
+       select.disabled=!select.options.length;
+       drawDecoder();
+     }
+     function drawDecoder(){
+       const v=$('dcView').value,k=$('dcRun').value,p=k==='pilot';
+       const source=p?dc.pilot:dc.runs[k];
+       $('dcTitle').textContent=p?'仅检查流程，不能与完整验证混用':k?'验证数据 · 原始评测保持不变':'等待同图评测';
+       let info='',note='',html='';
+       if(v==='shapes'){
+         $('dcTitle').textContent='上轮六个版本 · 3,964 对小变化';
+         info='按八邻域划分标注图斑。各行单独分组，可以重叠。共同漏检要求六个版本都没命中任何标注像素。';
+         const labels={thin:'放不下 5 × 5 方块',fragment:'最大图斑不超过一半',multiple:'至少三个图斑',border:'标注接触图边',thin_or_fragment:'第一或第二种情况'};
+         if(dc.shapes)html=table(['分组条件','符合条件','其中共同漏检','漏检率','其余图对漏检率','匹配后 · 符合','匹配后 · 其余'],
+           Object.entries(dc.shapes).map(([key,r])=>{
+             const ok=r.adjusted?.weight>=30;
+             return cells([labels[key],r.left.n,r.left.miss,pct(r.left.miss/r.left.n),pct(r.right.miss/r.right.n),ok?pct(r.adjusted.left):'样本不足',ok?pct(r.adjusted.right):'样本不足']);
+           }));
+         note='同尺寸图幅按标注面积分档，按每档较少一方的样本量加权。命中任一处就算找到该图对，含多个图斑的图对有更多命中机会。请结合逐图斑覆盖率判断。';
+       }else if(v==='zones'){
+         const example=k==='examples', zones=example?dc.examples:source?.segment?.zones;
+         if(example)$('dcTitle').textContent='每类仅展示一个正样本，不能代表整类精度';
+         info='按原始掩膜的错分像素统计。边界附近、远处漏分、远处多分、空标注多分四列合计 100%。内部召回率只看远离边界的标注前景。';
+         if(zones)html=table(['地类','IoU','边界附近','远处漏分','远处多分','空标注多分','内部召回率'],
+           Object.entries(zones).map(([label,z])=>cells([esc(label),pct(z.tp/(z.tp+z.errors)),
+             ...['near','miss','extra','absent'].map(t=>z.errors?pct(z[t]/z.errors):'—'),
+             z.interior?pct(1-z.miss/z.interior):'—'])));
+         note=(example?'下方掩膜对照中的 4 张原图，均有目标。':'新卫星十类各 100 条，其中 20 条为空标注。')+
+             '仅统计有效区。标注边界两侧像素向外各扩 2 像素，图边和无效区不算边界。错误位置不能直接说明成因。';
+       }else if(v==='components'){
+         info='3,964 对小变化中共 9,383 个标注图斑。每格显示命中率和覆盖至少一半的比例。只衡量对标注的覆盖，多画区域另看小变化 IoU。';
+         const keys=['1-16','17-64','65-256','257+'];
+         if(source?.change){
+           const rows=source.change.rows;
+           html=table(['方法',...keys.map(k=>k+' 像素 · '+rows.base.components[k].n+' 个')],
+             Object.entries(rows).map(([key,r])=>cells([named[key],...keys.map(k=>{
+               const a=r.components[k];return pct(a.hit/a.n)+' / '+pct(a.half/a.n);
+             })],key==='base')));
+         }
+         note='按标注图斑等权统计，允许同一片预测覆盖多个标注图斑。不能据此推断实例分离能力。';
+       }else if(v==='area'){
+         const rows=k==='previousLocal'?dc.previous.local:k==='previousControl'?dc.previous.control:source?.change?.area_sweep;
+         info='对每一对影像，将预测变化的总像素数除以图幅像素数。低于门槛时忽略整对提示，保留的掩膜不变。';
+         if(rows){
+           html=table(['提示面积下限','需查看的图对','其中空标注','少报空图','小变化命中','少命中小变化','极小命中','小变化 IoU ≥10%','小变化 IoU'],
+             rows.map(r=>cells([r.ppm?(r.ppm/10000).toFixed(3)+'%':'全部保留',r.alerts,r.empty,rows[0].empty-r.empty,r.hit,rows[0].hit-r.hit,r.tiny,r.quality,pct(r.small)],r.ppm===0)));
+           const r=rows.find(t=>t.ppm===100);
+           note='门槛设为 0.01% 时，空标注提示减少 '+(rows[0].empty-r.empty)+' 对，同时会丢掉 '+(rows[0].hit-r.hit)+' 对已命中的小变化，其中 '+(rows[0].tiny-r.tiny)+' 对是极小变化。空标注仍需判读。';
+         }
+       }else if(v==='segment'){
+         info='用同一份模型输出对比两次 7 × 7 均值滤波和原图亮度引导滤波。分割阈值均为 0.5。';
+         if(source?.segment){
+           const {rows,delta}=source.segment;
+           html=table(['处理方式','十类 mIoU','边界 F1','相对原始 mIoU 差值','相对原始边界 F1 差值'],
+             Object.entries(rows).map(([key,r])=>cells([named[key],pct(r.macro),pct(r.edge),ci(delta[key+' − base']?.macro),ci(delta[key+' − base']?.edge)],key==='base')));
+           note=p?'十类各 4 条。小样本不计算区间。':'新卫星 1,000 条。差值为百分点，方括号为按 79 个空间组配对抽样 2,000 次的 95% 区间。亮度引导相对普通平滑的边界 F1 差值为 '+ci(delta['guided − box']?.edge)+'。';
+         }
+       }else{
+         info='原始阈值为 0.5。以 0.65 为高置信度门槛，在 5 × 5 邻域内比较去掉无高分邻居的响应、补入邻近的 0.35 以上弱响应两种办法。';
+         if(source?.change){
+           html=table(['处理方式','小变化 IoU','小变化完全漏检','新增命中','失去命中','达到 10% IoU','空图有提示','空图面积','小变化 IoU 差值'],
+             Object.entries(source.change.rows).map(([key,r])=>cells([named[key],pct(r.small),r.missed,r.recovered,r.lost,r.reached,r.empty,pct(r.area),key==='base'?'—':ci(r.delta)],key==='base')));
+           note=p?'24 对小变化、12 对空标注。小样本不计算区间。':'22,248 对变化验证。命中统计限于 3,964 对小变化，差值为相对原始掩膜的百分点及按图对配对抽样的 95% 区间。';
+         }
+       }
+       $('dcDetails').textContent=info;
+       $('dcTable').innerHTML=html||'本项将在同一批影像完成评测并核验后显示。';
+       $('dcNote').textContent=note;
+     }
+     $('dcView').onchange=updateOptions;
+     $('dcRun').onchange=drawDecoder;
+     updateOptions();
+   }
  }
  if(d.coverage){
    const c=d.coverage, models=Object.entries(c.rows), short=Object.entries(c.short);

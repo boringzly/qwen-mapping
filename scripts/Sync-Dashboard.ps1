@@ -226,6 +226,28 @@ do {
                     }
                 }
             }
+            $decoderJson='{"items":[]}'
+            if ($page.Contains('"decoder":') -and $summary.coverage.done) {
+                $dcPath=Join-Path $dir 'private-decoder.json'
+                if ($ThroughZoom -and -not (Test-Path -LiteralPath $dcPath)) {
+                    $source='work/runs/zoom-v1/private-decoder.json'
+                    $expected=(& $connect -Command "if test -s $source; then sha256sum $source; else echo pending; fi").Split(' ')[0]
+                    if ($expected -match '^[a-f0-9]{64}$') {
+                        $transfer=Join-Path $dir "decoder-$PID.tmp"
+                        & $connect -Download $source -Destination $transfer
+                        if ((Get-FileHash -LiteralPath $transfer).Hash -ne $expected) {throw 'Decoder transfer failed'}
+                        [IO.File]::Move($transfer,$dcPath,$true)
+                    }
+                }
+                if (Test-Path -LiteralPath $dcPath) {
+                    $raw=[IO.File]::ReadAllText($dcPath)
+                    $dc=$raw | ConvertFrom-Json -AsHashtable
+                    if ($dc.items.Count -ne 8 -or $dc.sha -ne $summary.coverage.rows.local.sha256 -or
+                        $dc.version -ne $summary.zoom.decoder.version) {throw 'Decoder gallery mismatch'}
+                    $decoderJson=$raw
+                }
+            }
+            $template=$template.Replace('__DECODERS__', $decoderJson.Replace('<','\u003c'))
             $template=$template.Replace('__WEEKEND__', $weekJson.Replace('<','\u003c'))
             $template=$template.Replace('__EXTENSION__', $extJson.Replace('<','\u003c'))
             $page=$page.Replace('<!--PRIVATE_LINK-->','<a style="color:#a0ead7" href="#ten-gallery">掩膜对照</a>')

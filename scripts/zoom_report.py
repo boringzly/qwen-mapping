@@ -7,6 +7,7 @@ import traceback
 
 from scripts.coverage_report import diagnose
 from scripts.dashboard import DEST, render
+from scripts.decoder_report import collect
 from scripts.night import atomic, parse, require
 from scripts.refine_report import comparisons, get_phase, markdown, progress
 from scripts.zoom import JOBS, PAIRS, PHASES, ROOT, SHA, STEPS, verified
@@ -45,7 +46,7 @@ def snapshot(cache, previous):
             "Historical strata drift")
     if done:
         require(paired["gallery"] and len(paired["delta"])==len(PAIRS),"Incomplete contrasts")
-    return dict(done=done,ready=ready,rows=rows,hard=hard,**paired)
+    return dict(done=done,ready=ready,rows=rows,hard=hard,decoder=collect(ROOT,rows,cache),**paired)
 
 
 def publish(cache):

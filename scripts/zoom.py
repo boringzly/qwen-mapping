@@ -108,9 +108,9 @@ def run(name, phase):
     require(parse(folder/"checked.json")==record,"Unverified checkpoint")
     if phase=="segment":
         from scripts.extension_eval import run as segment
-        segment(name,base=folder,results_root=ROOT,digest=record["sha256"])
+        segment(name,base=folder,results_root=ROOT,digest=record["sha256"],probe_masks=True)
     else:
-        evaluate(name,phase,root=ROOT,diagnostics=True)
+        evaluate(name,phase,root=ROOT,diagnostics=True,probe_masks=phase=="change")
 
 
 if __name__=="__main__":

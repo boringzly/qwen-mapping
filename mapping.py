@@ -82,12 +82,16 @@ def cli():
     start.add_argument("--init-from", type=Path, help="Warm start from an adapter, without optimizer state")
     e = commands.add_parser("evaluate")
     e.add_argument("--review-change", action="store_true", help="Save private per-pair counts for label review")
+    e.add_argument("--probe-masks", action="store_true",
+                   help="Also compare fixed mask decoders on the same predictions. Requires --review-change")
     e.add_argument("--spatial-diagnostics", action="store_true", help="Native segment boundary F1 and small-box recall")
     e.add_argument("--split", choices=["val", "test"], default="val")
     e.add_argument("--extra-thresholds", type=float, nargs="+", default=[],
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
+    r.add_argument("--compare-masks", action="store_true",
+                   help="Also write experimental mask variants for a native RGB checkpoint")
     r.add_argument("--images", type=Path, required=True, nargs="+")
     r.add_argument("--nir", type=Path, help="Optional aligned uint8 NIR sidecar for single-image segmentation")
     for sub in [e, r]:
@@ -131,6 +135,8 @@ def cli():
         if any(not math.isfinite(x) or x <= 0 for x in (a.segment_pos_weight, a.change_pos_weight,
                                                         a.center_pos_weight, a.vision_lr, a.lr)):
             p.error("Positive weights must be finite and greater than zero")
+    elif a.action=="evaluate" and a.probe_masks and not a.review_change:
+        p.error("--probe-masks requires --review-change")
     elif a.size is not None and (a.size < 32 or a.size % 32):
         p.error("--size must be a positive multiple of 32")
     elif any(not 0 <= x <= 1 for x in (a.threshold, *getattr(a, "extra_thresholds", []))):
@@ -149,12 +155,15 @@ def inference(a):
     side = getattr(a, "size", None) or meta["size"]
     report["global_side"] = side
     if a.action == "evaluate":
+        probe_masks = getattr(a, "probe_masks", False)
+        if probe_masks and not native:
+            raise ValueError("Decoder probes need native RGB inputs")
         _, val, test = datasets(a.data, side, native)
         if a.split == "test" and test is None:
             raise ValueError("Test split unavailable. Supply instructions_test.jsonl or use --split val")
         report.update(split=a.split, **evaluate(model, test if a.split == "test" else val, device,
                                                a.threshold, a.extra_thresholds, review=a.review_change,
-                                               diagnostics=a.spatial_diagnostics))
+                                               diagnostics=a.spatial_diagnostics, probe_masks=probe_masks))
         if torch.distributed.is_initialized() and torch.distributed.get_rank() != 0:
             return
         a.out.mkdir(parents=True, exist_ok=False)
@@ -164,11 +173,15 @@ def inference(a):
                     stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
         inputs, size = read_inputs(a.images, side, native)
+        compare = getattr(a, "compare_masks", False)
+        if compare and not native:
+            raise ValueError("--compare-masks requires a native RGB checkpoint")
         if getattr(a, "nir", None) is not None:
             if len(a.images) != 1 or model.spectral is None:
                 raise ValueError("--nir requires one RGB image and an NIR-enabled checkpoint")
             inputs["nir"] = read_nir(a.nir, size)
-        pred = model(**model_inputs(inputs, device), prompt=a.prompt)
+        pixels = model_inputs(inputs, device)
+        pred = model(**pixels, prompt=a.prompt)
         report["nir_used"] = "nir" in inputs and pred["task"] == "segment"
         output = decode(pred, size, a.threshold)
         report.update(prompt=a.prompt, task=pred["task"], size=size,
@@ -179,6 +192,20 @@ def inference(a):
         else:
             Image.fromarray(output.byte().cpu().numpy()*255).save(a.out/"mask.png")
             report.update(mask="mask.png")
+            if compare:
+                from qwen_rs.decoder_probe import CD, SEG, VERSION, variants
+                masks = variants(pred, size, pixels["native"])
+                if not torch.equal(masks[0], output):
+                    raise ValueError("Primary decoder mismatch")
+                keys = SEG if pred["task"]=="segment" else CD
+                layers = {}
+                for key,mask in zip(keys,masks,strict=True):
+                    filename = "mask.png" if key=="base" else f"mask-{key}.png"
+                    if key!="base":
+                        Image.fromarray(mask.byte().cpu().numpy()*255).save(a.out/filename)
+                    layers[key] = dict(file=filename,foreground=int(mask.sum()),
+                                       changed=int((mask!=output).sum()))
+                report.update(decoders=layers,decoder_version=VERSION)
     s = json.dumps(report, ensure_ascii=False, indent=2)
     (a.out/"result.json").write_text(s, encoding="utf8")
     print(s)

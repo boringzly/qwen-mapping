@@ -182,7 +182,7 @@ def train(name, digest):
     print(name, info, flush=True)
 
 
-def evaluate(name, phase, *, root=OUT, weights_root=None, diagnostics=False):
+def evaluate(name, phase, *, root=OUT, weights_root=None, diagnostics=False, probe_masks=False):
     folder = (weights_root or root)/name
     dest = root/name/phase
     data, digest, _ = EVAL[phase]
@@ -192,6 +192,8 @@ def evaluate(name, phase, *, root=OUT, weights_root=None, diagnostics=False):
     if not (dest/"result.json").is_file():
         require(not dest.exists(), "Inspect incomplete evaluation before resuming")
         flags = ["--review-change"] if phase == "change" else []
+        if probe_masks and phase=="change":
+            flags.append("--probe-masks")
         if phase == "legacy":
             flags += ["--extra-thresholds", ".15", ".2", ".25", ".4"]
             if diagnostics:

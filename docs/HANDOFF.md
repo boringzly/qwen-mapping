@@ -1,10 +1,12 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 23 日。先读[本轮实验](ZOOM.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 23 日。先读[本轮实验](ZOOM.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
 
-12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。首组 control77、local77 均已保存第 500 步检查点。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
+12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。首组 control77、local77 均已保存第 2,000 步检查点。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
+
+在首组进入验证前，已为新卫星和变化主库接入同一次推理的掩膜对照。服务器汇总和本机同步均已更新。上轮 local 的 76 条 CPU 检查、8 个图库实例和历史图斑统计已核验。每次接续检查 `summary.json` 的 `decoder.errors` 和 `decoder.runs`。主评测结束与辅助结果就绪分开确认。看板的[掩膜对照](http://127.0.0.1:17869/#decoder)可查看错误分布和差异像素。待两组复验完成，先对照 control77 与 local77，再与上一种子核对方向。权重选择结合边界 F1、小变化 IoU、漏检对数、空标注响应和目标检测表现。
 
 原工作区可通过 `& .\scripts\Sync-Dashboard.ps1 -ThroughZoom` 单次刷新[本机看板](http://127.0.0.1:17869/#zoom)。服务器重新汇总使用 `scripts.zoom_report`。正式评测结束后，核验聚合结果再同步到 Git。保留原默认权重。
 

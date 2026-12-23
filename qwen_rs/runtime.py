@@ -164,7 +164,7 @@ def summarize(shards):
 
 @torch.no_grad()
 def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=False, diagnostics=False,
-             segment_observer=None):
+             segment_observer=None, probe_masks=False):
     """Free routing. Each rank evaluates a disjoint, unpadded slice."""
     model.eval()
     totals = defaultdict(empty_counts)
@@ -173,6 +173,12 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
     cases = []
     details = defaultdict(Counter)
     rank, world = (dist.get_rank(), dist.get_world_size()) if dist.is_initialized() else (0, 1)
+    probe = None
+    if probe_masks:
+        from .decoder_probe import Observer
+        if world != 1:
+            raise ValueError("Decoder probes require single-process evaluation")
+        probe = Observer()
     if segment_observer is not None and world != 1:
         raise ValueError("Segmentation observers require a single evaluation process")
     levels = sorted({threshold, *extra_thresholds})
@@ -229,6 +235,15 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
                 cases.append(dict(id=r["id"], source=r["source"], routed=correct, size=r["size"],
                                   pixels=int(valid.sum()), positive=positives, tp=tp, fp=predicted-tp,
                                   fn=positives-tp, confident_fp=confident_fp))
+            if probe is not None and probe.error is None:
+                try:
+                    probe.measure(pred, inputs.get("native"), r, mask,
+                                  cases[-1] if review and task=="change" else None)
+                except Exception as exc:
+                    # An auxiliary experiment must not prevent official scoring.
+                    import traceback
+                    traceback.print_exc()
+                    probe.error = type(exc).__name__
         count(totals["metrics", group], correct, tp, positives, predicted, valid_pixels)
         if "source" in r:
             count(totals["by_source", group + "/" + str(r["source"])], correct, tp, positives,
@@ -249,6 +264,8 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
         shards = [None] * world
         dist.all_gather_object(shards, local)
     report = summarize(shards)
+    if probe is not None:
+        report["decoder_probe"] = probe.finish(cases)
     if diagnostics:
         parts = [dict(details)]
         if world > 1:

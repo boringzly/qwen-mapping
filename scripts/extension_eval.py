@@ -55,7 +55,7 @@ def verify(report, expected):
     return {k:(r["n"],r["tp"]+r["fn"],r["empty"],r.get("empty_pixels",0)) for k,r in rows.items()}
 
 
-def score_new(model, phase, expected, dest):
+def score_new(model, phase, expected, dest, *, probe_masks=False):
     name=phase.split("_")[0]
     root=DATA/name
     check_val(root,expected["manifest"])
@@ -70,7 +70,8 @@ def score_new(model, phase, expected, dest):
             if phase!=name:
                 s["prompt"]=f'把属于{row["query"]}的像素标出来。'
             yield s
-    report=evaluate(model,samples(),torch.device("cuda"),.3,diagnostics=True,segment_observer=obs)
+    report=evaluate(model,samples(),torch.device("cuda"),.3,diagnostics=True,segment_observer=obs,
+                    probe_masks=probe_masks)
     report.update(**expected)
     verify(report,expected)
     if obs:
@@ -133,7 +134,7 @@ def examples(name,phase):
     return base/("private-"+phase+".json")
 
 
-def run(name, *, base=None, results_root=ROOT, digest=None):
+def run(name, *, base=None, results_root=ROOT, digest=None, probe_masks=False):
     sha=weights(name) if base is None else digest
     base=folder(name) if base is None else base
     require(checksum(base/"final/rs.safetensors")==sha,"Wrong model for evaluation")
@@ -148,7 +149,8 @@ def run(name, *, base=None, results_root=ROOT, digest=None):
         if not (name=="prior" and phase in OLD):
             if not path.exists():
                 fn=measure if phase in OLD else score_new
-                report=fn(net,phase,expected,dest)
+                opt = {"probe_masks":True} if probe_masks and phase=="satellite" else {}
+                report=fn(net,phase,expected,dest,**opt)
                 atomic(path,json.dumps(report,ensure_ascii=False))
             report=parse(path)
             verify(report,expected)

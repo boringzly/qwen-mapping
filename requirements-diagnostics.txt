@@ -1,0 +1,3 @@
+# Optional decoder diagnostics in the existing training image.
+-r requirements-pixels.txt
+scipy==1.17.1

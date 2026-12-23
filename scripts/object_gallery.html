@@ -1,5 +1,9 @@
 <section class="box" id="ten-gallery">
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
+<div id="gaDecoderTools" class="flex" hidden>
+<button id="gaDecoderGo" type="button">查看同一权重的掩膜差异</button>
+<label id="gaDecoderLabel" hidden><input type="checkbox" id="gaDelta">只标出相对原始预测的增减</label></div>
+<p class="small" id="gaDecoderInfo" hidden>上轮局部监督权重，同一份模型输出。以 CPU 推理检查显示效果，单图分数不代表完整验证。分割每类取首个有标注样例，变化按面积分档取首例。灰色为忽略区。</p>
 <label id="gaStudy" hidden>实验对照<select id="gaGroup">
 <option value="long">周末 · 长训练与小变化</option><option value="recall">周末 · 漏检与多画</option>
 <option value="parcel">周末 · 地块监督迁移</option><option value="air">航空比例 · 0%、5%、15%</option>
@@ -21,11 +25,15 @@
 <script type="application/json" id="gaNir">__NIR__</script>
 <script type="application/json" id="gaExtension">__EXTENSION__</script>
 <script type="application/json" id="gaWeek">__WEEKEND__</script>
+<script type="application/json" id="gaDecoders">__DECODERS__</script>
 <script>
 (()=>{
  const $=id=>document.getElementById(id),land=[...JSON.parse($('gaExtension').textContent).items,...JSON.parse($('gaNir').textContent).items,...JSON.parse($('gaLand').textContent).items];
- const rows=[...land,...JSON.parse($('gaData').textContent).items];
+ const pack=$('gaDecoders').textContent;
+ const examples=pack.startsWith('{')?JSON.parse(pack).items:[];
+ const rows=[...land,...JSON.parse($('gaData').textContent).items,...examples];
  const labels={truth:'原始标注',before:'扩充前',fixed:'固定 768',mixed:'混合尺寸',repeat:'重复窗口',diverse:'更多窗口',contour:'边界细化',align:'时相匹配'};
+ Object.assign(labels,{dc_base:'原始预测',dc_box:'普通平滑',dc_guided:'亮度引导',dc_low:'阈值 0.35',dc_high:'阈值 0.65',dc_trim:'去掉孤立弱响应',dc_grow:'保留相邻弱响应'});
  Object.assign(labels,{prior:'上轮 RGB',A:'A 旧卫星续训',B:'B 新卫星',C:'C 新卫星 + 航空'});
  const week=JSON.parse($('gaWeek').textContent).predictions;
  const groups={long:['B','cd4','full4','joint4','small4'],recall:['B','tiny','hard','combo','photo2'],
@@ -71,10 +79,24 @@
    if(!k.startsWith('rgb'))labels[k+'_nir']=v+' · 四波段';
  }
  const img=url=>new Promise((ok,fail)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=fail;im.src=url});
- rows.forEach((r,i)=>$('gaSample').add(new Option(i<land.length?r.name:r.name+' · '+(r.empty?'负图':i%2?'正图 2':'正图 1'),i)));
+ rows.forEach((r,i)=>$('gaSample').add(new Option(i<land.length||r.decoder?r.name:r.name+' · '+(r.empty?'负图':i%2?'正图 2':'正图 1'),i)));
+ $('gaDecoderTools').hidden=!examples.length;
+ $('gaDecoderGo').onclick=()=>{
+   $('gaSample').value=rows.length-examples.length;
+   show();$('ten-gallery').scrollIntoView();
+ };
+ if(examples.length&&$('dcNote')){
+   const button=document.createElement('button');
+   button.textContent='对照原图、标注和掩膜';
+   button.onclick=$('gaDecoderGo').onclick;
+   $('dcNote').after(button);
+ }
  let generation=0;
  async function show(){
    const n=++generation,r=rows[+$('gaSample').value], [w,h]=r.size;
+   $('gaDecoderLabel').hidden=$('gaDecoderInfo').hidden=!r.decoder;
+   const delta=r.decoder&&r.dc_base&&$('gaDelta').checked;
+   $('gaModes').hidden=!!delta||r.task==='detect';
    $('gaTurbine').hidden=r.name!=='风机';
    $('gaSpectral').hidden=$('gaNirInfo').hidden=!('rgb' in r);
    $('gaExtensionInfo').hidden=!('prior' in r);
@@ -83,16 +105,23 @@
    const keys=study?['truth',...groups[$('gaGroup').value]]:Object.keys(labels).filter(k=>k in r&&($('gaBands').value==='nir'?!k.startsWith('rgb'):!k.endsWith('_nir')));
    const layer=k=>study&&k in week?week[k][+$('gaSample').value]:r[k];
    $('gaDates').hidden=!r.earlier;
-   $('gaModes').hidden=r.task==='detect';
-   const compare=r.task!=='detect' && $('gaMode').value==='error';
+   const compare=!delta&&r.task!=='detect' && $('gaMode').value==='error';
    $('gaLegend').textContent=compare?'青色为原标注。预测图上，绿色为命中，橙红为标注外预测，蓝色为漏分。':'青色为原标注，橙色为模型预测。';
+   if(delta)$('gaLegend').textContent='青色为标注，橙色为原始预测。其余图只标变化部分，绿色为新增像素，紫色为去除像素。';
    $('gaGrid').innerHTML=keys.map(k=>'<div><b id="gaTitle'+k+'"></b><canvas style="display:block;margin-top:6px;width:100%;border-radius:7px" id="ga'+k+'"></canvas></div>').join('');
    $('gaPrompt').textContent=r.prompt+'　'+w+' × '+h;
    const [base,...layers]=await Promise.all([img(r.earlier?r[$('gaDate').value]:r.image),...keys.map(layer).map(v=>typeof v==='string'?img(v):v)]);
    if(n!==generation)return;
-   let truth;
+   let truth,reference,valid;
+   if(r.decoder&&r.valid){
+     const imgValid=await img(r.valid);
+     if(n!==generation)return;
+     const temp=document.createElement('canvas');temp.width=w;temp.height=h;
+     const cx=temp.getContext('2d');cx.drawImage(imgValid,0,0);valid=cx.getImageData(0,0,w,h).data;
+   }
    const scores={},hit=[43,211,118],extra=[255,79,29],miss=[48,125,255];
    const overlays=layers.map((v,i)=>{
+    const k=keys[i];
     const c=document.createElement('canvas');c.width=w;c.height=h;
     const ctx=c.getContext('2d'),color=i?[255,145,36]:[18,233,204];
     if(Array.isArray(v)){
@@ -101,16 +130,26 @@
     }else if(v){
      ctx.drawImage(v,0,0);const mask=ctx.getImageData(0,0,w,h),p=mask.data;
      if(!i)truth=p.slice();
-     let tp=0,union=0;
+     if(k==='dc_base')reference=p.slice();
+     let tp=0,union=0,added=0,removed=0;
      for(let j=0;j<p.length;j+=4){
+      if(valid&&valid[j]<128){p[j]=p[j+1]=p[j+2]=128;p[j+3]=160;continue}
       const yes=p[j]>127, gold=truth[j]>127;
       if(yes&&gold)tp++;
       if(yes||gold)union++;
+      if(delta&&i>1){
+        const orig=reference[j]>127;
+        if(yes===orig){p[j+3]=0;continue}
+        if(yes)added++;else removed++;
+        const rgb=yes?hit:[184,78,245];
+        p[j]=rgb[0];p[j+1]=rgb[1];p[j+2]=rgb[2];p[j+3]=255;continue
+      }
       const rgb=compare&&i?(yes?(gold?hit:extra):miss):color;
       p[j+3]=(yes||(compare&&i&&gold))?255:0;
       p[j]=rgb[0];p[j+1]=rgb[1];p[j+2]=rgb[2];
      }
      if(i)scores[keys[i]]=union?' · IoU '+(100*tp/union).toFixed(1)+'%':' · 均空';
+     if(delta&&i>1)scores[k]+=' · +'+added+' / −'+removed+' 像素';
      ctx.putImageData(mask,0,0);
     }
     return c;
@@ -125,6 +164,6 @@
    }
    $('gaOpacity').oninput=paint;paint();
  }
- $('gaSample').onchange=show;$('gaDate').onchange=show;$('gaMode').onchange=show;$('gaBands').onchange=show;$('gaGroup').onchange=show;show();
+ $('gaSample').onchange=show;$('gaDate').onchange=show;$('gaMode').onchange=show;$('gaBands').onchange=show;$('gaGroup').onchange=show;$('gaDelta').onchange=show;show();
 })();
 </script>
