@@ -45,7 +45,10 @@ def snapshot(cache,previous):
     paired=dict(detail={},delta={},gallery=None)
     if any("cd" in r for r in rows.values()):
         refs={}
+        required={atlas.ref(k) for k,r in rows.items() if "cd" in r}
         for k in REFS:
+            if k not in required:
+                continue
             base=previous["rows"][k]
             require(base["state"]=="complete" and base["sha256"]==parse(zoom.ROOT/k/"checked.json")["sha256"],
                     "Missing comparison run")
@@ -57,6 +60,9 @@ def snapshot(cache,previous):
             refs[k]=v
         paired=comparisons({**refs,**rows},cache,root=ROOT,contrasts=atlas.PAIRS,
                            filename="private-atlas.json",references=REFS)
+        # The workstation validates gallery size against two reserved control
+        # slots. A null slot carries no metrics, nor does it enter comparisons.
+        paired=dict(paired,detail={**dict.fromkeys(REFS),**paired["detail"]})
     if done:
         require(paired["gallery"] and len(paired["delta"])==len(atlas.PAIRS),"Incomplete Atlas comparisons")
     decoder=dict(runs={},errors=[])
@@ -72,7 +78,16 @@ def snapshot(cache,previous):
             except Exception:
                 traceback.print_exc()
                 decoder["errors"].append(name+"/"+phase)
-    return dict(done=done,lanes=lanes,rows=rows,decoder=decoder,**paired)
+    result=dict(done=done,lanes=lanes,rows=rows,decoder=decoder,**paired)
+    plan=ROOT/"priority.plan"
+    if plan.exists():
+        require([line.split() for line in plan.read_text().splitlines()]==atlas.priority_plan(),
+                "Unexpected priority schedule")
+        result["priority"]=atlas.PRIORITY
+        for i,sequence in enumerate(atlas.PRIORITY):
+            if lanes[i] in ("paused","waiting","pending") and (ROOT/f"handoff{i}.waiting").exists():
+                lanes[i]="handoff"
+    return result
 
 
 def publish(cache):
@@ -84,7 +99,7 @@ def publish(cache):
     data=d["atlas"]=snapshot(cache,previous)
     now=datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     data["updated"]=now
-    if previous["done"]:
+    if previous["done"] or "priority" in data:
         d["updated"]=now
     if data["done"]:
         refs={k:dict(previous["rows"][k],state="parent") for k in REFS}

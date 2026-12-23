@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 23 日 16:55 已切换为[结构优先顺序](ATLAS.md)。** 前六组完成，both 和 guard 保留原训练和全部评测。每张卡完成当前组后立即接自己的结构实验。GPU 0 先 semantic，GPU 1 先 decoder。fresh77 在 joint77 前跑，combined、combined77 和 guardcd 后移。新调度脚本已在后台等待原进程释放锁，勿重复启动。以 `work/runs/atlas-v1/priority.plan`、`logs/priority-main.log`、`logs/priority-lane{0,1}.log`、`logs/priority-report.log` 和各组实际阶段为准。当前部署为 `tools/priority-1223-01`。
+
+首次交接使用 `zoom-v1/stop` 临时硬链接让原队列在阶段结束后让出设备。它与 `atlas-v1/priority.handoff` 同源，双卡交接后由脚本自行解除。原结构等待脚本显示 paused 时先查 `handoff*.waiting`、接续进程和[看板](http://127.0.0.1:17869/#atlas)，不要手动删除标记或重启训练。原总览进程到期后另有同锁后续进程继续汇总。本机同步沿用 `-ThroughAtlas -Watch`。
+
+### 以下为先前的排队记录
+
 12 月 23 日 16:33，zoom-v1 前四组完成，land 和 change 已通过分割与变化主库核验，正在跑 legacy。两组与 fresh 的[局部放大对照](ZOOM.md)均未改善小变化漏检，分割放大降低了新卫星边界 F1。下一步检查 both 对 land、change 以及 guard 对 fresh，同时核对空标注预测与小变化全漏。atlas-v1 仍在等待，保留现有队列与默认权重。
 
 12 月 23 日 15:00，zoom-v1 已完成四组全套验证，见[换样对照](ZOOM.md)。land 和 change 正在训练，后续均以 fresh 为对照检查放大效果。atlas-v1 两条队列仍在等待。看板同步正常，具体进度请查实时日志。

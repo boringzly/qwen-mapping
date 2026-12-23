@@ -1,6 +1,36 @@
 # 4B 多类别联合分割与解码器对照
 
-2026 年 12 月 23 日 10:54（北京时间），两条新队列已在服务器后台等待。原 [12 组实验](ZOOM.md) 全部训练、分割、变化和原三任务评测通过后才开始。查看[后续 8 组](http://127.0.0.1:17869/#atlas)、[与上轮比](http://127.0.0.1:17869/#zoom-compare)和[掩膜诊断](http://127.0.0.1:17869/#decoder)。尚无新增实验的正式精度。
+2026 年 12 月 23 日 16:55（北京时间）启用结构优先顺序。原 [12 组实验](ZOOM.md) 中已有六组全部通过，正在训练的 both、guard 在各自卡上跑完四个阶段后接续结构实验。两个训练容器保持运行。查看[逐卡队列](http://127.0.0.1:17869/#atlas)、[与上轮比](http://127.0.0.1:17869/#zoom-compare)和[掩膜诊断](http://127.0.0.1:17869/#decoder)。接续计划生效与新模型实际开跑分开记录。
+
+## 当前顺序
+
+| 顺位 | GPU 0 | GPU 1 |
+|---|---|---|
+| 当前 | both · 两项放大 | guard · 空标注约束 |
+| 1 | semantic · 多类别辅助 | decoder · 双解码器 |
+| 2 | edges · 方向边界 | tiles · 小变化 |
+| 3 | semantic_edges · 多类和边界 | joint · 三项联合 |
+| 4 | semantic_tiles · 多类和小变化 | fresh77 · B 批对照 |
+| 5 | combined · 两项放大加约束 | joint77 · B 批联合复验 |
+| 6 | combined77 · B 批放大加约束 | guardcd · 变化放大加约束 |
+
+每卡独立推进，同一行不互相等待。各自完成结构实验后再做该卡余下的放大组合。所有 20 组都保留，前六组复用已核验的结果。原 12 组的最后三个组合推后，单独放大的边界和漏检表现见[配对结果](ZOOM.md)。fresh77 仍与 joint77 配对。每个结构组在训练前校验对应对照的四阶段标记、训练计划、权重、评测记录和自己的输入摘要。A 批结果无需等待 B 批。看板里尚未验证的对照没有分数。
+
+### 当前服务器的交接与恢复
+
+调度脚本为 [run_priority.sh](../scripts/run_priority.sh)，顺序源自 [atlas.PRIORITY](../scripts/atlas.py)。当前部署位于 `tools/priority-1223-01`，由独立的 atlas 代码树和本次修改组成。原 12 组继续调用旧的 `tools/container`，结构组调用新代码树内的 `scripts/atlas_container.sh`，均使用原镜像。可在服务器项目根目录只读核对：
+
+```bash
+cat work/runs/atlas-v1/priority.plan
+tail -n 6 logs/priority-{main,lane0,lane1,report}.log logs/zoom-watch.log
+grep -H . work/runs/{zoom,atlas}-v1/*.state
+nvidia-smi --query-gpu=index,memory.used,utilization.gpu --format=csv
+```
+
+- 本次已执行一次 `--arm`，不重复启动。交接期间原脚本在当前阶段结束时检测 `zoom-v1/stop`，保存阶段成功标记，释放原锁。该临时文件与 `atlas-v1/priority.handoff` 是同一文件的硬链接。新队列按卡取得两把互斥锁，取得双卡后只清除自己创建且未经修改的临时链接。旧等待脚本退出后 `lane*.state` 可短时显示 paused，若有 `handoff*.waiting` 且接续进程仍在等待锁，看板显示交接中。交接期间若需人工暂停，可用 `atlas-v1/stop`，两张卡都会在下一阶段前检查。
+- 接管后查看 `logs/priority-lane{0,1}.log`。各阶段日志仍按 `logs/zoom-组名-阶段.log`、`logs/atlas-组名-阶段.log` 分开。保留旧数据、权重、验证结果和未完成现场。磁盘不足 30 GiB 或发现暂停标记则不进入下一阶段。某阶段失败时该卡停止并保留状态，另一卡独立运行。两轮结果均在该卡所有任务成功后写各自队列完成标记，汇总还会核验每组的实际阶段。
+- 仅当确认接续进程已退出，且已检查故障、两卡旧进程和阶段输出后，才从服务器项目根目录使用 `bash tools/priority-1223-01/scripts/run_priority.sh --resume`。它核对原顺序，跳过成功阶段，不会重训 both 或 guard。若其原训练本身失败，先查日志并单独处理断点。勿与下面的默认顺序脚本并行启动。
+- 结构看板进程使用新代码的 `scripts.atlas_report --watch`，查看 `logs/priority-report.log`。原 `zoom_report` 最长 24 小时，另有一个等待同一把 `logs/zoom-watch.lock` 的接续进程，日志为 `logs/priority-zoom-report.log`。本机原同步进程继续用 `-ThroughAtlas -Watch`。单次刷新可运行 `& .\scripts\Sync-Dashboard.ps1 -ThroughAtlas`。
 
 ## 设计
 
@@ -39,11 +69,11 @@
 3. **小变化**完整验证 22,248 对，重点看 3,964 对小变化 IoU、完全漏检、803 对极小变化漏检、9,383 个标注图斑的覆盖率和空标注响应。标注以建设用地为主，空图预测要复核。
 4. 保留原三任务验证和检测 F1@50。正式阈值仍为掩膜 0.5 和检测框 0.3。配对区间按 79 个空间组或 3,964 对小变化重采样 2,000 次。诊断结果与主指标分开，不自动替换默认模型。
 
-## 运行和交接
+## 原始顺序的运行和交接（未启用结构优先时）
 
 服务器项目根目录下，原 12 组继续使用 `work` 中的旧代码和原镜像。新代码单独放在 `tools/atlas-code`，使用 [Docker 启动脚本](../scripts/atlas_container.sh) 只读挂载代码、数据和底座，输出挂载到原 `work/runs`。不要覆盖仍在运行的实验目录，不要在宿主机装包。
 
-- 当前两条等待进程、服务器汇总和原工作区同步均已启动。先查看 `logs/atlas-lane{0,1}.log`、`logs/atlas-watch.log`、`work/runs/atlas-v1/lane{0,1}.state`、`work/runs/atlas-v1/summary.json` 和 `ready.json`。等待阶段每分钟检查一次原队列。若原队列有失败或暂停，先核查现场。
+- 默认顺序下先查看 `logs/atlas-lane{0,1}.log`、`logs/atlas-watch.log`、`work/runs/atlas-v1/lane{0,1}.state`、`work/runs/atlas-v1/summary.json` 和 `ready.json`。等待阶段每分钟检查一次原队列。若原队列有失败或暂停，先核查现场。
 - 原队列两个完成标记、12 组各四阶段标记、对照权重和新计划都需通过核验。每卡使用与原队列相同的互斥锁。单组失败保留现场，继续该卡其他独立组。若两个实验目录任一个出现 `stop`，或磁盘可用空间低于 30 GiB，在下一阶段前暂停。恢复前确认没有对应进程，保存不完整输出并查明原因。已完成阶段跳过，未完成训练从完整断点接续。
 - 服务器汇总每 90 秒更新，最长 72 小时，读取原看板的已核验结果，写独立页面 `work/runs/atlas-v1/index.html`。原工作区每 120 秒同步，最长 73 小时。单次刷新用 `& .\scripts\Sync-Dashboard.ps1 -ThroughAtlas`，然后 `& .\scripts\Start-Review.ps1`。私有 66 例同图对照随各组变化验证完成后加入，原图和权重不上传 Git。
 
@@ -58,4 +88,6 @@ bash tools/atlas-code/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENB
 
 ## 已做验证
 
-现有镜像内 147 项测试通过。真实 4B 在 CPU 容器加载上一轮增量，用一张 512×512 双指令分割图和一对 1024×1024 小变化影像完成前向与反向检查。新增模块和视觉层有有限非零梯度。小模型通过 MS-SWIFT 联合训练、断点续训与初始输出一致性测试。另用历史已完成评测检查跨目录配对差值、区间与 66 例图库。GPU 峰值显存、训练速度与正式精度仍待新队列实际运行。
+12 月 23 日 16:58，启用优先顺序的代码在同一镜像内完成全部 150 项 CPU 测试，覆盖分批核验、B 批缺失时 A 批的独立汇总、双卡先后释放锁、断点接续和保留人工暂停。已在服务器读取真实 fresh 权重及评测记录并核对本机看板。训练中的两个容器未重启。真实 GPU 上的阶段交接与新结构精度仍需查实时日志。
+
+首版结构代码在交接调整前通过 147 项测试。真实 4B 在 CPU 容器加载上一轮增量，用一张 512×512 双指令分割图和一对 1024×1024 小变化影像完成前向与反向检查。新增模块和视觉层有有限非零梯度。小模型通过 MS-SWIFT 联合训练、断点续训与初始输出一致性测试。另用历史已完成评测检查跨目录配对差值、区间与 66 例图库。GPU 峰值显存、训练速度与正式精度仍待新队列实际运行。

@@ -28,6 +28,25 @@ def ref(name):
     return "fresh77" if name=="joint77" else "fresh"
 
 
+# Opt-in schedule for the handover after the first six zoom experiments.
+# Keep each GPU busy, with the B control on the same lane as its replicate.
+PRIORITY = (
+    ("both", "semantic", "edges", "semantic_edges", "semantic_tiles", "combined", "combined77"),
+    ("guard", "decoder", "tiles", "joint", "fresh77", "joint77", "guardcd"),
+)
+INITIAL = ("control77","local77","replay","fresh","land","change")
+
+
+def priority_plan():
+    names = [n for lane in PRIORITY for n in lane]
+    require(Counter([*INITIAL,*names])==Counter([*zoom.JOBS,*JOBS]), "Incomplete priority schedule")
+    for lane in PRIORITY:
+        for i,name in enumerate(lane):
+            if name in JOBS:
+                require(ref(name) in INITIAL+lane[:i], "Missing earlier control")
+    return [[("atlas" if n in JOBS else "zoom")+":"+n for n in lane] for lane in PRIORITY]
+
+
 def enabled(name):
     return [k for k,v in zip(WEIGHTS,JOBS[name],strict=True) if v]
 
@@ -84,8 +103,22 @@ def prepare():
     atomic(ROOT/"ready.json",json.dumps(expected(),ensure_ascii=False))
 
 
-def gate():
+def gate(name=None):
     require(parse(ROOT/"ready.json")==expected(),"Atlas plan changed")
+    if name is not None:
+        # Each structural experiment starts from local, never from a zoom crop.
+        # Revalidate its own matched control without depending on unrelated arms.
+        from scripts.refine_report import get_phase
+        require(name in JOBS,"Unknown priority job")
+        k=ref(name)
+        require((zoom.ROOT/f"{k}.state").read_text().strip()=="complete" and
+                all((zoom.ROOT/f"{k}.{phase}.done").is_file() for phase in zoom.PHASES),
+                "Incomplete control "+k)
+        checked=zoom.verified(k)
+        require(checked==parse(zoom.ROOT/k/"checked.json"),"Unverified comparison checkpoint")
+        for phase in zoom.PHASES[1:]:
+            get_phase({},zoom.ROOT,k,phase,checked["sha256"])
+        return
     for gpu in (0,1):
         require((zoom.ROOT/f"lane{gpu}.finished").exists(),"Previous lane unfinished")
     for k in zoom.JOBS:
@@ -128,14 +161,14 @@ def verified(name):
     return dict(sha256=digest,parameters=count)
 
 
-def run(name,phase):
+def run(name,phase,*,priority=False):
     import torch
     torch.set_num_threads(2)
     require(name in JOBS and phase in zoom.PHASES and torch.cuda.device_count()==1,"Expected a single GPU")
     require(parse(ROOT/"ready.json")==expected(),"Changed experiment plan")
     folder=ROOT/name
     if phase=="train":
-        gate()
+        gate(name if priority else None)
         source,digest=zoom.data(ref(name))
         require(checksum(zoom.PARENT/"rs.safetensors")==zoom.SHA and checksum(source/zoom.TRAIN)==digest,
                 "Changed training data or parent weights")
@@ -159,5 +192,11 @@ if __name__=="__main__":
         prepare()
     elif sys.argv[1:]==["gate"]:
         gate()
+    elif sys.argv[1:]==["priority-plan"]:
+        gate("semantic")
+        for lane in priority_plan():
+            print(" ".join(lane))
+    elif sys.argv[1:2]==["priority"]:
+        run(*sys.argv[2:],priority=True)
     else:
         run(*sys.argv[1:])

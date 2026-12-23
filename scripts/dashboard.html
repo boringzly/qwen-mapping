@@ -132,6 +132,7 @@ details p{margin:.6em 0}
 <section id="atlas" class="box" hidden>
 <div class="flex"><h2>4B · 多类别联合分割与解码器</h2><span class="badge" id="atStatus"></span></div>
 <p id="atNow" class="small"></p>
+<div id="atQueue" class="small" hidden></div>
 <div class="flex"><b>3,400 张多类切片 · 768 · 4 层视觉微调</b>
 <label>对照项目<select id="atView">
 <option value="progress">训练进度与主要指标</option>
@@ -406,9 +407,20 @@ if(d.refine){
      const nav=document.querySelector('header nav'),link=document.createElement('a');
      link.href='#atlas';link.style.color='#a0ead7';link.textContent='多类与解码器';nav?.prepend(link);
      $('atStatus').textContent='正式验证完成 '+further.filter(([,r])=>r.state==='complete').length+' / '+further.length;
-     const laneNames={pending:'准备中',waiting:'等待两条原队列结束',running:'运行中',paused:'已暂停',blocked:'核验受阻',complete:'完成',incomplete:'部分组未完成'};
+     const laneNames={pending:'准备中',waiting:'等待两条原队列结束',handoff:'当前组完成后接续',running:'运行中',paused:'已暂停',blocked:'核验受阻',complete:'完成',incomplete:'部分组未完成'};
      $('atNow').textContent=next.updated+' 北京时间　'+next.lanes.map((v,i)=>'GPU '+i+' · '+(laneNames[v]||v)).join('　')+
        '　首轮进度 '+rows.filter(([,r])=>r.state==='complete').length+' / 12';
+     if(next.priority){
+       const queue=$('atQueue');
+       queue.hidden=false;
+       next.priority.forEach((names,i)=>{
+         const line=document.createElement('p');
+         const jobs=names.map(k=>[k,next.rows[k]||z.rows[k]]).filter(([,r])=>r.state!=='complete');
+         line.textContent='GPU '+i+'　'+(jobs.map(([k,r])=>titles[k]+(busy(r)?'（'+stages[r.state]+'）':'')).join(' → ')||'全部完成');
+         queue.appendChild(line);
+       });
+       if(!z.done&&!current.length) $('zmNow').textContent='结构实验优先。后续顺序见多类与解码器。';
+     }
      const list=[['fresh',z.rows.fresh],...further.filter(([k])=>k!=='joint77'),['fresh77',z.rows.fresh77],['joint77',next.rows.joint77]];
      const prior=k=>k==='fresh'||k==='fresh77';
      const mean=(r,f)=>r.satellite?focusLabels.reduce((s,c)=>s+r.satellite.classes[c][f],0)/focusLabels.length:null;
@@ -441,7 +453,8 @@ if(d.refine){
        }else{
          html=table(['实验','状态','步数','新卫星 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 3964','检测 F1@50'],
            list.map(([k,r])=>cells([titles[k],state(r),steps(r),...[r.satellite?.macro,r.satellite?.edge,r.cd,r.small].map(pct),r.small_miss,pct(r.det)],prior(k))));
-         note='浅绿色为同批对照。横线表示该阶段尚未完成核验。两条原队列结束后才启动新训练。';
+         note='浅绿色为同批对照。横线表示该阶段尚未完成核验。'+(next.priority?
+           '结构实验优先。A 批使用 fresh，B 批复验等 fresh77 通过验证后启动。':'两条原队列结束后才启动新训练。');
        }
        $('atTable').innerHTML=html;
        $('atNote').textContent=note;
