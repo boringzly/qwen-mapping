@@ -32,8 +32,13 @@ class Tuning:
     temporal_align: bool = False
     spectral: bool = False
     mask_refine: bool = False
+    land_aux: bool = False
+    edge_decoder: bool = False
+    change_decoder: bool = False
 
     def __post_init__(self):
+        if (self.land_aux or self.edge_decoder or self.change_decoder) and not self.native_fusion:
+            raise ValueError("Land supervision and detail decoders require native RGB features")
         if self.spectral and not self.native_fusion:
             raise ValueError("Spectral fusion requires native RGB features")
         if (self.contour_refine or self.temporal_align or self.mask_refine) and not self.native_fusion:
@@ -137,6 +142,9 @@ class Backbone(nn.Module):
         self.contour_refine = tune.contour_refine
         self.temporal_align = tune.temporal_align
         self.mask_refine = tune.mask_refine
+        self.land_aux = tune.land_aux
+        self.edge_decoder = tune.edge_decoder
+        self.change_decoder = tune.change_decoder
         self.spectral = tune.spectral
         if tune.expert_layers:
             experts = [l.mlp.experts for l in layers if hasattr(l.mlp, "experts")]

@@ -6,6 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
+from .joint import ChangeDecoder, EdgeDecoder, LandAux
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
                      contour_loss, focus_loss, resize)
 
@@ -180,7 +181,15 @@ class Interpreter(nn.Module):
             with torch.random.fork_rng(devices=[]):
                 self.spectral = SpectralFusion()
 
-    def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None, nir=None, dual=False):
+        # Adding a branch must not alter the initialization of other experimental arms.
+        for key, cls in (("land_aux",LandAux),("edge_decoder",EdgeDecoder),("change_decoder",ChangeDecoder)):
+            with torch.random.fork_rng(devices=[]):
+                setattr(self,key,cls() if getattr(backbone,key,False) else None)
+
+    def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None, nir=None, dual=False,
+                joint_land=False):
+        if joint_land and (self.land_aux is None or not self.training or supervise!="segment" or dual):
+            raise ValueError("Joint land output requires supervised single-view segmentation")
         if nir is not None and self.spectral is None:
             raise ValueError("Checkpoint has no NIR branch")
         if dual and (nir is None or supervise != "segment" or not self.training):
@@ -216,7 +225,7 @@ class Interpreter(nn.Module):
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
         # One Qwen pass for both views. No NIR operation is executed on RGB-only requests.
-        args = (name, logits, language, native, paired_prompt)
+        args = (name, logits, language, native, paired_prompt, detail if joint_land else None)
         if nir is not None and name == "segment":
             enriched, correction = self.spectral(native, nir, x)
             fused = self._decode(enriched, *args, correction=correction)
@@ -227,10 +236,11 @@ class Interpreter(nn.Module):
             return rgb
         return self._decode(x, *args)
 
-    def _decode(self, x, name, logits, language, native, paired_prompt, correction=None):
+    def _decode(self, x, name, logits, language, native, paired_prompt, land_detail=None, correction=None):
         head = self.heads[name]
         small = None
         contour = None
+        edge = support = full_land = None
         if self.native_fusion is None:
             out = head(x)
         else:
@@ -239,14 +249,19 @@ class Interpreter(nn.Module):
             specialist = name == "detect" and self.small_head is not None
             refine = self.contour_refine is not None and name == "segment"
             enhance = self.mask_refine is not None and name in ("segment","change")
-            need_features = specialist or self.adaptive_fusion is not None or refine or enhance
-            args = (native, x, decoded, name, need_features, self.temporal_align, correction)
+            edge_on = name=="segment" and self.edge_decoder is not None
+            change_on = name=="change" and self.change_decoder is not None
+            source_on = change_on or land_detail is not None
+            need_features = specialist or self.adaptive_fusion is not None or refine or enhance or edge_on or source_on
+            args = (native, x, decoded, name, need_features, self.temporal_align, correction, source_on)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:
                 local = self.native_fusion(*args)
             if need_features:
-                residual, features = local
+                residual, features = local[:2]
+                if land_detail is not None:
+                    full_land = self.land_aux(land_detail,local[2])
                 if self.adaptive_fusion is not None:
                     gate = self.adaptive_fusion(features, language, out, name)
                     residual = residual * resize(gate, residual.shape[-2:])
@@ -257,9 +272,26 @@ class Interpreter(nn.Module):
                 out, contour = self.contour_refine(features, out)
             if enhance:
                 out = self.mask_refine(features, out, name)
+            if edge_on or change_on:
+                decoder = self.edge_decoder if edge_on else self.change_decoder
+                inputs = (features,out) if edge_on else (features,local[2],out)
+                if self.training and torch.is_grad_enabled():
+                    out, auxiliary = checkpoint(decoder,*inputs,use_reentrant=False)
+                else:
+                    out, auxiliary = decoder(*inputs)
+                if edge_on:
+                    edge = auxiliary
+                else:
+                    support = auxiliary
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
+        if full_land is not None:
+            result["land_logits"] = full_land
+        if support is not None and self.training:
+            result["support"] = support
+        if edge is not None and self.training:
+            result["edge_logits"] = edge
         if name == "change" and self.presence is not None:
             result["presence"] = self.presence(x)
         if paired_prompt is not None:

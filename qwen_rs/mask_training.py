@@ -57,10 +57,10 @@ def zoom(sample, key, land):
     def crop(z):
         return z[...,top:top+ch,left:left+cw]
     out = sample.copy()
-    for k in ("target","paired_target"):
+    for k in ("target","paired_target","land_target"):
         if k in sample:
             region = crop(sample[k])
-            if not (region>=0).any():
+            if not ((region!=255) if k=="land_target" else (region>=0)).any():
                 return sample
             out[k] = F.interpolate(region.float(),(h,w),mode="nearest-exact").to(sample[k].dtype)
     def rgb(shape):
@@ -87,7 +87,7 @@ def augment(sample, settings):
         sample = zoom(sample,key,zoom_land)
     out = sample.copy()
     if land:
-        for k in ("images","native","target","paired_target","nir"):
+        for k in ("images","native","target","paired_target","land_target","nir"):
             if k in sample:
                 out[k] = transform(sample[k],key[0])
         if key[0] % 2:

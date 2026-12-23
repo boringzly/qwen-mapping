@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 from PIL import Image
+from qwen_rs.landcover import TAXONOMY, remap
 
 from scripts.adaptive_data import location, TILES_HASH
 from scripts.adaptive_experiment import DATA as OLD, WINDOWS
@@ -23,10 +24,6 @@ ROOT = Path("/data/land-v2")
 ANCHOR = Path("/data/land-v1")
 # This is a versioned working taxonomy, not an official land-use standard.
 # Keep the first seven codes stable for the frozen pilot queries.
-TAXONOMY = {
-    "耕地": (1, 2), "林地": tuple(range(7, 14)), "水域": (25,), "草地": (14, 15, 16, 17),
-    "居民地": (18,), "道路": (19,), "大棚": (24,), "园地": (3, 4, 5, 6), "裸地": (27,), "硬化地表": (21,),
-}
 CATEGORIES = tuple(TAXONOMY)
 GROUPS = tuple(TAXONOMY.values())
 KEYS = tuple(range(1, len(GROUPS)+1))
@@ -49,16 +46,6 @@ def quotas(part):
         require(sorted(perm) == list(ids) and all(a != b for a, b in zip(ids, perm)), "Bad absence pairs")
         targets.extend(((a, b, False), count) for a, b in zip(ids, perm))
     return targets
-
-
-def remap(mask):
-    if not (((mask >= 0) & (mask <= 30)) | (mask == 255)).all():
-        raise ValueError("Expected the aligned 30-class labels")
-    lut = np.zeros(256, np.uint8)
-    for target, ids in enumerate(GROUPS, 1):
-        lut[list(ids)] = target
-    lut[255] = 255
-    return lut[mask]
 
 
 def jobs(rows, part):

@@ -15,9 +15,13 @@ from .backbone import Tuning
 from .data import datasets, spatial_weights
 from .mask_training import MASK_FLAGS, MASK_WEIGHTS, augment, extra_loss
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
+from .joint import land_loss, support_loss
+from .native import contour_loss
+from .landcover import LABELS
 from .runtime import build, restore, save, warm_start
 
 EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
+JOINT = ("land_aux", "edge_decoder", "change_decoder")
 
 
 def hard_background(logits, target):
@@ -98,7 +102,8 @@ class SpatialTrainer(Trainer):
             split_groups(optimizer, self.model.native_fusion, self.settings["native_lr"])
             for branch in (self.model.adaptive_fusion, self.model.small_head,
                            self.model.contour_refine, self.model.temporal_align, self.model.spectral,
-                           self.model.mask_refine):
+                           self.model.mask_refine, self.model.land_aux, self.model.edge_decoder,
+                           self.model.change_decoder):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -120,7 +125,7 @@ class SpatialTrainer(Trainer):
         dual = model.training and "nir" in inputs and mode in ("dual", "distill")
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
                      paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"),
-                     nir=inputs.get("nir"), dual=dual)
+                     nir=inputs.get("nir"), dual=dual, joint_land=model.training and "land_target" in inputs)
         positive = self.settings["pos_weights"].get(inputs["task"], 1.)
         if inputs.get("source") == "parcel-boundary":
             positive = self.settings.get("parcel_positive", 0.) or positive
@@ -162,6 +167,21 @@ class SpatialTrainer(Trainer):
                     kd = kd + spectral_distillation(pred["paired"], fused["paired"], inputs["paired_target"])
                 spatial = spatial + self.settings["nir_kd_weight"]*kd
                 self.custom_metrics["train"]["nir_kl"].update(kd.detach()/n)
+        if model.training:
+            extra = {}
+            if "land_target" in inputs:
+                extra["land_aux"] = land_loss(pred["land_logits"],inputs["land_target"])
+            if "edge_logits" in pred:
+                edge = pred["edge_logits"]
+                loss_edge = contour_loss(edge[:1],inputs["target"].to(edge.device))
+                if n==2:
+                    loss_edge = loss_edge+contour_loss(edge[1:],inputs["paired_target"].to(edge.device))
+                extra["edge_decoder"] = loss_edge
+            if "support" in pred:
+                extra["change_decoder"] = support_loss(pred["support"],inputs["target"])
+            for key,term in extra.items():
+                spatial = spatial + self.settings[key]*term
+                self.custom_metrics["train"][key].update(term.detach())
         # Rare requests must still train the language-only router.
         weight = self.source_weights.get((inputs["task"], inputs["source"]), 1.) if model.training else 1.
         loss = self.route_weights[inputs["task"]]*route + weight*spatial
@@ -193,7 +213,7 @@ class SpatialTrainer(Trainer):
         meta["tuning"].setdefault("multiscale", False)
         meta["tuning"].setdefault("explicit_mask", False)
         for name in ("local_match", "detail_gate", "presence", "native_fusion", "adaptive_fusion", "small_head",
-                     "contour_refine", "temporal_align", "spectral", "mask_refine"):
+                     "contour_refine", "temporal_align", "spectral", "mask_refine", *JOINT):
             meta["tuning"].setdefault(name, False)
         meta.setdefault("nir_mode", "rgb")
         for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight"):
@@ -201,7 +221,7 @@ class SpatialTrainer(Trainer):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
-        for key in EXTRA_LOSSES + MASK_WEIGHTS + MASK_FLAGS:
+        for key in EXTRA_LOSSES + MASK_WEIGHTS + MASK_FLAGS + JOINT + ("land_units","land_labels"):
             if self.settings.get(key, 0.) != meta.get(key, 0.):
                 raise ValueError("Resume mismatch: "+key)
         if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
@@ -236,7 +256,8 @@ def train(a):
                     local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
                     native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head,
                     contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb",
-                    mask_refine=getattr(a,"mask_refine",False))
+                    mask_refine=getattr(a,"mask_refine",False),
+                    **{key:bool(getattr(a,key,0.)) for key in JOINT})
     if a.resume:
         previous = json.loads((Path(a.resume)/"rs.json").read_text(encoding="utf8"))
         tuning.explicit_mask = previous["tuning"].get("explicit_mask", False)
@@ -275,6 +296,9 @@ def train(a):
         alignment = args.world_size * a.accumulate
         pairs = train_set.pair_queries(a.seed, alignment)
         settings.update(train_units=len(train_set), pair_alignment=alignment, pairs=pairs)
+    settings.update({key:getattr(a,key) for key in JOINT if getattr(a,key,0.)})
+    if tuning.land_aux:
+        settings.update(land_units=train_set.enable_land(), land_labels=list(LABELS))
     model = build(a.model, tuning, args.device)
     if a.init_from:
         warm_start(model, a.init_from, settings)

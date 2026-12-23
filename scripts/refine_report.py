@@ -135,14 +135,15 @@ def review_budget(counts,pos,area,budgets=(5000,8000,10000)):
     return available,summary
 
 
-def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.json"):
+def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.json",references=None):
     """Pair all available evaluated models by ground truth. Rebuild when a new model is ready."""
     root = ROOT if root is None else root
     names = [k for k,r in rows.items() if "cd" in r]
-    key = (root,filename,tuple(contrasts),tuple((k,rows[k]["sha256"]) for k in names))
+    references = references or {}
+    key = (root,filename,tuple(contrasts),tuple(references.items()),tuple((k,rows[k]["sha256"]) for k in names))
     if key in cache:
         return cache[key]
-    folders = {k:(PREVIOUS if k in PARENTS else root)/k for k in names}
+    folders = {k:references.get(k,PREVIOUS if k in PARENTS else root)/k for k in names}
     counts,pos,area = load_cases(names,folders=folders)
     hit,fp,fn = counts.transpose(2,0,1)
     small = (pos>0)&(100*pos<=area)
@@ -177,7 +178,7 @@ def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.jso
         r["small"] = [float(x[1]) for x in ci]
         require(abs(r["small"][0]-100*(rows[b]["small"]-rows[a]["small"]))<1e-8,
                 "Paired estimates disagree")
-    models = [k for k in names if k not in PARENTS]
+    models = [k for k in names if k not in PARENTS and k not in references]
     digest = gallery(rows,names,counts,root=root,models=models,filename=filename) if models else None
     cache[key] = dict(detail=out,delta=delta,gallery=digest)
     return cache[key]

@@ -61,6 +61,19 @@
      $('gaGroup').add(new Option('4B · '+title,key));
    }
  }
+ const atlas={semantic:'多类辅助',edges:'方向边界',tiles:'小变化',decoder:'双解码器',semantic_edges:'多类 + 边界',
+   semantic_tiles:'多类 + 小变化',joint:'三项联合',joint77:'三项联合 · B'};
+ for(const [k,v] of Object.entries(atlas))labels['atlas-'+k]=v;
+ for(const [key,title,base,arms] of [
+   ['atlasA','多类与解码器 · 单项','fresh',['semantic','edges','tiles','decoder']],
+   ['atlasMix','多类与解码器 · 组合','fresh',['semantic_edges','semantic_tiles','joint']],
+   ['atlasB','多类与解码器 · B 批复验','fresh77',['joint77']]]){
+   const keys=arms.map(k=>'atlas-'+k).filter(k=>week[k]);
+   if(keys.length && week['zoom-'+base]){
+     groups[key]=['zoom-'+base,...keys];
+     $('gaGroup').add(new Option('4B · '+title,key));
+   }
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){

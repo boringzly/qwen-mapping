@@ -11,6 +11,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from .model import TASKS
+from .landcover import SOURCES, check_schema, remap
 
 # Last wording is held back for evaluation. Each tuple has its own spatial target.
 REQUESTS = {
@@ -65,7 +66,9 @@ def read_nir(path, size):
         return torch.from_numpy(np.array(im))[None, None]
 
 
-def read_target(root, row, variant, size):
+def read_target(root, row, variant, size, *, joint=False):
+    if joint:
+        check_schema(row)
     if "boxes" in row:
         return [b["xyxy"] for b in row["boxes"] if variant != "intact" or not b["truncated"]]
     with Image.open(root/row["mask"]) as m:
@@ -86,7 +89,11 @@ def read_target(root, row, variant, size):
         if (a == ignore).all():
             raise ValueError("No labelled pixels in mask")
         target[a == ignore] = -1
-    return torch.from_numpy(target)[None, None]
+    binary = torch.from_numpy(target)[None, None]
+    if joint:
+        full = remap(a) if str(row["dataset"])=="3" else a
+        return binary, torch.from_numpy(full)[None, None]
+    return binary
 
 
 def records(root, split):
@@ -134,6 +141,7 @@ class Instructions(Dataset):
         self.units = None
         self.nir_files = {}
         self.scales = ()
+        self.joint_land = False
         if not self.items:
             raise ValueError(f"Empty {split} set")
 
@@ -171,6 +179,27 @@ class Instructions(Dataset):
 
     def __len__(self):
         return len(self.items) if self.units is None else len(self.units)
+
+    def enable_land(self):
+        """Use a full raster once per training unit, never attach it to model inputs."""
+        if self.split != "train" or not self.native:
+            raise ValueError("Joint land supervision requires native training images")
+        count = 0
+        for i in range(len(self)):
+            indices = (i,) if self.units is None else self.units[i]
+            first = self.items[indices[0]][0]
+            if str(first.get("dataset")) not in SOURCES:
+                continue
+            for j in indices:
+                row = self.items[j][0]
+                check_schema(row)
+                if row["mask"] != first["mask"]:
+                    raise ValueError("Different dense labels for paired prompts")
+            count += 1
+        if not count:
+            raise ValueError("No verified multiclass supervision available")
+        self.joint_land = True
+        return count
 
     def enable_nir(self, index, *, dropout=False, seed=42):
         """Explicit opt-in only. Drop whole images, not individual queries on the same image."""
@@ -217,8 +246,12 @@ class Instructions(Dataset):
         if list(size) != row["size"]:
             raise ValueError(f"Incorrect image size for {row['id']}")
         prompt = random.choice(prompts[:-1]) if self.split == "train" and len(prompts)>1 else prompts[-1]
+        joint = self.joint_land and str(row.get("dataset")) in SOURCES
+        target = read_target(self.root, row, variant, size, joint=joint)
         sample = dict(**inputs, prompt=prompt, task=task, variant=variant, size=size, id=row["id"],
-                      source=source_key(row, task)[1], target=read_target(self.root, row, variant, size))
+                      source=source_key(row, task)[1], target=target[0] if joint else target)
+        if joint:
+            sample["land_target"] = target[1]
         if task == "segment" and row["images"][0] in self.nir_files:
             path, expected = self.nir_files[row["images"][0]]
             rgb = inputs["native"][0].permute(1, 2, 0).numpy()

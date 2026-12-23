@@ -40,13 +40,16 @@ class NativeFusion(nn.Module):
         fine = self.stem(F.pad(rgb, (0, w % 2, 0, h % 2), mode="replicate"))
         return fine + resize(self.context(fine), fine.shape[-2:])
 
-    def forward(self, native, global_map, decoded, task, return_features=False, align=None, correction=None):
+    def forward(self, native, global_map, decoded, task, return_features=False, align=None, correction=None,
+                return_source=False):
         local = self.local_features(native)
+        source = local
         if correction is not None:
             local = local + correction
         if task == "change":
             a, b = local.chunk(2)
-            local = self.temporal(torch.cat([(a-b).abs(), (a+b)*.5], dim=1))
+            source = (a-b).abs()
+            local = self.temporal(torch.cat([source, (a+b)*.5], dim=1))
             if align is not None:
                 local = local + align(a, b)
         # Broadcast a single shared image across different category queries.
@@ -61,6 +64,8 @@ class NativeFusion(nn.Module):
         else:
             h, w = native.shape[-2:]
             residual = F.pixel_shuffle(z, 2)[..., :h, :w]
+        if return_source:
+            return residual, features, source
         return (residual, features) if return_features else residual
 
 

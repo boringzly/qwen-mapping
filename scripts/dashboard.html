@@ -129,6 +129,27 @@ details p{margin:.6em 0}
 <p class="small">局部放大在训练时抽取约三分之一的指定任务样本，分割优先选择地类边界，变化优先选择有变化的位置，空标注随机取窗。约束空图只对空标注图中得分最高的 0.1% 像素追加惩罚。正式评测始终使用完整输入，掩膜阈值 0.5，检测框阈值 0.3。</p>
 </details>
 </section>
+<section id="atlas" class="box" hidden>
+<div class="flex"><h2>4B · 多类别联合分割与解码器</h2><span class="badge" id="atStatus"></span></div>
+<p id="atNow" class="small"></p>
+<div class="flex"><b>3,400 张多类切片 · 768 · 4 层视觉微调</b>
+<label>对照项目<select id="atView">
+<option value="progress">训练进度与主要指标</option>
+<option value="focus">重点七类与十类分割</option>
+<option value="change">小变化、极小变化与空标注</option>
+<option value="paired">配对差值与区间</option>
+<option value="plan">模块组合与参数量</option>
+</select></label></div>
+<div class="scroll" id="atTable"></div>
+<p class="small" id="atNote"></p>
+<details><summary>结构变化与实验设计</summary>
+<p class="small">所有组从同一份 4B 局部监督权重出发，每组训练 2,742 步。前七组和 A 批换样对照使用完全相同的清单与种子 42，最后一组与 B 批换样对照使用种子 77。每张多类切片有两条指令，只计算一次全图类别损失。单要素标注不作多类真值。</p>
+<div class="scroll"><table><thead><tr><th>新增模块</th><th>输入与监督</th><th>推理时</th><th>新增参数</th></tr></thead>
+<tbody><tr><td>多类辅助</td><td>共享视觉特征和原图细节，学习十类和其他有效地表</td><td>关闭</td><td>17,483</td></tr>
+<tr><td>方向边界</td><td>水平与垂直细节、指令特征、前景轮廓</td><td>细化指定地类掩膜</td><td>11,372</td></tr>
+<tr><td>小变化</td><td>两期局部差异，每 8 × 8 像素判断有无变化</td><td>修正双时相掩膜</td><td>29,297</td></tr></tbody></table></div>
+<p class="small">推理仍输入 RGB 与自然语言，使用一份联合权重。自动路由、掩膜阈值 0.5 和框阈值 0.3 保持一致。各阶段核验通过才显示结果。<a href="#zoom-compare">切换参照模型</a> · <a href="#decoder">查看错分与图斑分析</a></p>
+</details></section>
 <section id="coverage" class="box" hidden>
 <div class="flex"><h2>4B · 局部监督能否改善分割和小变化判读</h2><span class="badge" id="cvStatus"></span></div>
 <p class="small">从 joint4 分别续训一轮。两组使用相同的 14,500 条指令，实验组额外计算 32 × 32 像素小块内的重叠误差，并抑制背景上的强响应。两组均使用纯 RGB 推理。</p>
@@ -377,13 +398,64 @@ if(d.refine){
    $('zmNow').textContent=z.done?'所有阶段已核验':current.map(([k,r])=>titles[k]+' · '+(stages[r.state]||'请检查')).join('　');
    $('zmData').textContent=(z.ready?'两批共 6,600 对变化影像已核验。':'新样本核验中。')+'每组独立训练 2,742 步。表中空白项等待验证，刷新页面可查看进度。';
    const focusLabels=['耕地','林地','水域','草地','居民地','道路','大棚'];
+   const next=d.atlas, further=next?Object.entries(next.rows):[];
+   if(next){
+     Object.assign(titles,{semantic:'A · 多类辅助',edges:'A · 方向边界',tiles:'A · 小变化',decoder:'A · 双解码器',
+       semantic_edges:'A · 多类 + 边界',semantic_tiles:'A · 多类 + 小变化',joint:'A · 三项联合',joint77:'B · 三项联合'});
+     $('atlas').hidden=false;
+     const nav=document.querySelector('header nav'),link=document.createElement('a');
+     link.href='#atlas';link.style.color='#a0ead7';link.textContent='多类与解码器';nav?.prepend(link);
+     $('atStatus').textContent='正式验证完成 '+further.filter(([,r])=>r.state==='complete').length+' / '+further.length;
+     const laneNames={pending:'准备中',waiting:'等待两条原队列结束',running:'运行中',paused:'已暂停',blocked:'核验受阻',complete:'完成',incomplete:'部分组未完成'};
+     $('atNow').textContent=next.updated+' 北京时间　'+next.lanes.map((v,i)=>'GPU '+i+' · '+(laneNames[v]||v)).join('　')+
+       '　首轮进度 '+rows.filter(([,r])=>r.state==='complete').length+' / 12';
+     const list=[['fresh',z.rows.fresh],...further.filter(([k])=>k!=='joint77'),['fresh77',z.rows.fresh77],['joint77',next.rows.joint77]];
+     const prior=k=>k==='fresh'||k==='fresh77';
+     const mean=(r,f)=>r.satellite?focusLabels.reduce((s,c)=>s+r.satellite.classes[c][f],0)/focusLabels.length:null;
+     function showAtlas(){
+       const view=$('atView').value;
+       let html,note;
+       if(view==='plan'){
+         const flag=v=>v?'启用':'—';
+         html=table(['实验','多类辅助','方向边界','小变化','种子','新增参数','可训练参数'],list.map(([k,r])=>cells([
+           titles[k],flag(k.startsWith('semantic')||k.startsWith('joint')),
+           flag(['edges','decoder','semantic_edges','joint','joint77'].includes(k)),
+           flag(['tiles','decoder','semantic_tiles','joint','joint77'].includes(k)),
+           k.endsWith('77')?77:42,(r.added||0).toLocaleString('en-US'),(52269550+(r.added||0)).toLocaleString('en-US')],prior(k))));
+         note='两行换样对照直接复用前 12 组的实验，未重复训练。参数量按可训练张量统计，包含训练专用辅助头。';
+       }else if(view==='paired'){
+         const ci=a=>a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']';
+         html=Object.keys(next.delta).length?table(['模型差值','十类 mIoU','边界 F1','小变化 IoU','新增命中','失去命中'],
+            Object.entries(next.delta).map(([k,v])=>cells([k.split(' − ').map(n=>titles[n]).join(' − '),ci(v.macro),ci(v.edge),ci(v.small),v.gained,v.lost]))):
+            '同组分割与变化结果核验后显示。';
+         note='差值为百分点。按 79 个空间组或 3,964 对小变化重采样 2,000 次，显示 95% 区间。';
+       }else if(view==='change'){
+         html=table(['实验','小变化 IoU','精确率','召回率','全漏 / 3964','极小全漏 / 803','空图有提示','空图 ≥1%'],
+           list.map(([k,r])=>{const v=prior(k)?z.detail[k]:next.detail[k];return cells([titles[k],pct(r.small),pct(r.small_precision),pct(r.small_recall),r.small_miss,r.tiny_miss,v?.any_empty,v?.large_empty],prior(k))}));
+         note='空标注 12,603 对，可能存在未标变化。结合图斑覆盖率和空图提示判断。';
+       }else if(view==='focus'){
+         html=table(['实验','重点七类 mIoU','七类边界 F1','十类 mIoU','十类边界 F1','道路 IoU','草地 IoU','原卫星 mIoU','航空 mIoU'],
+           list.map(([k,r])=>cells([titles[k],...[mean(r,'iou'),mean(r,'edge'),r.satellite?.macro,r.satellite?.edge,
+            r.satellite?.classes['道路']?.iou,r.satellite?.classes['草地']?.iou,r.broad?.macro,r.aerial?.macro].map(pct)],prior(k))));
+         note='重点七类为'+focusLabels.join('、')+'。新卫星各类等权，边界容差 2 像素。';
+       }else{
+         html=table(['实验','状态','步数','新卫星 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 3964','检测 F1@50'],
+           list.map(([k,r])=>cells([titles[k],state(r),steps(r),...[r.satellite?.macro,r.satellite?.edge,r.cd,r.small].map(pct),r.small_miss,pct(r.det)],prior(k))));
+         note='浅绿色为同批对照。横线表示该阶段尚未完成核验。两条原队列结束后才启动新训练。';
+       }
+       $('atTable').innerHTML=html;
+       $('atNote').textContent=note;
+     }
+     $('atView').onchange=showAtlas;
+     showAtlas();
+   }
    $('zmReference').add(new Option(titles.base+' · local','base'));
-   for(const [k,r] of rows)if(r.satellite)$('zmReference').add(new Option(titles[k],k));
+   for(const [k,r] of [...rows,...further])if(r.satellite)$('zmReference').add(new Option(titles[k],k));
    function showZoom(){
      const view=$('zmView').value, base=d.coverage.rows.local;
      const ref={...base,state:'parent',total:0};
-     const list=[['base',ref],...rows];
-     const q=k=>k==='base'?d.coverage.detail.local:z.detail[k];
+     const list=[['base',ref],...rows,...(view==='previous'?further:[])];
+     const q=k=>k==='base'?d.coverage.detail.local:z.detail[k]||next?.detail[k];
      let html,note;
      $('zmCompareTools').hidden=view!=='previous';
      if(view==='previous'){
@@ -457,7 +529,8 @@ if(d.refine){
    showZoom();
    openComparison();
    if(z.decoder){
-     const dc=z.decoder;
+     const dc={...z.decoder,runs:{...z.decoder.runs,...next?.decoder.runs},
+       errors:[...z.decoder.errors,...(next?.decoder.errors||[])]};
      $('decoder').hidden=false;
      const nav=document.querySelector('header nav');
      if(nav)for(const [id,label] of [['decoder','错分与漏检分析'],['zoom-compare','与上轮比'],['zoom','训练进度']]){
