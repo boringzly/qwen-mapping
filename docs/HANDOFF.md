@@ -4,7 +4,15 @@
 
 ## 当前实验
 
-**12 月 23 日 16:55 已切换为[结构优先顺序](ATLAS.md)。** 前六组完成，both 和 guard 保留原训练和全部评测。每张卡完成当前组后立即接自己的结构实验。GPU 0 先 semantic，GPU 1 先 decoder。fresh77 在 joint77 前跑，combined、combined77 和 guardcd 后移。新调度脚本已在后台等待原进程释放锁，勿重复启动。以 `work/runs/atlas-v1/priority.plan`、`logs/priority-main.log`、`logs/priority-lane{0,1}.log`、`logs/priority-report.log` 和各组实际阶段为准。当前部署为 `tools/priority-1223-01`。
+**12 月 23 日 17:55 夜间接续。** 两条队列分别在 17:25、17:37 完成交接，临时 stop 已由调度脚本正常解除。both、guard 已完成训练和分割验证，正在评测变化。查看 `logs/priority-lane{0,1}.log` 中的具体组别，lane 状态 running 只表示队列运行，并不证明结构组已经训练。原 12 组和结构 8 组的[看板](http://127.0.0.1:17869/#atlas)均在同步。
+
+### 夜间复核
+
+- 服务器上的独立 CPU 容器运行 [scripts/overnight.py](../scripts/overnight.py)，部署在 `tools/night-1223-01`。17:55 起每 3 分钟检查两个汇总，阶段变化时复核数据并生成 `work/runs/atlas-v1/OVERNIGHT.md`。最长运行 16 小时，或两轮均完成后结束。检查 `logs/overnight-1223.log`。只写这份报告，不更改训练、原看板或默认权重。如果服务已经结束且需要刷新，可在服务器项目目录单次执行 `bash tools/night-1223-01/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m scripts.overnight`。不要同时启动另一个报告进程。
+- [仓库对照表](OVERNIGHT.md) 是上一次人工核验快照。次日汇总时先用连接助手下载服务器报告到 runs，核对生成时间、文件摘要、实际阶段标记、summary.json 和表中差值，再更新仓库快照、实验记录和交接。空缺项不得当作零。保持用户已有文件不变，提交仅含代码和核验后的汇总。
+- 本次夜间另开了一份 15 小时的只读显卡采样，每分钟记录一次，查看 `logs/priority-gpu-1223.csv`。使用服务器 UTC 时间，列为时间、GPU 编号、核心温度、风扇百分比、功耗、利用率、已用显存、软件温控降频、硬件温控降频。已观测到软件温控降频。关注持续温控、容器退出、异常日志和验证进度，未调整风扇和功耗。不要清除人工暂停标记。
+
+**12 月 23 日 16:55 已切换为[结构优先顺序](ATLAS.md)。** 前六组完成，both 和 guard 保留原训练和全部评测。每张卡完成当前组后立即接自己的结构实验。GPU 0 先 semantic，GPU 1 先 decoder。fresh77 在 joint77 前跑，combined、combined77 和 guardcd 后移。新调度脚本已接管两张卡，勿重复启动。以 `work/runs/atlas-v1/priority.plan`、`logs/priority-main.log`、`logs/priority-lane{0,1}.log`、`logs/priority-report.log` 和各组实际阶段为准。当前部署为 `tools/priority-1223-01`。
 
 首次交接使用 `zoom-v1/stop` 临时硬链接让原队列在阶段结束后让出设备。它与 `atlas-v1/priority.handoff` 同源，双卡交接后由脚本自行解除。原结构等待脚本显示 paused 时先查 `handoff*.waiting`、接续进程和[看板](http://127.0.0.1:17869/#atlas)，不要手动删除标记或重启训练。原总览进程到期后另有同锁后续进程继续汇总。本机同步沿用 `-ThroughAtlas -Watch`。
 
