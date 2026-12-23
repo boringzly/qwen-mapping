@@ -4,7 +4,7 @@
 
 ## 当前实验
 
-12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。10:14，local77 和 control77 均已完成 2,742 步及新卫星标准指令验证，权重和该子集成绩已核验。此时其他阶段仍在运行。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
+12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。10:17，local77 和 control77 均已完成 2,742 步和分割验证，进入变化主库评测。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
 
 在首组进入验证前，已为新卫星和变化主库接入同一次推理的掩膜对照。服务器汇总和本机同步均已更新。上轮 local 的 76 条 CPU 检查、8 个图库实例和历史图斑统计已核验。每次接续检查 `summary.json` 的 `decoder.errors` 和 `decoder.runs`。主评测结束与辅助结果就绪分开确认。看板的[掩膜对照](http://127.0.0.1:17869/#decoder)可查看错误分布和差异像素。待两组复验完成，先对照 control77 与 local77，再与上一种子核对方向。权重选择结合边界 F1、小变化 IoU、漏检对数、空标注响应和目标检测表现。
 
