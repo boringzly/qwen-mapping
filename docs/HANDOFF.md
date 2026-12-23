@@ -4,6 +4,8 @@
 
 ## 当前实验
 
+12 月 23 日 11:42，control77 与 local77 已核验分割和变化主库成绩，正在执行 legacy。其余 10 组排队，atlas-v1 两条等待进程正常。看板的完成计数要求最后的 legacy 阶段也通过。已记录[首两组变化结果](ZOOM.md)。接手时先查看两个实验目录的实时状态。
+
 10:54，后续 [atlas-v1 八组](http://127.0.0.1:17869/#atlas) 已在服务器挂起等待。使用独立代码树 `tools/atlas-code` 与现有 Docker 镜像。两条原队列全部完成后自动接续，切勿手动抢占或重启。先查 `logs/atlas-lane0.log`、`logs/atlas-lane1.log`、`logs/atlas-watch.log` 与 `work/runs/atlas-v1/summary.json`。新旧两轮合并同步用 `& .\scripts\Sync-Dashboard.ps1 -ThroughAtlas`，持续同步时加 `-Watch`。原工作区已有一个持续同步进程。
 
 12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。10:17，local77 和 control77 均已完成 2,742 步和分割验证，进入变化主库评测。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
