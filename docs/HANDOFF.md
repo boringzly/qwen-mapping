@@ -1,12 +1,18 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 22 日。先读[本轮局部监督对照](COVERAGE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 23 日。先读[本轮实验](ZOOM.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
 
-12 月 22 日 14:27 启动 coverage-v1。两条 160 步短测已验完。GPU 0 为 control，GPU 1 为 local，正式训练均从周末 joint4 独立起步。每组 2,742 步后依次做分割、变化和旧任务评测。已检查两组通过 250 步并保存检查点。请查 `logs/coverage-lane0.log`、`logs/coverage-lane1.log`、`logs/coverage-v1-watch.log`，以及 `work/runs/coverage-v1/summary.json` 的 done、rows、hard 和 delta。不要根据旧实验的截止状态判断本轮进度。
+12 月 23 日 09:20 启动 zoom-v1，两条独立 Docker 队列，各 6 组。首组 control77、local77 均已保存第 500 步检查点。新训练批次 A、B 共 6,600 对，两次核验摘要一致，data.ready 已生成。请查 `logs/zoom-lane0.log`、`logs/zoom-lane1.log`、`logs/zoom-watch.log`、`work/runs/zoom-v1/summary.json` 和每个运行组的 logging.jsonl。状态 failed 表示该组有未完成阶段，其他独立组仍可能在运行。按[队列说明](ZOOM.md)核对后再处理，勿重复启动。
 
-新增风机批次因原图带框已整批排除出本轮训练清单。历史权重可能受影响。保留上轮暂停标记和原默认权重。原工作区执行 `& .\scripts\Sync-Dashboard.ps1 -ThroughCoverage` 可单次刷新[本机看板](http://127.0.0.1:17869/#coverage)。如需重新汇总，使用 `scripts.coverage_report`。正式评测全部结束后，核验聚合结果再同步到 Git。私有图库与逐条记录不能提交。
+原工作区可通过 `& .\scripts\Sync-Dashboard.ps1 -ThroughZoom` 单次刷新[本机看板](http://127.0.0.1:17869/#zoom)。服务器重新汇总使用 `scripts.zoom_report`。正式评测结束后，核验聚合结果再同步到 Git。保留原默认权重。
+
+## 12 月 22 日的局部监督对照
+
+coverage-v1 两组于 12 月 22 日 17:05 完成，见[结果与配对差值](COVERAGE_RESULTS.md)。本轮后十组复用已核验的 local 权重。
+
+新增风机批次因原图带框已整批排除出后续训练清单。历史权重可能受影响。私有图库与逐条记录不能提交。
 
 ## 12 月 21 日的边界与小变化实验
 

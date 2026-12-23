@@ -89,6 +89,21 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="zoom" class="box" hidden>
+<div class="flex"><h2>4B · 分割边界与小变化复验</h2><span class="badge" id="zmStatus"></span></div>
+<p class="small" id="zmData"></p>
+<div class="flex"><b id="zmNow"></b><label>对照项目<select id="zmView">
+<option value="main">综合结果与进度</option><option value="change">小变化与空标注</option>
+<option value="hard">上轮共同漏检</option><option value="paired">同图差值与区间</option>
+<option value="classes">卫星十类边界 F1</option><option value="iou">卫星十类 IoU</option>
+</select></label></div>
+<div class="scroll" id="zmRows"></div>
+<p class="small" id="zmNote"></p>
+<details><summary>怎样读这 12 组对照</summary>
+<p class="small">前两组从 joint4 出发，用种子 77 复验上轮局部监督。其余组均从上轮局部监督权重继续训练。每组 14,500 条指令，分割与检测不换样，变化主库按尺寸、正负和面积分档等量换样。A、B 两批互不重复，各 3,300 对。</p>
+<p class="small">局部放大在训练时抽取约三分之一的指定任务样本，分割优先选择地类边界，变化优先选择有变化的位置，空标注随机取窗。约束空图只对空标注图中得分最高的 0.1% 像素追加惩罚。正式评测始终使用完整输入，掩膜阈值 0.5，检测框阈值 0.3。</p>
+</details>
+</section>
 <section id="coverage" class="box" hidden>
 <div class="flex"><h2>4B · 局部监督能否改善分割和小变化判读</h2><span class="badge" id="cvStatus"></span></div>
 <p class="small">从 joint4 分别续训一轮。两组使用相同的 14,500 条指令，实验组额外计算 32 × 32 像素小块内的重叠误差，并抑制背景上的强响应。两组均使用纯 RGB 推理。</p>
@@ -326,6 +341,55 @@ if(d.refine){
  const cells=(v,on)=>'<tr'+(on?' class="active"':'')+'>'+v.map(x=>'<td>'+(x??'—')+'</td>').join('')+'</tr>';
  const state=r=>r.state.startsWith('failed-')?'<span class="bad">异常 · '+esc(r.state.slice(7))+'</span>':stages[r.state]||'待核验';
  const steps=r=>r.total?r.step+' / '+r.total+'<div class="track"><i style="width:'+100*r.step/r.total+'%"></i></div>':'—';
+ if(d.zoom){
+   const z=d.zoom, rows=Object.entries(z.rows);
+   const titles={base:'上轮局部监督',control77:'77 · 续训对照',local77:'77 · 局部监督',replay:'原样本再训',
+     fresh:'A · 换样对照',land:'A · 放大分割',change:'A · 放大变化',both:'A · 两项放大',guard:'A · 约束空图',
+     combined:'A · 两项放大 + 约束',guardcd:'A · 放大变化 + 约束',fresh77:'B · 换样对照',combined77:'B · 两项放大 + 约束'};
+   const current=rows.filter(([,r])=>busy(r)||r.state.startsWith('failed-')||['waiting-data','paused'].includes(r.state));
+   $('zoom').hidden=false;
+   $('zmStatus').textContent='正式验证完成 '+rows.filter(([,r])=>r.state==='complete').length+' / '+rows.length;
+   $('zmNow').textContent=z.done?'所有阶段已核验':current.map(([k,r])=>titles[k]+' · '+(stages[r.state]||'请检查')).join('　');
+   $('zmData').textContent=(z.ready?'两批共 6,600 对变化影像已核验。':'新样本核验中。')+'每组独立训练 2,742 步。表中空白项等待验证，刷新页面可查看进度。';
+   function showZoom(){
+     const view=$('zmView').value, base=d.coverage.rows.local;
+     const ref={...base,state:'parent',total:0};
+     const list=[['base',ref],...rows];
+     const q=k=>k==='base'?d.coverage.detail.local:z.detail[k];
+     let html,note;
+     if(view==='main'){
+       html=table(['模型','状态','训练步数','卫星 mIoU','边界 F1','航空 mIoU','变化 IoU','小变化 IoU','全漏 / 3964','检测 F1@50'],
+         list.map(([k,r])=>cells([titles[k],state(r),steps(r),...[r.satellite?.macro,r.satellite?.edge,r.aerial?.macro,r.cd,r.small].map(pct),r.small_miss,pct(r.det)],busy(r))));
+       note='卫星十类各 100 条验证指令，边界容差为原图 2 像素。变化验证 22,248 对，以建设用地变化为主。';
+     }else if(view==='change'){
+       html=table(['模型','小变化 IoU','精确率','召回率','全漏 / 3964','极小全漏 / 803','空图有响应','空图 ≥1%','空图预测面积'],
+         list.map(([k,r])=>cells([titles[k],...[r.small,r.small_precision,r.small_recall].map(pct),r.small_miss,r.tiny_miss,q(k)?.any_empty,q(k)?.large_empty,pct(r.empty)])));
+       note='小变化和极小变化分别占图幅的 1% 及以下、0.1% 及以下。空标注共 12,603 对，有响应的图对需要专家核实。';
+     }else if(view==='hard'){
+       html=table(['模型','均未画 / 268','均画偏 / 243','混合 / 173','找回总数 / 684','其中 IoU ≥10%','空图仍 ≥1% / 575'],
+         list.map(([k])=>{
+           const h=k==='base'?d.coverage.hard:z.hard, id=k==='base'?'local':k;
+           const subset=['silent','outside','mixed'].map(g=>h[g][id]);
+           const total=f=>subset.every(Boolean)?subset.reduce((n,s)=>n+s[f],0):null;
+           return cells([titles[k],...subset.map(s=>s?.hit),total('hit'),total('quality'),h.empty[id]?.remaining]);
+         }));
+       note='按上轮六个版本共同漏检的 684 对统计。找回要求预测与标注至少重合一个像素，同时查看掩膜范围。难例仅用于诊断。';
+     }else if(view==='paired'){
+       const ci=a=>a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']';
+       html=Object.keys(z.delta).length?table(['差值方向','卫星 mIoU','边界 F1','小变化 IoU','新增命中','失去命中'],
+         Object.entries(z.delta).map(([k,r])=>cells([k.split(' − ').map(n=>titles[n]).join(' − '),ci(r.macro),ci(r.edge),ci(r.small),r.gained,r.lost]))):'等待首组配对验证。';
+       note='单位为百分点。括号内为配对抽样 2,000 次的 95% 区间，卫星分割按 79 个空间组，变化按图对。区间未包含训练随机性。';
+     }else{
+       const labels=Object.keys(base.satellite.classes);
+       html=table(['模型',...labels.map(esc)],list.map(([k,r])=>cells([titles[k],...labels.map(c=>pct(r.satellite?.classes[c][view==='iou'?'iou':'edge']))])));
+       note='同一批验证图像与指令，各类别等权。';
+     }
+     $('zmRows').innerHTML=html;
+     $('zmNote').textContent=note;
+   }
+   $('zmView').onchange=showZoom;
+   showZoom();
+ }
  if(d.coverage){
    const c=d.coverage, models=Object.entries(c.rows), short=Object.entries(c.short);
    const name=k=>({joint4:'joint4 起点',control:'续训对照',local:'局部监督'})[k.replace('pilot_','')];

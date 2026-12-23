@@ -56,6 +56,9 @@ def cli():
     t.add_argument("--change-rescue", type=float, default=0., help="Encourage hits on small positive change pairs")
     t.add_argument("--change-guard", type=float, default=0., help="Suppress strong responses away from annotated change")
     t.add_argument("--tile-overlap", type=float, default=0., help="Local overlap and hard background loss on land and change masks")
+    t.add_argument("--zoom-land", action="store_true", help="Train with synchronized crops of land boundaries")
+    t.add_argument("--zoom-change", action="store_true", help="Train with matched two-date crops")
+    t.add_argument("--empty-guard", type=float, default=0., help="Penalize high scores on empty change pairs")
     t.add_argument("--presence-weight", type=float, default=0., help="Pair-level change classification weight")
     t.add_argument("--pair-queries", action="store_true", help="Train distinct class requests on one shared image")
     t.add_argument("--pair-weight", type=float, default=.25, help="Weight for matched vs swapped query ranking")
@@ -110,7 +113,7 @@ def cli():
         if a.vision_lr is None:
             a.vision_lr = a.lr * .05
         if (a.native_lr is not None or a.adaptive_fusion or a.small_head or a.contour_refine
-                or a.temporal_align or a.mask_refine) and not a.native_fusion:
+                or a.temporal_align or a.mask_refine or a.zoom_land or a.zoom_change) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
         if a.native_lr is None:
             a.native_lr = a.lr
@@ -121,7 +124,7 @@ def cli():
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
                 a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard,
-                a.tile_overlap)):
+                a.tile_overlap,a.empty_guard)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

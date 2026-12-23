@@ -43,18 +43,18 @@ def hard_cases(counts, pos, area, models):
     return report
 
 
-def diagnose(rows, previous, cache):
-    models = tuple(k for k in WEIGHTS if "cd" in rows[k])
-    key = ("cohorts", tuple((k,rows[k]["sha256"]) for k in models))
+def diagnose(rows, previous, cache, *, root=ROOT, arms=WEIGHTS):
+    models = tuple(k for k in arms if "cd" in rows[k])
+    key = ("cohorts", root, tuple((k,rows[k]["sha256"]) for k in models))
     if key not in cache:
         folders = {}
         for name in HISTORY:
-            root = PREVIOUS if name in PARENTS else LAST
+            source = PREVIOUS if name in PARENTS else LAST
             old = previous["rows"][name]
-            actual = get_phase(cache, root, name, "change", old["sha256"])
+            actual = get_phase(cache, source, name, "change", old["sha256"])
             require(all(old[k] == actual[k] for k in FIELDS), "Historical change scores differ")
-            folders[name] = root/name
-        folders.update({name:ROOT/name for name in models})
+            folders[name] = source/name
+        folders.update({name:root/name for name in models})
         counts, pos, area = load_cases((*HISTORY, *models), folders=folders)
         cache[key] = hard_cases(counts, pos, area, models)
     return cache[key]

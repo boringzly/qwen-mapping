@@ -36,6 +36,22 @@
    labels['coverage-control']='续训对照';labels['coverage-local']='局部监督';
    $('gaGroup').add(new Option('joint4 · 局部监督对照','coverage'));
  }
+ const zoomLabels={control77:'77 · 续训对照',local77:'77 · 局部监督',replay:'原样本再训',fresh:'A · 换样对照',
+   land:'A · 放大分割',change:'A · 放大变化',both:'A · 两项放大',guard:'A · 约束空图',guardcd:'A · 放大变化 + 约束',
+   combined:'A · 两项放大 + 约束',fresh77:'B · 换样对照',combined77:'B · 两项放大 + 约束'};
+ for(const [k,v] of Object.entries(zoomLabels))labels['zoom-'+k]=v;
+ for(const [key,title,base,arms] of [
+   ['seed','随机种子复验','joint4',['control77','local77']],
+   ['refresh','原样本与换样','coverage-local',['replay','fresh']],
+   ['crops','分割与变化放大','coverage-local',['fresh','land','change','both']],
+   ['guard','空标注约束','coverage-local',['fresh','guard','guardcd','both','combined']],
+   ['batchB','第二批复验','coverage-local',['fresh77','combined77']]]){
+   const keys=arms.map(k=>'zoom-'+k).filter(k=>week[k]);
+   if(keys.length && week[base]){
+     groups[key]=[base,...keys];
+     $('gaGroup').add(new Option('4B · '+title,key));
+   }
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){

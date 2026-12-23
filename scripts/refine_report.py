@@ -185,10 +185,12 @@ def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.jso
 
 def markdown(data, *, title="4B 分割边界和小变化对照"):
     rows = {k:v for k,v in data["rows"].items() if v["state"] in ("parent","complete")}
-    blocks = ["# "+title,"## 160 步独立短测",
-              table(["模型","新卫星 IoU","边界 F1","小变化 IoU","精确率","召回率","零命中 / 224",
-                     "极小零命中 / 96","空图面积","正确路由 / 584"],
-                    [[k,*[r[f] for f in COLUMNS]] for k,r in data["short"].items() if "small" in r])]
+    blocks = ["# "+title]
+    if data.get("short"):
+        blocks += ["## 160 步独立短测",
+            table(["模型","新卫星 IoU","边界 F1","小变化 IoU","精确率","召回率","零命中 / 224",
+                   "极小零命中 / 96","空图面积","正确路由 / 584"],
+                  [[k,*[r[f] for f in COLUMNS]] for k,r in data["short"].items() if "small" in r])]
     if data["done"] or (data.get("finished") and data.get("cutoff")):
         blocks += ["## 正式验证",
             table(["模型","新卫星 IoU","边界 F1","原卫星 IoU","边界 F1","航空 IoU","边界 F1","旧检测 F1"],

@@ -1,8 +1,9 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
 param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend,
-      [switch]$ThroughRefine, [switch]$ThroughCoverage)
+      [switch]$ThroughRefine, [switch]$ThroughCoverage, [switch]$ThroughZoom)
 $ErrorActionPreference = 'Stop'
+if ($ThroughZoom) {$ThroughCoverage=$true}
 if ($ThroughCoverage) {$ThroughRefine=$true}
 if ($ThroughRefine) {$ThroughWeekend=$true}
 if ($ThroughWeekend) {$ThroughExtension=$true}
@@ -14,7 +15,7 @@ $dir = Join-Path $project 'runs/dashboard'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
-$end = [datetime]::UtcNow.AddHours($(if ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
+$end = [datetime]::UtcNow.AddHours($(if ($ThroughZoom) {25} elseif ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
 # Bound stalled network transfers only in the dedicated -File watcher process.
 # Terminate the transfer, leaving Connect-Project's cleanup and the retry loop intact.
 $cli=[Environment]::GetCommandLineArgs()
@@ -48,6 +49,7 @@ do {
             -not $page.Contains('id="data" type="application/json"')) {throw 'Incomplete dashboard.'}
         $extensionReady=$page.Contains('"extension": {"done": true')
         $coverageReady=$page -match '"coverage":\s*\{"done":\s*true'
+        $zoomReady=$page -match '"zoom":\s*\{"done":\s*true'
         $refineReady=($page -match '"refine":\s*\{"done":\s*true') -or
             ($page -match '"refine":\s*\{"done":\s*false,\s*"finished":\s*true,\s*"cutoff":\s*true')
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
@@ -187,14 +189,17 @@ do {
                         if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
                             $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
                     }
-                    foreach ($study in @('refine','coverage')) {
+                    foreach ($study in @('refine','coverage','zoom')) {
                         $report=$summary[$study]
                         $digest=$report.gallery
                         if ($digest -notmatch '^[a-f0-9]{64}$') {continue}
-                        $isNew=$study -eq 'coverage'
-                        $download=if ($isNew) {$ThroughCoverage} else {$ThroughRefine}
-                        $parents=if ($isNew) {1} else {2}
-                        $allowed=if ($isNew) {'^(control|local)$'} else {'^(joint4|small4)-(refined|control|loss|sides)$'}
+                        $download=@{zoom=$ThroughZoom;coverage=$ThroughCoverage;refine=$ThroughRefine}[$study]
+                        $parents=@{zoom=0;coverage=1;refine=2}[$study]
+                        $allowed=@{
+                            zoom='^(control77|local77|replay|fresh|land|change|both|guard|combined|guardcd|fresh77|combined77)$'
+                            coverage='^(control|local)$'
+                            refine='^(joint4|small4)-(refined|control|loss|sides)$'
+                        }[$study]
                         $rfPath=Join-Path $dir "private-$study.json"
                         if ($download -and (-not (Test-Path -LiteralPath $rfPath) -or
                                 (Get-FileHash -LiteralPath $rfPath).Hash -ne $digest)) {
@@ -212,7 +217,7 @@ do {
                                 if ($key -cnotmatch $allowed -or -not $report.detail.Contains($key) -or
                                     -not $rf.models[$key] -or $rf.models[$key] -ne $report.rows[$key].sha256 -or
                                     $rf.predictions[$key].Count -ne $ext.items.Count) {throw "Different $study model"}
-                                $id=if ($isNew) {"coverage-$key"} else {$key}
+                                $id=if ($study -eq 'refine') {$key} else {"$study-$key"}
                                 $week.predictions[$id]=$rf.predictions[$key]
                                 $week.models[$id]=$rf.models[$key]
                             }
@@ -229,7 +234,7 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughCoverage -or $coverageReady) -and
+        if ((-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
             (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
             (-not $ThroughExtension -or $extensionReady) -and
             $page.Contains('data-status="done"') -and (-not $ThroughMasks -or
@@ -240,7 +245,7 @@ do {
     } finally {
         if (Test-Path -LiteralPath $temp) {Remove-Item -LiteralPath $temp}
     }
-    if ($Watch) {Start-Sleep -Seconds $(if ($ThroughRefine) {75} elseif ($ThroughWeekend) {150} else {75})}
+    if ($Watch) {Start-Sleep -Seconds $(if ($ThroughZoom) {120} elseif ($ThroughRefine) {75} elseif ($ThroughWeekend) {150} else {75})}
 } while ($Watch -and [datetime]::UtcNow -lt $end)
 } finally {
     if ($guard) {Remove-Job -Job $guard -Force}

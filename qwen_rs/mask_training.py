@@ -4,9 +4,9 @@ import hashlib
 import torch
 from torch.nn import functional as F
 
-MASK_FLAGS = ("land_d4", "date_jitter")
+MASK_FLAGS = ("land_d4", "date_jitter", "zoom_land", "zoom_change")
 MASK_WEIGHTS = ("land_exclusion", "land_contour", "land_sides", "change_tversky", "change_rescue",
-                "change_guard", "tile_overlap")
+                "change_guard", "tile_overlap", "empty_guard")
 
 
 def transform(x, code):
@@ -15,13 +15,76 @@ def transform(x, code):
     return torch.rot90(x, code % 4, (-2,-1)).contiguous()
 
 
+def zoom(sample, key, land):
+    """Apply a shared 1.5x or 2x crop to both dates, all prompts and both image branches."""
+    if key[4] >= 85:
+        return sample
+    target = sample["target"]
+    h,w = target.shape[-2:]
+    if min(h,w)<32:
+        return sample
+    # Take the source grid before the global resize whenever available.
+    native = sample.get("native")
+    if native is None or native.shape[-2:] != (h,w):
+        raise ValueError("Zoom requires aligned native imagery")
+    if land:
+        masks = [target]
+        if "paired_target" in sample:
+            masks.append(sample["paired_target"])
+        stack = torch.cat(masks,1)
+        fg = F.max_pool2d((stack>0).float(),3,1,1)
+        bg = F.max_pool2d((stack==0).float(),3,1,1)
+        anchor = ((fg*bg>0) & (stack>=0)).any(1)[0]
+    else:
+        anchor = target[0,0]>0
+    scale = .5 if key[5]&1 else 2/3
+    ch,cw = round(h*scale),round(w*scale)
+    points = anchor.nonzero()
+    if len(points):
+        y,x = points[int.from_bytes(key[6:10],"big")%len(points)].tolist()
+    else:
+        y,x = None,None
+    def start(length, span, center, offset):
+        lo,hi = 0,length-span
+        if center is not None:
+            # Keep context around an anchor, including when it lies on the
+            # background side of a boundary. Clip to the actual image edges.
+            margin = span//4
+            lo = max(0,min(length-span,center-span+1+margin))
+            hi = min(length-span,max(0,center-margin))
+        return lo + int.from_bytes(key[offset:offset+4],"big")%(hi-lo+1)
+    top,left = start(h,ch,y,10),start(w,cw,x,14)
+    def crop(z):
+        return z[...,top:top+ch,left:left+cw]
+    out = sample.copy()
+    for k in ("target","paired_target"):
+        if k in sample:
+            region = crop(sample[k])
+            if not (region>=0).any():
+                return sample
+            out[k] = F.interpolate(region.float(),(h,w),mode="nearest-exact").to(sample[k].dtype)
+    def rgb(shape):
+        z = F.interpolate(crop(native).float(),shape,mode="bilinear",align_corners=False)
+        return z.round().clamp(0,255)
+    out["native"] = rgb((h,w)).to(native.dtype)
+    out["images"] = (rgb(sample["images"].shape[-2:])/127.5-1).to(sample["images"].dtype)
+    if "nir" in sample:
+        out["nir"] = F.interpolate(crop(sample["nir"]).float(),(h,w),mode="bilinear",
+                                   align_corners=False).to(sample["nir"].dtype)
+    return out
+
+
 def augment(sample, settings):
     """Same sampled geometry for all resolutions and labels, stable across workers and resume."""
     land = settings.get("land_d4") and sample["source"] == "land-cover-v2" and sample["task"] == "segment"
     change = settings.get("date_jitter") and sample["task"] == "change"
-    if not (land or change):
+    zoom_land = settings.get("zoom_land") and sample["task"]=="segment" and sample["source"]=="land-cover-v2"
+    zoom_cd = settings.get("zoom_change") and sample["task"]=="change"
+    if not (land or change or zoom_land or zoom_cd):
         return sample
     key = hashlib.sha256(f'{settings["seed"]}/{sample["id"]}'.encode()).digest()
+    if zoom_land or zoom_cd:
+        sample = zoom(sample,key,zoom_land)
     out = sample.copy()
     if land:
         for k in ("images","native","target","paired_target","nir"):
@@ -29,7 +92,7 @@ def augment(sample, settings):
                 out[k] = transform(sample[k],key[0])
         if key[0] % 2:
             out["size"] = sample["size"][::-1]
-    elif key[0] & 1:
+    elif change and key[0] & 1:
         # One date only. Apply the same RGB gain and offset to global and native views.
         date = key[1] % 2
         gain = .92 + .16*key[2]/255
@@ -134,10 +197,20 @@ def tile_overlap(logits, target, side=32):
     return local + .5*hard
 
 
+def empty_guard(logits, target):
+    """A small penalty on the strongest 0.1% of valid pixels on empty pairs only."""
+    z = resize(logits,target)
+    k = max(1,z.numel()//1000)
+    top = z.masked_fill(target!=0,-torch.inf).flatten().topk(k,sorted=False).values
+    return (~(target>0).any())*F.softplus(top).mean()
+
+
 def extra_loss(pred, sample, settings):
     loss = 0.
     if sample["task"] == "change" and settings.get("change_tversky"):
         loss = settings["change_tversky"]*change_tversky(pred["output"],sample["target"])
+    if sample["task"] == "change" and settings.get("empty_guard"):
+        loss = loss + settings["empty_guard"]*empty_guard(pred["output"],sample["target"])
     if sample["task"] == "change" and (settings.get("change_rescue") or settings.get("change_guard")):
         loss = loss + local_change(pred["output"], sample["target"], settings.get("change_rescue",0.),
                                    settings.get("change_guard",0.))
