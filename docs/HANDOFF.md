@@ -4,6 +4,8 @@
 
 ## 当前实验
 
+12 月 23 日 15:00，zoom-v1 已完成四组全套验证，见[换样对照](ZOOM.md)。land 和 change 正在训练，后续均以 fresh 为对照检查放大效果。atlas-v1 两条队列仍在等待。看板同步正常，具体进度请查实时日志。
+
 12 月 23 日 11:42，control77 与 local77 已核验分割和变化主库成绩，正在执行 legacy。其余 10 组排队，atlas-v1 两条等待进程正常。看板的完成计数要求最后的 legacy 阶段也通过。已记录[首两组变化结果](ZOOM.md)。接手时先查看两个实验目录的实时状态。
 
 10:54，后续 [atlas-v1 八组](http://127.0.0.1:17869/#atlas) 已在服务器挂起等待。使用独立代码树 `tools/atlas-code` 与现有 Docker 镜像。两条原队列全部完成后自动接续，切勿手动抢占或重启。先查 `logs/atlas-lane0.log`、`logs/atlas-lane1.log`、`logs/atlas-watch.log` 与 `work/runs/atlas-v1/summary.json`。新旧两轮合并同步用 `& .\scripts\Sync-Dashboard.ps1 -ThroughAtlas`，持续同步时加 `-Watch`。原工作区已有一个持续同步进程。
