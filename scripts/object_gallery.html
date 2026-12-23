@@ -1,7 +1,8 @@
 <section class="box" id="ten-gallery">
 <div class="flex"><h2>掩膜和目标框 · 验证图</h2><label>地物与样例<select id="gaSample"></select></label></div>
 <div id="gaDecoderTools" class="flex" hidden>
-<button id="gaDecoderGo" type="button">查看同一权重的掩膜差异</button>
+<button id="gaDecoderGo" type="button">查看上轮权重的 8 个对照样例</button>
+<a class="reviewLink" href="#decoder">返回错分与漏检分析</a>
 <label id="gaDecoderLabel" hidden><input type="checkbox" id="gaDelta">只标出相对原始预测的增减</label></div>
 <p class="small" id="gaDecoderInfo" hidden>上轮局部监督权重，同一份模型输出。以 CPU 推理检查显示效果，单图分数不代表完整验证。分割每类取首个有标注样例，变化按面积分档取首例。灰色为忽略区。</p>
 <label id="gaStudy" hidden>实验对照<select id="gaGroup">
@@ -87,7 +88,7 @@
  };
  if(examples.length&&$('dcNote')){
    const button=document.createElement('button');
-   button.textContent='对照原图、标注和掩膜';
+   button.textContent='对照原图、标注和掩膜 · 上轮权重 8 例';
    button.onclick=$('gaDecoderGo').onclick;
    $('dcNote').after(button);
  }

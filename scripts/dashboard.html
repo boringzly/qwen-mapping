@@ -408,6 +408,12 @@ if(d.refine){
    if(z.decoder){
      const dc=z.decoder;
      $('decoder').hidden=false;
+     const nav=document.querySelector('header nav');
+     if(nav)for(const [id,label] of [['decoder','错分与漏检分析'],['zoom','训练进度']]){
+       const link=document.createElement('a');
+       link.href='#'+id;link.textContent=label;link.style.color='#a0ead7';
+       nav.prepend(link);
+     }
      $('dcError').hidden=!dc.errors.length;
      const named={base:'原始掩膜',box:'两次均值滤波',guided:'亮度引导滤波',low:'阈值 0.35',high:'阈值 0.65',trim:'去掉孤立弱响应',grow:'保留相邻弱响应'};
      const ci=a=>a?a[0].toFixed(3)+' ['+a.slice(1).map(x=>x.toFixed(3)).join(', ')+']':'—';
