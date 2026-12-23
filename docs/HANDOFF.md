@@ -1,15 +1,21 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 23 日。先读[本轮实验](ZOOM.md)、[下一轮多类辅助与解码器](ATLAS.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 24 日。先读[局部放大](ZOOM.md)、[多类辅助与解码器](ATLAS.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**12 月 24 日 07:11（北京时间）。** 结构实验 8/8 在 06:53 完成，原放大实验 9/12 完成。GPU 0 正在评测 combined 的变化主库，之后还有原三任务验证和 combined77。GPU 1 已从 joint77 接续 guardcd 训练。两个 priority 队列正常运行，已确认[本机看板](http://127.0.0.1:17869/#atlas)有完整的八组结果。队列总完成标记还要等其余放大实验结束。不要重启已有任务。
+
+[结构分析](ATLAS_EFFECTS.md)包含八种 A 批组合、联合结构 B 批复验和共同漏检。A 批小变化解码最值得单独复验。三项联合对七类均值没有稳定改善，B 批未复现小变化 IoU 增益。保留原默认权重和阈值。建议下一轮优先做同批 tiles、decoder 与对应对照，边界按指令和地类控制修正强度。按[实验记录](EXPERIMENTS.md)区分全空、零重合和空标注待复核，不把验证样本送入训练。复算入口见[结构实验说明](ATLAS.md)。
+
+### 交接过程
 
 **12 月 23 日 17:55 夜间接续。** 两条队列分别在 17:25、17:37 完成交接，临时 stop 已由调度脚本正常解除。both、guard 已完成训练和分割验证，正在评测变化。查看 `logs/priority-lane{0,1}.log` 中的具体组别，lane 状态 running 只表示队列运行，并不证明结构组已经训练。原 12 组和结构 8 组的[看板](http://127.0.0.1:17869/#atlas)均在同步。
 
 ### 夜间复核
 
 - 服务器上的独立 CPU 容器运行 [scripts/overnight.py](../scripts/overnight.py)，部署在 `tools/night-1223-01`。17:55 起每 3 分钟检查两个汇总，阶段变化时复核数据并生成 `work/runs/atlas-v1/OVERNIGHT.md`。最长运行 16 小时，或两轮均完成后结束。检查 `logs/overnight-1223.log`。只写这份报告，不更改训练、原看板或默认权重。如果服务已经结束且需要刷新，可在服务器项目目录单次执行 `bash tools/night-1223-01/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m scripts.overnight`。不要同时启动另一个报告进程。
-- [仓库对照表](OVERNIGHT.md) 是上一次人工核验快照。次日汇总时先用连接助手下载服务器报告到 runs，核对生成时间、文件摘要、实际阶段标记、summary.json 和表中差值，再更新仓库快照、实验记录和交接。空缺项不得当作零。保持用户已有文件不变，提交仅含代码和核验后的汇总。
+- [仓库对照表](OVERNIGHT.md) 是核验快照，仅列同批可比的实验。刷新时先用连接助手下载服务器报告到 runs，核对生成时间、文件摘要、实际阶段标记、summary.json 和表中差值，再更新仓库快照、实验记录和交接。空缺项不得当作零。保持用户已有文件不变，提交仅含代码和核验后的汇总。
 - 本次夜间另开了一份 15 小时的只读显卡采样，每分钟记录一次，查看 `logs/priority-gpu-1223.csv`。使用服务器 UTC 时间，列为时间、GPU 编号、核心温度、风扇百分比、功耗、利用率、已用显存、软件温控降频、硬件温控降频。已观测到软件温控降频。关注持续温控、容器退出、异常日志和验证进度，未调整风扇和功耗。不要清除人工暂停标记。
 
 **12 月 23 日 16:55 已切换为[结构优先顺序](ATLAS.md)。** 前六组完成，both 和 guard 保留原训练和全部评测。每张卡完成当前组后立即接自己的结构实验。GPU 0 先 semantic，GPU 1 先 decoder。fresh77 在 joint77 前跑，combined、combined77 和 guardcd 后移。新调度脚本已接管两张卡，勿重复启动。以 `work/runs/atlas-v1/priority.plan`、`logs/priority-main.log`、`logs/priority-lane{0,1}.log`、`logs/priority-report.log` 和各组实际阶段为准。当前部署为 `tools/priority-1223-01`。
