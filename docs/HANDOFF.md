@@ -4,6 +4,14 @@
 
 ## 当前实验
 
+**12 月 24 日 16:53（北京时间）。** 今晚优先跑完 [8 组小变化专项及两组后移实验](RESCUE.md)，两张卡各自接续最多两组权重对照。GPU 1 正在训练 rescue，16:53 达 555/2742 步。GPU 0 在 fusion77 变化验证。两条 balance 队列均为 waiting。不要重复启动。进程、阶段与锁优先于文档快照。
+
+- 查看 `logs/rescue-priority*.log`、`logs/balance-lane{0,1}.log`、`logs/{detail,rescue,balance}-report.log`，核对 `work/runs/{detail,rescue,balance}-v1/*.state`、.done 标记、磁盘与温控。交接时 detail-v1/stop 是调度器的专用硬链接，不能删除。见[恢复说明](RESCUE.md)。不要重启已有训练或重复评测。留意两卡软件温控降频，未调整硬件参数。
+- 本卡完成后移组后，GPU 1 执行 weak_neg、strong_local，GPU 0 执行 strong_neg、weak_local。北京时间 25 日 08:00 后不再开启新补充组，已启动的组完整评测。原两轮按原计划完成。补充实验只改一个训练权重，继续对照 A 批 875 对及六项误报。未启动组不得计入已评测数。
+- [看板](http://127.0.0.1:17869/#balance)使用 `-ThroughBalance -Watch`，同时展示前三轮、同图掩膜和专家判读。若本机离线，服务器独立推进，重新连接后核对最新汇总。只同步经验证的聚合数据与代码。
+
+## 优先队列启动记录
+
 **12 月 24 日 16:43（北京时间）。** 按用户要求，将[小变化专项](RESCUE.md)提前，保留已启动组、全部结果与检查点。16:43:30，hires 四阶段完成，GPU 1 随即启动 rescue。GPU 0 当时仍在评测 fusion77 的变化检测。原八组的 spatial、temporal 都后移到本卡四组专项之后。两轮原清单、训练预算、基线、阈值及默认推理模型保持不变。
 
 | 本卡顺序 | 先完成 | 四组专项 | 最后补跑 |

@@ -61,6 +61,21 @@ nvidia-smi --query-gpu=index,temperature.gpu,memory.used,utilization.gpu --forma
 - [报告](../scripts/detail_report.py)每 90 秒从上一轮看板合并已核验结果，最长 72 小时。若进程已退出，可用 `bash tools/rescue-1224-03/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -u -m scripts.detail_report --rescue --watch` 恢复。最终聚合表在 `work/runs/rescue-v1/RESULTS.md`。
 - 本机同步为 `& .\scripts\Sync-Dashboard.ps1 -ThroughRescue -Watch`，每 120 秒更新。依赖原工作区本机连接配置。私有图库、日志、权重、逐对明细和专家判读留在本地或训练服务器。
 
+## 12 月 24 日夜间接续
+
+16:51 启动[夜间补充队列](../scripts/run_balance.sh)，服务器副本为 `tools/balance-1224-01`。原来的四组专项和后移实验仍保持各卡原顺序。本卡 detail 队列写入 lane.finished 并释放 GPU 锁后，核验本卡两轮状态、显存、暂停标志和磁盘。两卡互不等待。专项合并看板最后写入的 rescue-v1/lane.finished 不是每卡可用的判据。
+
+所有补充实验均保持 A 批、种子 42、4B local 父权重、训练单元、优化步数、验证集及阈值不变。[参数配置](../scripts/balance.py)以三项联合为参照，候选分支权重保持 0.12。每组只改变以下一项权重。检验减轻背景抑制能否找回小变化、加强抑制能否减少误报，以及局部监督是否过强或过弱。仍以 tiles 全漏低于 875 对、六项误报均不增加判定。
+
+| 本卡顺序 | GPU 1 | GPU 0 |
+|---|---|---|
+| 第一组 | weak_neg 困难负样本 0.035 → 0.015 | strong_neg 困难负样本 0.035 → 0.07 |
+| 第二组 | strong_local 局部监督 0.12 → 0.24 | weak_local 局部监督 0.12 → 0.06 |
+
+北京时间 12 月 25 日 08:00 截止新开补充组，之后未启动组标为 deferred，保留空值。已经启动的训练及三个验证阶段继续完成。队列或主机故障、人工暂停、资源冲突时保留现场，不能强制抢卡。查看 `logs/balance-lane{0,1}.log`、`logs/balance-report.log`、`work/runs/balance-v1/*.state` 和各组日志。若原进程已退出且原因已解决，确认没有人工暂停和占用，再从服务器项目根目录用 `bash tools/balance-1224-01/scripts/run_balance.sh 1` 或末尾参数 0 接续原卡。已完成的阶段不会重复。上游优先队列仍按前文恢复。
+
+[夜间报告](../scripts/balance_report.py)每 90 秒合并已核验结果和原看板。正常运行不必重启。仅在报告进程退出且仍有待更新项目时，执行 `bash tools/balance-1224-01/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -u -m scripts.balance_report --watch`。本机看板切到 `& .\scripts\Sync-Dashboard.ps1 -ThroughBalance -Watch`，覆盖上述各轮、私有样例和专家判读。最终报告在 `work/runs/balance-v1/RESULTS.md`。
+
 ## 验证记录
 
 已核验两批训练及验证清单、父权重和两组对照。原镜像 CPU 完成真实 4B、1024×1024 双时相训练样本的前向与反向，三个新损失均为有限正值，原小变化头、候选分支和视觉层均有非零梯度。小模型通过 MS-SWIFT 断点恢复与连续训练一致性检查。隔离临时目录回放历史八组数据，通过 11 项配对、每组 66 个样例及最终报告检查。回放数据没有写入正式实验。

@@ -49,11 +49,11 @@ LIMITS = ("any_empty", "medium_empty", "large_empty", "empty_fp", "small_fp", "f
 BASELINE = (2785, 1749, 617, 12089723, 19290706, 97883073)
 
 
-def checks(rows, stats):
+def checks(rows, stats, jobs=JOBS):
     require(rows["tiles"]["small_miss"] == 875 and
             tuple(stats["tiles"][k] for k in LIMITS) == BASELINE, "Changed A control")
     out = {}
-    for name in JOBS:
+    for name in jobs:
         if name not in stats:
             continue
         base = control(name)

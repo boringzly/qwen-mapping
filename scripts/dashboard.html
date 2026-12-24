@@ -105,6 +105,14 @@ details p{margin:.6em 0}
 <p class="small" id="rcNote"></p>
 <p class="small">变化标注以建设用地为主。空标注图上的响应仍需复核。A 批与上轮 875 对比较，B 批只与同批 944 对比较。<a href="#ten-gallery">查看同图掩膜</a></p>
 </section>
+<section id="balance" class="box" hidden>
+<div class="flex"><h2>4B · 夜间小变化权重对照</h2><span class="badge" id="blCount"></span></div>
+<div id="blQueue" class="small"></div>
+<div class="flex"><b>固定 A 批 · 一次只改一项权重</b>
+<label>查看<select id="blView"><option value="status">训练进度与漏检</option><option value="fp">六项误报</option><option value="gain">掩膜质量和分割边界</option></select></label></div>
+<div class="scroll" id="blTable"></div>
+<p class="small" id="blNote"></p>
+</section>
 <section id="detail" class="box" hidden>
 <div class="flex"><h2>4B · 指令边界、多尺度解码与双时相对齐</h2><span class="badge" id="dtCount"></span></div>
 <div class="small" id="dtQueue"></div>
@@ -611,6 +619,43 @@ if(d.refine){
        }
        $('rcView').onchange=renderRescue;
        renderRescue();
+       const bl=d.balance;
+       if(bl){
+         $('balance').hidden=false;
+         const link=nav.cloneNode(false);
+         link.href='#balance';link.textContent='夜间对照';nav.after(link);
+         const labels={tiles:'上轮小变化头',rescue:'原三项联合',weak_neg:'减弱困难负样本',strong_neg:'加强困难负样本',
+           strong_local:'加强局部监督',weak_local:'减弱局部监督'};
+         const byName={tiles:data.tiles,rescue:rc.rows.rescue,...bl.rows};
+         const items=Object.values(bl.rows);
+         $('blCount').textContent='已完成 '+items.filter(r=>r.state==='complete').length+' / '+items.length;
+         for(const [i,list] of bl.queue.entries()){
+           const p=document.createElement('p');
+           p.textContent='GPU '+i+' · '+(bl.lanes[i]==='waiting'?'等待本卡后移组完成':lane[bl.lanes[i]]||bl.lanes[i])+'　'+
+             list.map(k=>labels[k]).join(' → ');
+           $('blQueue').appendChild(p);
+         }
+         function showBalance(){
+           const view=$('blView').value;
+           const row=(k,r,z,c,ref)=>{
+             if(view==='fp')return [z?.any_empty,z?.medium_empty,z?.large_empty,num(z?.empty_fp),num(z?.small_fp),num(z?.fp)];
+             if(view==='gain')return [pct(r.small),pct(r.small_precision),pct(r.small_recall),z?.overlap?.[1],pct(mean(r,'iou')),pct(mean(r,'edge')),pct(r.det)];
+             const scale=k==='rescue'?{local_mask:.12,hard_negative:.035}:bl.scales[k];
+             return [ref?'参照':r.state==='deferred'?'到时未启动':state(r),ref?'—':steps(r),scale?.hard_negative,scale?.local_mask,
+               r.small_miss,z?.any_empty,signed(c?.diff.fp),c?.label];
+           };
+           const heads=view==='fp'?['空图响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','全部 FP']:
+             view==='gain'?['小变化 IoU','精确率','召回率','IoU ≥10%','七类 mIoU','边界 F1','检测 F1@50']:
+             ['阶段','步数','困难负样本','局部监督','全漏 ↓','空图响应','全库 FP 差值','判定'];
+           $('blTable').innerHTML=table(['模型',...heads],Object.entries(byName).map(([k,r])=>{
+             const ref=!Object.hasOwn(bl.rows,k),z=bl.detail[k]||rc.detail[k],c=bl.checks[k]||rc.checks[k];
+             return cells([labels[k],...row(k,r,z,c,ref)],ref);
+           }));
+           $('blNote').textContent=bl.updated+' 北京时间　12 月 25 日 08:00 截止启动新组，已开跑组完成全部验证。按 875 对全漏与六项误报判定。FP 为标注外像素。';
+         }
+         $('blView').onchange=showBalance;
+         showBalance();
+       }
      }
    }
    $('zmReference').add(new Option(titles.base+' · local','base'));

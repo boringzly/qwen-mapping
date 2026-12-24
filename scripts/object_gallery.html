@@ -101,6 +101,13 @@
      $('gaGroup').add(new Option('4B · '+title,key));
    }
  }
+ const overnight={weak_neg:'减弱困难负样本',strong_neg:'加强困难负样本',strong_local:'加强局部监督',weak_local:'减弱局部监督'};
+ const trials=Object.keys(overnight).filter(k=>week['balance-'+k]);
+ if(trials.length&&week['atlas-tiles']){
+   for(const k of trials)labels['balance-'+k]=overnight[k];
+   groups.balance=['atlas-tiles',...week['rescue-rescue']?['rescue-rescue']:[],...trials.map(k=>'balance-'+k)];
+   $('gaGroup').add(new Option('4B · 夜间权重对照','balance'));
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){
