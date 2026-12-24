@@ -15,13 +15,15 @@ from .backbone import Tuning
 from .data import datasets, spatial_weights
 from .mask_training import MASK_FLAGS, MASK_WEIGHTS, augment, extra_loss
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
+from .proposals import hard_negative_loss, local_mask_loss, proposal_loss
 from .joint import land_loss, support_loss
 from .native import contour_loss
 from .landcover import LABELS
 from .runtime import build, restore, save, warm_start
 
 EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
-JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align")
+CHANGE_LOSSES = ("local_mask", "hard_negative")
+JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align", "change_proposal")
 
 
 def hard_background(logits, target):
@@ -104,7 +106,7 @@ class SpatialTrainer(Trainer):
                            self.model.contour_refine, self.model.temporal_align, self.model.spectral,
                            self.model.mask_refine, self.model.land_aux, self.model.edge_decoder,
                            self.model.change_decoder, self.model.prompt_edge,
-                           self.model.hires_decoder, self.model.pair_align):
+                           self.model.hires_decoder, self.model.pair_align, self.model.change_proposal):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -180,6 +182,12 @@ class SpatialTrainer(Trainer):
                 extra["prompt_edge" if self.settings.get("prompt_edge") else "edge_decoder"] = loss_edge
             if "support" in pred:
                 extra["change_decoder"] = support_loss(pred["support"],inputs["target"])
+                if "proposals" in pred:
+                    extra["change_proposal"] = proposal_loss(pred["proposals"], inputs["target"])
+                if self.settings.get("local_mask"):
+                    extra["local_mask"] = local_mask_loss(pred["output"], inputs["target"])
+                if self.settings.get("hard_negative"):
+                    extra["hard_negative"] = hard_negative_loss(pred["output"], inputs["target"])
             for key,term in extra.items():
                 spatial = spatial + self.settings[key]*term
                 self.custom_metrics["train"][key].update(term.detach())
@@ -222,7 +230,7 @@ class SpatialTrainer(Trainer):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
             raise ValueError("Resume mismatch: focus_weight")
-        for key in EXTRA_LOSSES + MASK_WEIGHTS + MASK_FLAGS + JOINT + ("land_units","land_labels"):
+        for key in EXTRA_LOSSES + CHANGE_LOSSES + MASK_WEIGHTS + MASK_FLAGS + JOINT + ("land_units","land_labels"):
             if self.settings.get(key, 0.) != meta.get(key, 0.):
                 raise ValueError("Resume mismatch: "+key)
         if self.settings["tuning"]["native_fusion"] and self.settings["native_lr"] != meta.get("native_lr"):
@@ -297,7 +305,7 @@ def train(a):
         alignment = args.world_size * a.accumulate
         pairs = train_set.pair_queries(a.seed, alignment)
         settings.update(train_units=len(train_set), pair_alignment=alignment, pairs=pairs)
-    settings.update({key:getattr(a,key) for key in JOINT if getattr(a,key,0.)})
+    settings.update({key:getattr(a,key) for key in JOINT + CHANGE_LOSSES if getattr(a,key,0.)})
     if tuning.land_aux:
         settings.update(land_units=train_set.enable_land(), land_labels=list(LABELS))
     model = build(a.model, tuning, args.device)

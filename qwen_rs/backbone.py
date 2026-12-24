@@ -38,8 +38,11 @@ class Tuning:
     prompt_edge: bool = False
     hires_decoder: bool = False
     pair_align: bool = False
+    change_proposal: bool = False
 
     def __post_init__(self):
+        if self.change_proposal and not self.change_decoder:
+            raise ValueError("Change proposals require the change decoder")
         if (self.prompt_edge or self.hires_decoder or self.pair_align) and not self.native_fusion:
             raise ValueError("Detail decoders and alignment require native RGB features")
         if self.prompt_edge and (self.edge_decoder or self.contour_refine):
@@ -154,6 +157,7 @@ class Backbone(nn.Module):
         self.land_aux = tune.land_aux
         self.edge_decoder = tune.edge_decoder
         self.change_decoder = tune.change_decoder
+        self.change_proposal = tune.change_proposal
         self.prompt_edge = tune.prompt_edge
         self.hires_decoder = tune.hires_decoder
         self.pair_align = tune.pair_align

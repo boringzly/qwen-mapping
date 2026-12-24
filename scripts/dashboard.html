@@ -89,6 +89,22 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="rescue" class="box" hidden>
+<div class="flex"><h2>4B · 小变化漏检与误报</h2><span class="badge" id="rcCount"></span></div>
+<p><b id="rcVerdict"></b></p>
+<div class="small" id="rcQueue"></div>
+<div class="flex"><b>同批对照 · 22,248 对影像 · 固定阈值 0.5</b>
+<label>查看<select id="rcView">
+<option value="goal">漏检与误报</option>
+<option value="area">标注外像素与空图响应</option>
+<option value="hits">找回质量与小变化精度</option>
+<option value="tasks">进度、分割与目标检测</option>
+<option value="plan">训练设计</option>
+</select></label></div>
+<div class="scroll" id="rcTable"></div>
+<p class="small" id="rcNote"></p>
+<p class="small">变化标注以建设用地为主。空标注图上的响应仍需复核。A 批与上轮 875 对比较，B 批只与同批 944 对比较。<a href="#ten-gallery">查看同图掩膜</a></p>
+</section>
 <section id="detail" class="box" hidden>
 <div class="flex"><h2>4B · 指令边界、多尺度解码与双时相对齐</h2><span class="badge" id="dtCount"></span></div>
 <div class="small" id="dtQueue"></div>
@@ -539,6 +555,63 @@ if(d.refine){
      }
      $('dtView').onchange=showDetail;
      showDetail();
+     const rc=d.rescue;
+     if(rc){
+       $('rescue').hidden=false;
+       const nav=link.cloneNode(false);
+       nav.href='#rescue';nav.textContent='小变化漏检与误报';link.before(nav);
+       const names={tiles:'A · 上轮小变化头',rescue:'A · 三项联合',proposal:'A · 候选区域',window:'A · 局部监督',
+         mining:'A · 困难负样本',proposal_window:'A · 候选＋局部',proposal_mining:'A · 候选＋负样本',
+         window_mining:'A · 局部＋负样本',tiles77:'B · 上轮小变化头',rescue77:'B · 三项联合'};
+       const models={...data,...rc.rows}, jobs=Object.values(rc.rows);
+       const passed=Object.keys(rc.checks).filter(k=>rc.checks[k].passed);
+       const verified=Object.keys(rc.checks).filter(k=>!k.endsWith('77')).length;
+       $('rcCount').textContent='变化验证 '+Object.keys(rc.checks).length+' / 8　全部评完 '+jobs.filter(r=>r.state==='complete').length+' / 8';
+       $('rcVerdict').textContent=passed.length?'达到漏检和误报目标　'+passed.map(k=>names[k]+'（全漏 '+models[k].small_miss+' 对）').join('、'):
+         verified?'A 批已评 '+verified+' 组，尚无同时达标的模型。':'目标为小变化全漏少于 875 对，六项误报指标均不增加。等待变化验证。';
+       rc.queue.forEach((list,i)=>{
+         const p=document.createElement('p');
+         p.textContent='GPU '+i+' · '+(lane[rc.lanes[i]]||rc.lanes[i])+'　'+list.filter(k=>rc.rows[k].state!=='complete').map(k=>names[k]).join(' → ');
+         $('rcQueue').appendChild(p);
+       });
+       const num=x=>x==null?'—':x.toLocaleString('zh-CN');
+       const signed=x=>x==null?'—':(x>0?'+':'')+num(x);
+       function renderRescue(){
+         const view=$('rcView').value;
+         const summary=(head,fn)=>table(['模型',...head],Object.keys(names).map(k=>{
+           const ref=!Object.hasOwn(rc.rows,k);
+           return cells([names[k],...fn(k,models[k],rc.detail[k],rc.checks[k],ref)],ref);
+         }));
+         let html,note;
+         if(view==='area'){
+           html=summary(['空图响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','全部 FP'],(k,r,v)=>[
+             v?.any_empty,v?.medium_empty,v?.large_empty,num(v?.empty_fp),num(v?.small_fp),num(v?.fp)]);
+           note='前三项为 12,603 对空标注影像中预测面积达到相应水平的图对数。后三项为超出标注的像素总数，均按原图统计。';
+         }else if(view==='hits'){
+           html=summary(['变化 IoU','小变化 IoU','精确率','召回率','极小全漏','找回','其中 IoU ≥10%','丢失','全部 IoU ≥10%'],(k,r,v,c)=>{
+             const a=c&&rc.delta[k+' − '+c.base];
+             return [pct(r.cd),pct(r.small),pct(r.small_precision),pct(r.small_recall),r.tiny_miss,a?.gained,a?.recovered?.[1],a?.lost,v?.overlap[1]];
+           });
+           note='3,964 对小变化中含 803 对极小变化。找回指此前完全漏检、当前至少一个像素重合。另看 IoU ≥10% 的命中。';
+         }else if(view==='tasks'){
+           html=summary(['阶段','步数','七类 mIoU','七类边界 F1','检测 F1@50'],(k,r,v,c,ref)=>[
+             ref?'参照':state(r),ref?'—':steps(r),pct(mean(r,'iou')),pct(mean(r,'edge')),pct(r.det)]);
+           note='七类为耕地、林地、水域、草地、居民地、道路、大棚。边界容差为原图 2 像素。';
+         }else if(view==='plan'){
+           html=table(['模型','候选区域','局部监督','困难负样本','可训练参数'],Object.keys(rc.rows).map(k=>cells([
+             names[k],...rc.switches[k].map(v=>v?'启用':'—'),num(52269550+models[k].added)])));
+           note='固定小变化头。候选检测使用 16 像素网格，局部监督覆盖 64 像素窗口，困难负样本从训练图在线挖掘。';
+         }else{
+           html=summary(['阶段','全漏 ↓','全漏差值','空图响应','空图响应差值','全部 FP 差值','判定'],(k,r,v,c,ref)=>[
+             ref?'参照':state(r),r.small_miss,signed(c?.miss),v?.any_empty,signed(c?.diff.any_empty),signed(c?.diff.fp),c?.label]);
+           note='全漏指与标注零重合。达标要求全漏下降，空图响应对数（任意、≥0.1%、≥1%）及空图、小变化、全库标注外像素数均不增加。';
+         }
+         $('rcTable').innerHTML=html;
+         $('rcNote').textContent=rc.updated+' 北京时间　'+note;
+       }
+       $('rcView').onchange=renderRescue;
+       renderRescue();
+     }
    }
    $('zmReference').add(new Option(titles.base+' · local','base'));
    for(const [k,r] of [...rows,...further,...latest])if(r.satellite)$('zmReference').add(new Option(titles[k],k));

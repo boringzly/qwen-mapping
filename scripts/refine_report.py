@@ -157,6 +157,7 @@ def comparisons(rows,cache,*,root=None,contrasts=(),filename="private-refine.jso
         main,groups[k],truth = masks(parse(source),LABELS["satellite"])
         require(gold.setdefault("truth",truth)==truth and main==rows[k]["satellite"],"Satellite mismatch")
         out[k] = review_counts(levels,fp[empty,i],area[empty],i)
+        out[k].update(fp=int(fp[:,i].sum()), empty_fp=int(fp[empty,i].sum()), small_fp=int(fp[small,i].sum()))
         out[k]["nonempty"],out[k]["budget"] = review_budget(counts[:,i],pos,area)
         require(out[k]["overlap"][0]+rows[k]["small_miss"]==int(small.sum()),"Inconsistent hit count")
     pairs = [(a,b) for a,b in contrasts if a in names and b in names]

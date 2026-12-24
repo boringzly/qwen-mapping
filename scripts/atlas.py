@@ -146,7 +146,7 @@ def verify_run(name, root, command, control, active, scales, params):
             digest==checksum(path/f"checkpoint-{zoom.STEPS}/rs.safetensors"),"Unfinished checkpoint")
     baseline = parse(zoom.ROOT/control/"final/rs.json")
     meta = parse(path/"final/rs.json")
-    tuning = dict(baseline["tuning"],**{k:True for k in active})
+    tuning = dict(baseline["tuning"],**{k:True for k in active if params[k]})
     require(meta["tuning"]==tuning and not meta["smoke"] and meta["nir_mode"]=="rgb"
             and meta["train_units"]==10968 and meta["pairs"]==3532,"Architecture or budget drift")
     for k,v in baseline.items():

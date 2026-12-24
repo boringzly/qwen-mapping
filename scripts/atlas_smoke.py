@@ -8,13 +8,14 @@ from qwen_rs.data import Instructions, model_inputs
 from qwen_rs.joint import land_loss, support_loss
 from qwen_rs.mask_training import augment
 from qwen_rs.model import Interpreter
+from qwen_rs.proposals import hard_negative_loss, local_mask_loss, proposal_loss
 from qwen_rs.native import contour_loss
 from qwen_rs.runtime import build, warm_start
 from scripts.night import checksum, parse, require
 from scripts.zoom import PARENT, SHA, data
 
 
-def smoke(detail=False, cuda=False):
+def smoke(detail=False, cuda=False, rescue=False):
     torch.set_num_threads(16)
     torch.manual_seed(42)
     device = torch.device("cuda" if cuda else "cpu")
@@ -24,6 +25,8 @@ def smoke(detail=False, cuda=False):
     require(checksum(PARENT/"rs.safetensors")==SHA and not ref["smoke"],"Expected verified 4B parent")
     parts = (("prompt_edge","hires_decoder","pair_align","change_decoder") if detail else
              ("land_aux","edge_decoder","change_decoder"))
+    if rescue:
+        parts = ("change_decoder", "change_proposal")
     tuning = Tuning(**ref["tuning"], **dict.fromkeys(parts,True))
     ds = Instructions(data("fresh")[0],"train",768,True)
     require(ds.pair_queries(42,4)==3532 and ds.enable_land()==3400,"Unexpected train units")
@@ -45,7 +48,7 @@ def smoke(detail=False, cuda=False):
     print("Branch parameters",{k:sum(p.numel() for p in getattr(net,k).parameters()) for k in parts},
           "trainable",sum(p.numel() for p in net.parameters() if p.requires_grad),flush=True)
     net.train()
-    for task in ("segment","change"):
+    for task in (("change",) if rescue else ("segment","change")):
         net.zero_grad(set_to_none=True)
         s = augment(ds[chosen[task]],dict(land_d4=True,date_jitter=True,seed=42))
         print("Forward",task,s["size"],flush=True)
@@ -62,6 +65,16 @@ def smoke(detail=False, cuda=False):
         else:
             loss = loss+.08*support_loss(pred["support"],s["target"])
             check = parts[1:] if detail else parts[2:]
+            if rescue:
+                from scripts.rescue import WEIGHTS
+                check = parts
+                for key, fn, field in (("change_proposal", proposal_loss, "proposals"),
+                                       ("local_mask", local_mask_loss, "output"),
+                                       ("hard_negative", hard_negative_loss, "output")):
+                    term = fn(pred[field], s["target"])
+                    require(torch.isfinite(term) and term > 0, "Inactive " + key)
+                    print(key, round(term.item(), 6), flush=True)
+                    loss = loss + WEIGHTS[key] * term
         require(torch.isfinite(loss),"Nonfinite smoke loss")
         print("Backward",task,round(loss.item(),5),flush=True)
         loss.backward()
@@ -77,4 +90,4 @@ def smoke(detail=False, cuda=False):
 
 
 if __name__=="__main__":
-    smoke("--detail" in sys.argv, "--cuda" in sys.argv)
+    smoke("--detail" in sys.argv, "--cuda" in sys.argv, "--rescue" in sys.argv)

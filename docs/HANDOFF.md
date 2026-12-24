@@ -1,8 +1,16 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 24 日。先读[指令边界与对齐](DETAIL.md)、[多类辅助与解码器](ATLAS.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 24 日。先读[小变化漏检与误报](RESCUE.md)、[指令边界与对齐](DETAIL.md)、[多类辅助与解码器](ATLAS.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**12 月 24 日 14:28（北京时间）。** 新一轮 [rescue-v1](RESCUE.md) 八组在 14:25 排队，两个独立队列均为 waiting。当前 detail-v1 已完整评完 fusion、prompt 和 tiles77。GPU 0 在评测 warp 的变化，GPU 1 在训练 hires，原八组顺序不变。每张卡等自己的 detail-v1 全部完成并释放互斥锁后接续，GPU 1 先跑三项联合，GPU 0 先跑候选区域。尚无 rescue-v1 成绩。两卡有软件温控降频，未改功耗或风扇。
+
+- 查看 `logs/rescue-lane{0,1}.log`、`logs/rescue-report.log`、`work/runs/rescue-v1/*.state` 和 `summary.json`。代码为独立部署的 `tools/rescue-1224-03`。运行和恢复命令见[本轮说明](RESCUE.md)。不要在运行中重复启动。当前报告和本机同步进程已覆盖两轮，原判读服务保持不变。
+- [本机看板](http://127.0.0.1:17869/#rescue)以 `-ThroughRescue -Watch` 同步。A 批同 tiles 逐对比较，目标是全漏少于 875 对且 6 项误报指标均不升。B 批只与 tiles77 比。核对有意义的找回、分割与检测指标后再讨论切换。训练未读验证集或专家反馈。
+- 两轮结束时分别核验 `work/runs/{detail,rescue}-v1/RESULTS.md`、阶段完成标记与看板。只同步聚合结果和交接记录，不上传任何私有内容。
+
+## 上一轮启动记录
 
 **12 月 24 日 09:40（北京时间）。** detail-v1 八组已排入两条独立队列。GPU 1 正在训练 fusion，已核对第 250、500 步。GPU 0 等上轮 combined77 在该卡完成变化与原三任务验证并释放锁，再从 tiles77 开始。上轮 guardcd 在 09:15 通过全部验证。旧任务和检查点保留，默认推理权重未变。请先核实实时阶段，勿重复启动。
 

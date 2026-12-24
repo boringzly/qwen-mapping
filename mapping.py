@@ -39,6 +39,9 @@ def cli():
     t.add_argument("--mask-refine", action="store_true", help="Refine native masks with local contrast and context")
     t.add_argument("--land-aux", type=float, default=0., help="Weight of joint satellite class supervision")
     t.add_argument("--edge-decoder", type=float, default=0., help="Directional decoder and contour loss weight")
+    t.add_argument("--change-proposal", type=float, default=0., help="16px change proposals and focal supervision")
+    t.add_argument("--local-mask", type=float, default=0., help="Overlapping local change mask supervision")
+    t.add_argument("--hard-negative", type=float, default=0., help="Online change background mining")
     t.add_argument("--change-decoder", type=float, default=0., help="Temporal difference decoder and occupancy loss weight")
     t.add_argument("--prompt-edge", type=float, default=0., help="Instruction-conditioned boundary decoder and contour weight")
     t.add_argument("--hires-decoder", action="store_true", help="Stride 8/4/2 mask residuals from native and Qwen features")
@@ -127,6 +130,8 @@ def cli():
                 or a.land_aux or a.edge_decoder or a.change_decoder or a.prompt_edge
                 or a.hires_decoder or a.pair_align) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
+        if (a.change_proposal or a.local_mask or a.hard_negative) and not a.change_decoder:
+            p.error("Small-change options require --change-decoder")
         if a.prompt_edge and (a.edge_decoder or a.contour_refine):
             p.error("Choose one boundary decoder")
         if a.pair_align and a.temporal_align:
@@ -142,7 +147,8 @@ def cli():
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
                 a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard,
-                a.tile_overlap,a.empty_guard,a.land_aux,a.edge_decoder,a.change_decoder,a.prompt_edge)):
+                a.tile_overlap,a.empty_guard,a.land_aux,a.edge_decoder,a.change_decoder,a.prompt_edge,
+                a.change_proposal,a.local_mask,a.hard_negative)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

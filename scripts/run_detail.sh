@@ -4,10 +4,12 @@ set -euo pipefail
 umask 077
 gpu=${1:?GPU index}
 [[ "$gpu" == 0 || "$gpu" == 1 ]] || exit 2
-root=work/runs/detail-v1
+study=${2:-detail}
+[[ "$study" == detail || "$study" == rescue ]] || exit 2
+root=work/runs/$study-v1
 runner="$(dirname "$0")/atlas_container.sh"
 test -s "$root/ready.json"
-exec 7>>"logs/detail-$gpu.lock"
+exec 7>>"logs/$study-$gpu.lock"
 flock -n 7 || exit 3
 if [[ -f "$root/lane$gpu.finished" ]]; then exit 0; fi
 mark(){
@@ -15,23 +17,28 @@ mark(){
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 pause_if_needed(){
-  if [[ -e "$root/stop" || -e work/runs/atlas-v1/stop || -e work/runs/zoom-v1/stop ]] ||
+  if [[ -e "$root/stop" || -e work/runs/detail-v1/stop || -e work/runs/atlas-v1/stop || -e work/runs/zoom-v1/stop ]] ||
      [[ $(df -Pk work | awk 'NR==2 {print $4}') -lt 31457280 ]]; then
     mark "lane$gpu" paused
     exit 75
   fi
 }
-plan=$(bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -m scripts.detail lane "$gpu")
+plan=$(bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -m "scripts.$study" lane "$gpu")
 read -ra jobs <<< "$plan"
 [[ ${#jobs[@]} == 4 ]]
 mark "lane$gpu" waiting
-while [[ ! -f work/runs/atlas-v1/lane$gpu.finished || ! -f work/runs/zoom-v1/lane$gpu.finished ]]; do
-  pause_if_needed
-  if grep -qE '^(incomplete|blocked|paused)$' "work/runs/atlas-v1/lane$gpu.state"; then
-    mark "lane$gpu" blocked
-    exit 4
-  fi
-  sleep 30
+prior=(atlas zoom)
+if [[ "$study" == rescue ]]; then prior+=(detail); fi
+for queue in "${prior[@]}"; do
+  prev=work/runs/$queue-v1/lane$gpu
+  while [[ ! -f "$prev.finished" ]]; do
+    pause_if_needed
+    if grep -qE '^(incomplete|blocked|paused)$' "$prev.state"; then
+      mark "lane$gpu" blocked
+      exit 4
+    fi
+    sleep 30
+  done
 done
 exec 8>>"logs/atlas-$gpu.lock"
 exec 9>>"logs/refine-$gpu.lock"
@@ -46,7 +53,7 @@ for name in "${jobs[@]}"; do
     mark "$name" "$phase"
     echo "$(date -u) GPU $gpu $name $phase"
     if ! bash "$runner" env CUDA_VISIBLE_DEVICES="$gpu" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
-      python -u -m scripts.detail "$name" "$phase" >>"logs/detail-$name-$phase.log" 2>&1 </dev/null; then
+      python -u -m "scripts.$study" "$name" "$phase" >>"logs/$study-$name-$phase.log" 2>&1 </dev/null; then
       mark "$name" "failed-$phase"
       mark "lane$gpu" incomplete
       exit 1

@@ -88,6 +88,19 @@
      $('gaGroup').add(new Option('4B · '+title,key));
    }
  }
+ const rescueTitles={rescue:'三项联合',proposal:'候选区域',window:'局部监督',mining:'困难负样本',
+   proposal_window:'候选＋局部',proposal_mining:'候选＋负样本',window_mining:'局部＋负样本',rescue77:'三项联合 · B'};
+ for(const [k,v] of Object.entries(rescueTitles))labels['rescue-'+k]=v;
+ for(const [key,title,base,arms] of [
+   ['rescueA','小变化 · 三项联合与单项','atlas-tiles',['rescue','proposal','window','mining']],
+   ['rescueMix','小变化 · 组合','atlas-tiles',['rescue','proposal_window','proposal_mining','window_mining']],
+   ['rescueB','小变化 · B 批复验','detail-tiles77',['rescue77']]]){
+   const keys=arms.map(k=>'rescue-'+k).filter(k=>week[k]);
+   if(keys.length && week[base]){
+     groups[key]=[base,...keys];
+     $('gaGroup').add(new Option('4B · '+title,key));
+   }
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){

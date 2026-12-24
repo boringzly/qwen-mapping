@@ -13,13 +13,11 @@ from scripts.night import atomic, parse, require
 from scripts.overnight import FOCUS, interval, table
 from scripts.refine_report import comparisons, get_phase, markdown, masks, LABELS, paired_masks
 
-ROOT = detail.ROOT
 
-
-def controls(previous, cache):
+def controls(previous, cache, study=detail):
     rows = {}
-    for name, root in detail.REFS.items():
-        src = previous["atlas" if root == atlas.ROOT else "zoom"]["rows"][name]
+    for name, root in study.REFS.items():
+        src = previous[{atlas.ROOT:"atlas", detail.ROOT:"detail", zoom.ROOT:"zoom"}[root]]["rows"][name]
         digest = parse(root/name/"checked.json")["sha256"]
         require(src["state"] == "complete" and digest == src["sha256"], "Missing reference")
         row = dict(state="parent", sha256=digest)
@@ -31,16 +29,16 @@ def controls(previous, cache):
     return rows
 
 
-def focus_comparison(rows, cache):
+def focus_comparison(rows, cache, study=detail):
     names = [k for k,r in rows.items() if "satellite" in r]
-    pairs = [(a,b) for a,b in detail.PAIRS if a in names and b in names]
+    pairs = [(a,b) for a,b in study.PAIRS if a in names and b in names]
     if not pairs:
         return {}
     key = ("focus", tuple((k, rows[k]["sha256"]) for k in names))
     if key not in cache:
         groups, gold = {}, None
         for k in names:
-            root = detail.REFS.get(k, ROOT)
+            root = study.REFS.get(k, study.ROOT)
             report = parse(root/"scores"/k/"satellite.json")
             main, groups[k], truth = masks(report, LABELS["satellite"])
             if gold is None:
@@ -51,22 +49,24 @@ def focus_comparison(rows, cache):
     return cache[key]
 
 
-def snapshot(previous, cache):
-    require(parse(ROOT/"ready.json") == detail.expected(), "Changed plan")
-    refs = controls(previous, cache)
-    rows = {k:read_job(k,cache,study=detail) for k in detail.JOBS}
+def snapshot(previous, cache, study=detail):
+    root = study.ROOT
+    tag = root.name.split("-")[0]
+    require(parse(root/"ready.json") == study.expected(), "Changed plan")
+    refs = controls(previous, cache, study)
+    rows = {k:read_job(k,cache,study=study) for k in study.JOBS}
     lanes = []
     for i in (0, 1):
-        p = ROOT/f"lane{i}.state"
+        p = root/f"lane{i}.state"
         lanes.append(p.read_text().strip() if p.exists() else "pending")
-    done = all((ROOT/f"lane{i}.finished").exists() for i in (0,1)) and all(
+    done = all((root/f"lane{i}.finished").exists() for i in (0,1)) and all(
         r["state"] == "complete" and all(f in r for f in ("satellite","small","det")) for r in rows.values())
     combined = {**refs, **rows}
-    focus = focus_comparison(combined, cache)
+    focus = focus_comparison(combined, cache, study)
     paired = dict(detail={}, delta={}, gallery=None)
-    if any("cd" in r for r in rows.values()):
-        paired = comparisons(combined, cache, root=ROOT, contrasts=detail.PAIRS,
-                             filename="private-detail.json", references=detail.REFS)
+    if tag == "rescue" or any("cd" in r for r in rows.values()):
+        paired = comparisons(combined, cache, root=root, contrasts=study.PAIRS,
+                             filename=f"private-{tag}.json", references=study.REFS)
     decoder = dict(runs={}, errors=[])
     for name, row in rows.items():
         for phase, field in (("segment","satellite"),("change","cd")):
@@ -75,49 +75,64 @@ def snapshot(previous, cache):
             key = ("probe", name, phase, row["sha256"])
             try:
                 if key not in cache:
-                    cache[key] = load(ROOT, name, phase, row)
+                    cache[key] = load(root, name, phase, row)
                 decoder["runs"].setdefault(name, {})[phase] = cache[key]
             except Exception:
                 traceback.print_exc()
                 decoder["errors"].append(name+"/"+phase)
     if done:
-        require(paired["gallery"] and len(focus) == len(paired["delta"]) == len(detail.PAIRS),
+        require(paired["gallery"] and len(focus) == len(paired["delta"]) == len(study.PAIRS),
                 "Incomplete comparison")
-    data = dict(done=done, rows=rows, lanes=lanes, queue=detail.LANES, switches=detail.JOBS,
+    data = dict(done=done, rows=rows, lanes=lanes, queue=study.LANES, switches=study.JOBS,
                 focus=focus, decoder=decoder, **paired)
+    if tag == "rescue":
+        data["checks"] = study.checks(combined, paired["detail"])
     if done:
         lines = ["## 重点七类的新卫星配对差值", "",
                  "按 79 个空间组配对抽样 2,000 次。单位为百分点，方括号内为 95% 区间。"]
         table(lines, ["对比","七类 mIoU","七类边界 F1"],
               [(k, interval(v["macro"]), interval(v["edge"])) for k,v in focus.items()])
-        result = markdown(dict(data, rows=combined), title="4B 指令边界、多尺度解码和双时相对齐")
-        atomic(ROOT/"RESULTS.md", result+"\n"+"\n".join(lines))
+        title = "4B 指令边界、多尺度解码和双时相对齐"
+        if tag == "rescue":
+            title = "4B 小变化候选、局部监督与困难负样本"
+            lines += ["## 小变化漏检和标注外响应", "", "同批比较。B 批只作复验。像素数按原图汇总。"]
+            table(lines, ["模型","全漏","空图有响应","空图 ≥0.1%","空图 ≥1%","空图误报像素",
+                          "小变化误报像素","全部误报像素","判定"],
+                  [(k, combined[k]["small_miss"], *[v[f] for f in study.LIMITS],
+                    data["checks"][k]["label"] if k in data["checks"] else "参照")
+                   for k,v in data["detail"].items()])
+        result = markdown(dict(data, rows=combined), title=title)
+        atomic(root/"RESULTS.md", result+"\n"+"\n".join(lines))
     return data
 
 
-def publish(cache):
-    html = (atlas.ROOT/"index.html").read_text(encoding="utf8")
+def publish(cache, study=detail):
+    rescue = study is not detail
+    html = ((detail.ROOT if rescue else atlas.ROOT)/"index.html").read_text(encoding="utf8")
     require("data:image/" not in html and 'id="private-review"' not in html, "Private dashboard")
     base = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
-    data = base["detail"] = snapshot(base, cache)
+    data = base["rescue" if rescue else "detail"] = snapshot(base, cache, study)
     now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     data["updated"] = base["updated"] = now
-    atomic(ROOT/"summary.json", json.dumps(data,ensure_ascii=False,allow_nan=False))
-    atomic(ROOT/"index.html", render(base))
+    atomic(study.ROOT/"summary.json", json.dumps(data,ensure_ascii=False,allow_nan=False))
+    atomic(study.ROOT/"index.html", render(base))
     print(now, data["lanes"], [(k,r["state"],r["step"]) for k,r in data["rows"].items()
                                if r["state"] != "queued"], data["decoder"]["errors"], flush=True)
     return data["done"] and not data["decoder"]["errors"]
 
 
 if __name__ == "__main__":
+    study = detail
+    if "--rescue" in sys.argv:
+        from scripts import rescue as study
     cache = {}
     if "--watch" not in sys.argv:
-        publish(cache)
+        publish(cache, study)
     else:
         deadline = time.monotonic() + 72*3600
         while time.monotonic() < deadline:
             try:
-                if publish(cache):
+                if publish(cache, study):
                     break
             except Exception:
                 traceback.print_exc()

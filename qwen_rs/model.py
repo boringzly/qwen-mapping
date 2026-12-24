@@ -6,6 +6,7 @@ from torch.utils.checkpoint import checkpoint
 
 from pixels import decoder, objective
 from . import detection
+from .proposals import ChangeProposal
 from .joint import ChangeDecoder, EdgeDecoder, LandAux
 from .detail import HiresDecoder, PairAlign, PromptEdge
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
@@ -185,7 +186,7 @@ class Interpreter(nn.Module):
         # Adding a branch must not alter the initialization of other experimental arms.
         for key, cls in (("land_aux",LandAux),("edge_decoder",EdgeDecoder),("change_decoder",ChangeDecoder),
                          ("prompt_edge",lambda: PromptEdge(d)),("hires_decoder",HiresDecoder),
-                         ("pair_align",PairAlign)):
+                         ("pair_align",PairAlign),("change_proposal",ChangeProposal)):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
@@ -243,7 +244,7 @@ class Interpreter(nn.Module):
         head = self.heads[name]
         small = None
         contour = None
-        edge = support = full_land = None
+        edge = support = full_land = proposals = None
         if self.native_fusion is None:
             out = head(x)
         else:
@@ -295,6 +296,12 @@ class Interpreter(nn.Module):
                     edge = auxiliary
                 else:
                     support = auxiliary
+                    if self.change_proposal is not None:
+                        inputs = (features, local[2], support, out)
+                        if self.training and torch.is_grad_enabled():
+                            out, proposals = checkpoint(self.change_proposal, *inputs, use_reentrant=False)
+                        else:
+                            out, proposals = self.change_proposal(*inputs)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
@@ -302,6 +309,8 @@ class Interpreter(nn.Module):
             result["land_logits"] = full_land
         if support is not None and self.training:
             result["support"] = support
+            if proposals is not None:
+                result["proposals"] = proposals
         if edge is not None and self.training:
             result["edge_logits"] = edge
         if name == "change" and self.presence is not None:
