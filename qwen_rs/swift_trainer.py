@@ -21,7 +21,7 @@ from .landcover import LABELS
 from .runtime import build, restore, save, warm_start
 
 EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
-JOINT = ("land_aux", "edge_decoder", "change_decoder")
+JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align")
 
 
 def hard_background(logits, target):
@@ -103,7 +103,8 @@ class SpatialTrainer(Trainer):
             for branch in (self.model.adaptive_fusion, self.model.small_head,
                            self.model.contour_refine, self.model.temporal_align, self.model.spectral,
                            self.model.mask_refine, self.model.land_aux, self.model.edge_decoder,
-                           self.model.change_decoder):
+                           self.model.change_decoder, self.model.prompt_edge,
+                           self.model.hires_decoder, self.model.pair_align):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -176,7 +177,7 @@ class SpatialTrainer(Trainer):
                 loss_edge = contour_loss(edge[:1],inputs["target"].to(edge.device))
                 if n==2:
                     loss_edge = loss_edge+contour_loss(edge[1:],inputs["paired_target"].to(edge.device))
-                extra["edge_decoder"] = loss_edge
+                extra["prompt_edge" if self.settings.get("prompt_edge") else "edge_decoder"] = loss_edge
             if "support" in pred:
                 extra["change_decoder"] = support_loss(pred["support"],inputs["target"])
             for key,term in extra.items():

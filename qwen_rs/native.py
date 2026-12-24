@@ -41,14 +41,14 @@ class NativeFusion(nn.Module):
         return fine + resize(self.context(fine), fine.shape[-2:])
 
     def forward(self, native, global_map, decoded, task, return_features=False, align=None, correction=None,
-                return_source=False):
+                return_source=False, pair_align=None):
         local = self.local_features(native)
         source = local
         if correction is not None:
             local = local + correction
         if task == "change":
             a, b = local.chunk(2)
-            source = (a-b).abs()
+            source = (a-b).abs() if pair_align is None else pair_align(a, b)
             local = self.temporal(torch.cat([source, (a+b)*.5], dim=1))
             if align is not None:
                 local = local + align(a, b)

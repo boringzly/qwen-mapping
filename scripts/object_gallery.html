@@ -74,6 +74,20 @@
      $('gaGroup').add(new Option('4B · '+title,key));
    }
  }
+ const detailTitles={fusion:'三项联合细化',prompt:'指令边界',hires:'多尺度解码',warp:'双时相对齐',
+   spatial:'边界与多尺度',temporal:'多尺度与对齐',tiles77:'小变化复验 · B',fusion77:'三项联合细化 · B'};
+ for(const [k,v] of Object.entries(detailTitles))labels['detail-'+k]=v;
+ for(const [key,title,base,arms] of [
+   ['detailAll','联合细化与上轮对照',['zoom-fresh','atlas-tiles','atlas-joint'],['fusion']],
+   ['detailA','指令边界与细节 · 单项',['atlas-tiles'],['prompt','hires','warp']],
+   ['detailMix','指令边界与细节 · 组合',['atlas-tiles'],['spatial','temporal','fusion']],
+   ['detailB','联合细化 · B 批复验',['zoom-fresh77','atlas-joint77'],['tiles77','fusion77']]]){
+   const keys=arms.map(k=>'detail-'+k).filter(k=>week[k]);
+   if(keys.length && base.every(k=>week[k])){
+     groups[key]=[...base,...keys];
+     $('gaGroup').add(new Option('4B · '+title,key));
+   }
+ }
  for(const parent of ['joint4','small4']){
    const keys=[parent];
    for(const [arm,title] of Object.entries({control:'续训对照',loss:'加强监督',refined:'加强监督 + 细化',sides:'细化 + 边界两侧'})){

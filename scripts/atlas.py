@@ -130,17 +130,21 @@ def gate(name=None):
 
 
 def verified(name):
+    return verify_run(name, ROOT, args(name), ref(name), enabled(name), WEIGHTS, PARAMS)
+
+
+def verify_run(name, root, command, control, active, scales, params):
+    """Check a matched continuation against its original fresh/fresh77 control."""
     import torch
     from safetensors.torch import load_file
-    path = ROOT/name
-    active = enabled(name)
-    require(parse(ROOT/(name+".plan.json")) == dict(args=args(name),init=zoom.SHA,train=zoom.data(ref(name))[1]),
+    path = root/name
+    require(parse(root/(name+".plan.json")) == dict(args=command,init=zoom.SHA,train=zoom.data(control)[1]),
             "Unexpected training arguments")
     state = parse(path/f"checkpoint-{zoom.STEPS}/trainer_state.json")
     digest = checksum(path/"final/rs.safetensors")
     require(state["global_step"]==state["max_steps"]==zoom.STEPS and state["epoch"]==1 and
             digest==checksum(path/f"checkpoint-{zoom.STEPS}/rs.safetensors"),"Unfinished checkpoint")
-    baseline = parse(zoom.ROOT/ref(name)/"final/rs.json")
+    baseline = parse(zoom.ROOT/control/"final/rs.json")
     meta = parse(path/"final/rs.json")
     tuning = dict(baseline["tuning"],**{k:True for k in active})
     require(meta["tuning"]==tuning and not meta["smoke"] and meta["nir_mode"]=="rgb"
@@ -152,39 +156,44 @@ def verified(name):
         require(meta["land_units"]==3400 and meta["land_labels"]==list(LABELS),"Different taxonomy")
     weights=load_file(str(path/"final/rs.safetensors"))
     require(all(torch.isfinite(t).all().item() for t in weights.values()),"Nonfinite parameters")
-    for key,scale in WEIGHTS.items():
+    for key,scale in scales.items():
         require(meta.get(key,0)==(scale if key in active else 0),"Incorrect auxiliary weight")
         size=sum(v.numel() for k,v in weights.items() if k.startswith(key+"."))
-        require(size==(PARAMS[key] if key in active else 0),"Unexpected branch parameter count")
+        require(size==(params[key] if key in active else 0),"Unexpected branch parameter count")
     count=sum(v.numel() for v in weights.values())
-    require(count==52269550+sum(PARAMS[k] for k in active),"Trainable tensors changed")
+    require(count==52269550+sum(params[k] for k in active),"Trainable tensors changed")
     return dict(sha256=digest,parameters=count)
 
 
 def run(name,phase,*,priority=False):
+    run_matched(name,phase,sys.modules[__name__],lambda:gate(name if priority else None))
+
+
+def run_matched(name,phase,study,validate):
     import torch
     torch.set_num_threads(2)
-    require(name in JOBS and phase in zoom.PHASES and torch.cuda.device_count()==1,"Expected a single GPU")
-    require(parse(ROOT/"ready.json")==expected(),"Changed experiment plan")
-    folder=ROOT/name
+    root=study.ROOT
+    require(name in study.JOBS and phase in zoom.PHASES and torch.cuda.device_count()==1,"Expected a single GPU")
+    require(parse(root/"ready.json")==study.expected(),"Changed experiment plan")
+    folder=root/name
     if phase=="train":
-        gate(name if priority else None)
-        source,digest=zoom.data(ref(name))
+        validate()
+        source,digest=zoom.data(study.ref(name))
         require(checksum(zoom.PARENT/"rs.safetensors")==zoom.SHA and checksum(source/zoom.TRAIN)==digest,
                 "Changed training data or parent weights")
         check_val(source,zoom.VALID)
-        train_run(folder,digest,lambda resume:args(name,resume),init_hash=zoom.SHA,timeout=10800)
-        record=verified(name)
+        train_run(folder,digest,lambda resume:study.args(name,resume),init_hash=zoom.SHA,timeout=10800)
+        record=study.verified(name)
         atomic(folder/"checked.json",json.dumps(record))
         print(name,record,flush=True)
         return
-    record=verified(name)
+    record=study.verified(name)
     require(parse(folder/"checked.json")==record,"Checkpoint changed")
     if phase=="segment":
         from scripts.extension_eval import run as segment
-        segment(name,base=folder,results_root=ROOT,digest=record["sha256"],probe_masks=True)
+        segment(name,base=folder,results_root=root,digest=record["sha256"],probe_masks=True)
     else:
-        evaluate(name,phase,root=ROOT,diagnostics=True,probe_masks=phase=="change")
+        evaluate(name,phase,root=root,diagnostics=True,probe_masks=phase=="change")
 
 
 if __name__=="__main__":

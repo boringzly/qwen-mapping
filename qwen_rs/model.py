@@ -7,6 +7,7 @@ from torch.utils.checkpoint import checkpoint
 from pixels import decoder, objective
 from . import detection
 from .joint import ChangeDecoder, EdgeDecoder, LandAux
+from .detail import HiresDecoder, PairAlign, PromptEdge
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
                      contour_loss, focus_loss, resize)
 
@@ -182,7 +183,9 @@ class Interpreter(nn.Module):
                 self.spectral = SpectralFusion()
 
         # Adding a branch must not alter the initialization of other experimental arms.
-        for key, cls in (("land_aux",LandAux),("edge_decoder",EdgeDecoder),("change_decoder",ChangeDecoder)):
+        for key, cls in (("land_aux",LandAux),("edge_decoder",EdgeDecoder),("change_decoder",ChangeDecoder),
+                         ("prompt_edge",lambda: PromptEdge(d)),("hires_decoder",HiresDecoder),
+                         ("pair_align",PairAlign)):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
@@ -249,11 +252,13 @@ class Interpreter(nn.Module):
             specialist = name == "detect" and self.small_head is not None
             refine = self.contour_refine is not None and name == "segment"
             enhance = self.mask_refine is not None and name in ("segment","change")
-            edge_on = name=="segment" and self.edge_decoder is not None
+            prompt_edge = name=="segment" and self.prompt_edge is not None
+            edge_on = name=="segment" and (self.edge_decoder is not None or prompt_edge)
+            hires = name in ("segment","change") and self.hires_decoder is not None
             change_on = name=="change" and self.change_decoder is not None
             source_on = change_on or land_detail is not None
-            need_features = specialist or self.adaptive_fusion is not None or refine or enhance or edge_on or source_on
-            args = (native, x, decoded, name, need_features, self.temporal_align, correction, source_on)
+            need_features = specialist or self.adaptive_fusion is not None or refine or enhance or edge_on or source_on or hires
+            args = (native, x, decoded, name, need_features, self.temporal_align, correction, source_on, self.pair_align)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:
@@ -272,9 +277,16 @@ class Interpreter(nn.Module):
                 out, contour = self.contour_refine(features, out)
             if enhance:
                 out = self.mask_refine(features, out, name)
+            if hires:
+                if self.training and torch.is_grad_enabled():
+                    out = checkpoint(self.hires_decoder, features, x, out, name, use_reentrant=False)
+                else:
+                    out = self.hires_decoder(features, x, out, name)
             if edge_on or change_on:
                 decoder = self.edge_decoder if edge_on else self.change_decoder
                 inputs = (features,out) if edge_on else (features,local[2],out)
+                if prompt_edge:
+                    decoder, inputs = self.prompt_edge, (features, out, language)
                 if self.training and torch.is_grad_enabled():
                     out, auxiliary = checkpoint(decoder,*inputs,use_reentrant=False)
                 else:

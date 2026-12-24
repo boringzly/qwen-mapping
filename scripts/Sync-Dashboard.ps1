@@ -1,8 +1,10 @@
 # PowerShell 7, run from the original workstation. Private galleries stay under runs/.
 [CmdletBinding()]
 param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend,
-      [switch]$ThroughRefine, [switch]$ThroughCoverage, [switch]$ThroughZoom, [switch]$ThroughAtlas)
+      [switch]$ThroughRefine, [switch]$ThroughCoverage, [switch]$ThroughZoom, [switch]$ThroughAtlas,
+      [switch]$ThroughDetail)
 $ErrorActionPreference = 'Stop'
+if ($ThroughDetail) {$ThroughAtlas=$true}
 if ($ThroughAtlas) {$ThroughZoom=$true}
 if ($ThroughZoom) {$ThroughCoverage=$true}
 if ($ThroughCoverage) {$ThroughRefine=$true}
@@ -44,7 +46,7 @@ if ($Watch -and $IsWindows -and $fileIndex -ge 0 -and
 try {
 do {
     try {
-        $remotePage=if ($ThroughAtlas) {'work/runs/atlas-v1/index.html'} else {'work/runs/dashboard/index.html'}
+        $remotePage=if ($ThroughDetail) {'work/runs/detail-v1/index.html'} elseif ($ThroughAtlas) {'work/runs/atlas-v1/index.html'} else {'work/runs/dashboard/index.html'}
         & $connect -Download $remotePage -Destination $temp
         $page = [IO.File]::ReadAllText($temp)
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
@@ -53,6 +55,7 @@ do {
         $coverageReady=$page -match '"coverage":\s*\{"done":\s*true'
         $zoomReady=$page -match '"zoom":\s*\{"done":\s*true'
         $atlasReady=$page -match '"atlas":\s*\{"done":\s*true'
+        $detailReady=$page -match '"detail":\s*\{"done":\s*true,\s*"rows":\s*\{"fusion":'
         $refineReady=($page -match '"refine":\s*\{"done":\s*true') -or
             ($page -match '"refine":\s*\{"done":\s*false,\s*"finished":\s*true,\s*"cutoff":\s*true')
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'
@@ -192,13 +195,14 @@ do {
                         if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
                             $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
                     }
-                    foreach ($study in @('refine','coverage','zoom','atlas')) {
+                    foreach ($study in @('refine','coverage','zoom','atlas','detail')) {
                         $report=$summary[$study]
                         $digest=$report.gallery
                         if ($digest -notmatch '^[a-f0-9]{64}$') {continue}
-                        $download=@{atlas=$ThroughAtlas;zoom=$ThroughZoom;coverage=$ThroughCoverage;refine=$ThroughRefine}[$study]
-                        $parents=@{atlas=2;zoom=0;coverage=1;refine=2}[$study]
+                        $download=@{detail=$ThroughDetail;atlas=$ThroughAtlas;zoom=$ThroughZoom;coverage=$ThroughCoverage;refine=$ThroughRefine}[$study]
+                        $parents=@{detail=5;atlas=2;zoom=0;coverage=1;refine=2}[$study]
                         $allowed=@{
+                            detail='^(fusion|prompt|hires|warp|spatial|temporal|tiles77|fusion77)$'
                             atlas='^(semantic|edges|tiles|decoder|semantic_edges|semantic_tiles|joint|joint77)$'
                             zoom='^(control77|local77|replay|fresh|land|change|both|guard|combined|guardcd|fresh77|combined77)$'
                             coverage='^(control|local)$'
@@ -260,7 +264,7 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
+        if ((-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
             (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
             (-not $ThroughExtension -or $extensionReady) -and
             $page.Contains('data-status="done"') -and (-not $ThroughMasks -or

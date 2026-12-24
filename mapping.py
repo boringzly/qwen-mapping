@@ -40,6 +40,9 @@ def cli():
     t.add_argument("--land-aux", type=float, default=0., help="Weight of joint satellite class supervision")
     t.add_argument("--edge-decoder", type=float, default=0., help="Directional decoder and contour loss weight")
     t.add_argument("--change-decoder", type=float, default=0., help="Temporal difference decoder and occupancy loss weight")
+    t.add_argument("--prompt-edge", type=float, default=0., help="Instruction-conditioned boundary decoder and contour weight")
+    t.add_argument("--hires-decoder", action="store_true", help="Stride 8/4/2 mask residuals from native and Qwen features")
+    t.add_argument("--pair-align", action="store_true", help="Bidirectional confidence-weighted temporal alignment")
     t.add_argument("--temporal-align", action="store_true", help="Use bidirectional local correspondence at stride 4")
     t.add_argument("--nir-mode", choices=("rgb", "fusion", "dropout", "dual", "distill"), default="rgb")
     t.add_argument("--nir-index", type=Path, help="Training-only index of matched NIR rasters")
@@ -121,8 +124,13 @@ def cli():
             a.vision_lr = a.lr * .05
         if (a.native_lr is not None or a.adaptive_fusion or a.small_head or a.contour_refine
                 or a.temporal_align or a.mask_refine or a.zoom_land or a.zoom_change
-                or a.land_aux or a.edge_decoder or a.change_decoder) and not a.native_fusion:
+                or a.land_aux or a.edge_decoder or a.change_decoder or a.prompt_edge
+                or a.hires_decoder or a.pair_align) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
+        if a.prompt_edge and (a.edge_decoder or a.contour_refine):
+            p.error("Choose one boundary decoder")
+        if a.pair_align and a.temporal_align:
+            p.error("Choose one native alignment method")
         if a.land_aux and a.nir_mode!="rgb":
             p.error("Joint land supervision uses the RGB training path")
         if a.native_lr is None:
@@ -134,7 +142,7 @@ def cli():
         if any(not math.isfinite(v) or v < 0 for v in
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
                 a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard,
-                a.tile_overlap,a.empty_guard,a.land_aux,a.edge_decoder,a.change_decoder)):
+                a.tile_overlap,a.empty_guard,a.land_aux,a.edge_decoder,a.change_decoder,a.prompt_edge)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

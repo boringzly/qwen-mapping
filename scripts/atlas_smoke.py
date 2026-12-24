@@ -1,4 +1,5 @@
 """Exercise a real 4B warm start and gradients on training rows only. Never write weights."""
+import sys
 import torch
 from dataclasses import asdict
 
@@ -13,13 +14,17 @@ from scripts.night import checksum, parse, require
 from scripts.zoom import PARENT, SHA, data
 
 
-def smoke():
+def smoke(detail=False, cuda=False):
     torch.set_num_threads(16)
     torch.manual_seed(42)
-    device = torch.device("cpu")
+    device = torch.device("cuda" if cuda else "cpu")
+    if cuda:
+        require(torch.cuda.device_count()==1, "Expose one idle GPU")
     ref = parse(PARENT/"rs.json")
     require(checksum(PARENT/"rs.safetensors")==SHA and not ref["smoke"],"Expected verified 4B parent")
-    tuning = Tuning(**ref["tuning"],land_aux=True,edge_decoder=True,change_decoder=True)
+    parts = (("prompt_edge","hires_decoder","pair_align","change_decoder") if detail else
+             ("land_aux","edge_decoder","change_decoder"))
+    tuning = Tuning(**ref["tuning"], **dict.fromkeys(parts,True))
     ds = Instructions(data("fresh")[0],"train",768,True)
     require(ds.pair_queries(42,4)==3532 and ds.enable_land()==3400,"Unexpected train units")
     chosen = {}
@@ -37,7 +42,6 @@ def smoke():
     print("Loading real Qwen3-VL-4B",flush=True)
     net = build(ref["model"],tuning,device)
     warm_start(net,PARENT,dict(ref,tuning=asdict(tuning)))
-    parts = ("land_aux","edge_decoder","change_decoder")
     print("Branch parameters",{k:sum(p.numel() for p in getattr(net,k).parameters()) for k in parts},
           "trainable",sum(p.numel() for p in net.parameters() if p.requires_grad),flush=True)
     net.train()
@@ -46,18 +50,18 @@ def smoke():
         s = augment(ds[chosen[task]],dict(land_d4=True,date_jitter=True,seed=42))
         print("Forward",task,s["size"],flush=True)
         pred = net(**model_inputs(s,device),prompt=s["prompt"],supervise=task,
-                   paired_prompt=s.get("paired_prompt"),joint_land=task=="segment")
+                   paired_prompt=s.get("paired_prompt"),joint_land=task=="segment" and not detail)
         loss = sum(Interpreter.losses(pred,s["target"],s["size"]))
         if task=="segment":
             loss = loss+sum(Interpreter.losses(pred["paired"],s["paired_target"],s["size"]))
-            aux = land_loss(pred["land_logits"],s["land_target"])
+            aux = 0 if detail else land_loss(pred["land_logits"],s["land_target"])
             edge = pred["edge_logits"]
-            boundary = contour_loss(edge[:1],s["target"])+contour_loss(edge[1:],s["paired_target"])
-            loss = loss+.2*aux+.1*boundary
+            boundary = contour_loss(edge[:1],s["target"].to(device))+contour_loss(edge[1:],s["paired_target"].to(device))
+            loss = loss+.2*aux+(.05 if detail else .1)*boundary
             check = parts[:2]
         else:
             loss = loss+.08*support_loss(pred["support"],s["target"])
-            check = parts[2:]
+            check = parts[1:] if detail else parts[2:]
         require(torch.isfinite(loss),"Nonfinite smoke loss")
         print("Backward",task,round(loss.item(),5),flush=True)
         loss.backward()
@@ -67,10 +71,10 @@ def smoke():
                     "No gradient for "+name)
         require(any(p.grad is not None and p.grad.abs().sum()>0 for p in net.backbone.net.visual.parameters()),
                 "Frozen visual path")
-        print(task,"verified",flush=True)
+        print(task,"verified", "peak MiB",torch.cuda.max_memory_allocated()//2**20 if cuda else None,flush=True)
         del pred,loss
     print("4B smoke passed",flush=True)
 
 
 if __name__=="__main__":
-    smoke()
+    smoke("--detail" in sys.argv, "--cuda" in sys.argv)

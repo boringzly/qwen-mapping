@@ -15,21 +15,22 @@ ROOT = atlas.ROOT
 REFS = {"fresh":zoom.ROOT,"fresh77":zoom.ROOT}
 
 
-def read_job(name,cache):
-    row = progress(name,zoom.STEPS,root=ROOT)
-    row["added"] = sum(atlas.PARAMS[k] for k in atlas.enabled(name))
-    if not (ROOT/f"{name}.train.done").exists():
+def read_job(name,cache,*,study=atlas):
+    root = ROOT if study is atlas else study.ROOT
+    row = progress(name,zoom.STEPS,root=root)
+    row["added"] = sum(study.PARAMS[k] for k in study.enabled(name))
+    if not (root/f"{name}.train.done").exists():
         return row
-    record=parse(ROOT/name/"checked.json")
-    key=("verified",name,record["sha256"])
+    record=parse(root/name/"checked.json")
+    key=("verified",root,name,record["sha256"])
     if key not in cache:
-        cache[key]=atlas.verified(name)
-    require(cache[key]==record,"Atlas checkpoint drift")
+        cache[key]=study.verified(name)
+    require(cache[key]==record,"Checkpoint drift")
     row.update(record)
     for phase in zoom.PHASES[1:]:
-        if not (ROOT/f"{name}.{phase}.done").exists():
+        if not (root/f"{name}.{phase}.done").exists():
             break
-        row.update(get_phase(cache,ROOT,name,phase,row["sha256"]))
+        row.update(get_phase(cache,root,name,phase,row["sha256"]))
     return row
 
 
