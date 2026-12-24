@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 24 日 21:45（北京时间）。** [结构实验同批快照](DETAIL_1224.md)已核验，detail-v1 的 6 组通过四阶段，spatial 和 temporal 已后移，尚未启动。两卡优先交接已完成，GPU 0 正在验证 mining 的变化主库，GPU 1 正在训练 proposal_window。rescue、proposal、window 已完整评测，balance 两卡等待各自的后移组完成。请以实时状态与日志为准。
+
+- 已比对本机看板与服务器的 8 个结构组状态、有效权重与指标、5 个历史参照及同图样例版本。后移组完成后按原计划复核最终报告，不要补写未完成成绩。优先队列与专项夜间巡检继续运行。
+- 两批三项联合均改善道路和林地边界，但相对各自的小变化头都增加了全漏。A 批对照仍为 tiles，B 批为 tiles77。未调整训练、阈值或默认权重。
+
+## 夜间补充队列启动记录
+
 **12 月 24 日 16:53（北京时间）。** 今晚优先跑完 [8 组小变化专项及两组后移实验](RESCUE.md)，两张卡各自接续最多两组权重对照。GPU 1 正在训练 rescue，16:53 达 555/2742 步。GPU 0 在 fusion77 变化验证。两条 balance 队列均为 waiting。不要重复启动。进程、阶段与锁优先于文档快照。
 
 - 查看 `logs/rescue-priority*.log`、`logs/balance-lane{0,1}.log`、`logs/{detail,rescue,balance}-report.log`，核对 `work/runs/{detail,rescue,balance}-v1/*.state`、.done 标记、磁盘与温控。交接时 detail-v1/stop 是调度器的专用硬链接，不能删除。见[恢复说明](RESCUE.md)。不要重启已有训练或重复评测。留意两卡软件温控降频，未调整硬件参数。
