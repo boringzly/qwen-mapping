@@ -19,6 +19,7 @@ $dir = Join-Path $project 'runs/dashboard'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
+$rescueFirst = $false
 $end = [datetime]::UtcNow.AddHours($(if ($ThroughAtlas) {73} elseif ($ThroughZoom) {25} elseif ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
 # Bound stalled network transfers only in the dedicated -File watcher process.
 # Terminate the transfer, leaving Connect-Project's cleanup and the retry loop intact.
@@ -58,6 +59,20 @@ do {
         $atlasReady=$page -match '"atlas":\s*\{"done":\s*true'
         $rescueReady=$page -match '"rescue":\s*\{"done":\s*true,\s*"rows":\s*\{"rescue":'
         $detailReady=$page -match '"detail":\s*\{"done":\s*true,\s*"rows":\s*\{"fusion":'
+        if ($ThroughRescue -and -not $detailReady) {
+            # The live HTML was deployed before the schedule changed. Check the actual lane order.
+            if (-not $rescueFirst) {
+                $order = & $connect -Command 'if test -s work/runs/rescue-v1/priority.plan; then cat work/runs/rescue-v1/priority.plan; fi'
+                $rescueFirst = (($order -join ' ') -replace '\s+', ' ').Trim() -ceq 'fusion77 proposal mining proposal_mining rescue77 temporal hires rescue window proposal_window window_mining spatial'
+            }
+            if ($rescueFirst) {
+                $note='<p class="small" id="rescueOrder"><b>小变化专项优先</b>　各卡完成当前复测后，先跑本卡的 4 组小变化实验，再跑后移的组合。GPU 1 最后跑指令边界＋多尺度，GPU 0 最后跑多尺度＋双时相对齐。</p>'
+                $slot='<div class="small" id="rcQueue"></div>'
+                $page=$page.Replace($slot,$note+$slot).Replace("lane[dt.lanes[i]]||dt.lanes[i]","dt.lanes[i]==='waiting'?'等待本卡专项完成':lane[dt.lanes[i]]||dt.lanes[i]")
+                $page=$page.Replace("deferred:'未启动'","deferred:'已后移'")
+                [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
+            }
+        }
         $refineReady=($page -match '"refine":\s*\{"done":\s*true') -or
             ($page -match '"refine":\s*\{"done":\s*false,\s*"finished":\s*true,\s*"cutoff":\s*true')
         $weekendReady=$page -match '"weekend":\s*\{"done":\s*(true|false),\s*"finished":\s*true'

@@ -4,6 +4,18 @@
 
 ## 当前实验
 
+**12 月 24 日 16:43（北京时间）。** 按用户要求，将[小变化专项](RESCUE.md)提前，保留已启动组、全部结果与检查点。16:43:30，hires 四阶段完成，GPU 1 随即启动 rescue。GPU 0 当时仍在评测 fusion77 的变化检测。原八组的 spatial、temporal 都后移到本卡四组专项之后。两轮原清单、训练预算、基线、阈值及默认推理模型保持不变。
+
+| 本卡顺序 | 先完成 | 四组专项 | 最后补跑 |
+|---|---|---|---|
+| GPU 1 | hires | rescue → window → proposal_window → window_mining | spatial |
+| GPU 0 | fusion77 变化及原三任务复测 | proposal → mining → proposal_mining → rescue77 | temporal |
+
+- 看 `logs/rescue-priority*.log`、`logs/{detail,rescue}-report.log`、`work/runs/{detail,rescue}-v1/*.state` 及对应 `*.done`。当前由 `tools/rescue-priority-1224-01/scripts/prioritize_rescue.sh` 统一调度，不能重复启动旧队列。两卡交接期间 `detail-v1/stop` 为调度器持有的临时硬链接，见[交接说明](RESCUE.md)。专项完成后仍需等待后移两组，合并看板的完成标记最后生成。
+- [本机看板](http://127.0.0.1:17869/#rescue)继续用 `-ThroughRescue -Watch`。应检查最新阶段、漏检及六项误报变化，B 批仅同批复验。上一轮新结果见[实验记录](EXPERIMENTS.md)。
+
+## 专项最初排队记录
+
 **12 月 24 日 14:28（北京时间）。** 新一轮 [rescue-v1](RESCUE.md) 八组在 14:25 排队，两个独立队列均为 waiting。当前 detail-v1 已完整评完 fusion、prompt 和 tiles77。GPU 0 在评测 warp 的变化，GPU 1 在训练 hires，原八组顺序不变。每张卡等自己的 detail-v1 全部完成并释放互斥锁后接续，GPU 1 先跑三项联合，GPU 0 先跑候选区域。尚无 rescue-v1 成绩。两卡有软件温控降频，未改功耗或风扇。
 
 - 查看 `logs/rescue-lane{0,1}.log`、`logs/rescue-report.log`、`work/runs/rescue-v1/*.state` 和 `summary.json`。代码为独立部署的 `tools/rescue-1224-03`。运行和恢复命令见[本轮说明](RESCUE.md)。不要在运行中重复启动。当前报告和本机同步进程已覆盖两轮，原判读服务保持不变。

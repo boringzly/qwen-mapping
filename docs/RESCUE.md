@@ -1,6 +1,6 @@
 # 4B 小变化候选区域、局部精细分割和困难负样本
 
-12 月 24 日 14:25 将 rescue-v1 排在[指令边界与时相对齐](DETAIL.md)之后。每张卡各自交接。[本机看板](http://127.0.0.1:17869/#rescue)展示阶段、漏检和误报、找回质量、分割及目标检测，变化验证完成后在[同图比较](http://127.0.0.1:17869/#ten-gallery)追加固定样例。未验证的指标留空，默认推理模型保持不变。
+12 月 24 日 14:25 将 rescue-v1 排入队列，16:35 按用户决定提前到[上一轮](DETAIL.md)最后两组之前。每张卡各自交接。[本机看板](http://127.0.0.1:17869/#rescue)展示阶段、漏检和误报、找回质量、分割及目标检测，变化验证完成后在[同图比较](http://127.0.0.1:17869/#ten-gallery)追加固定样例。未验证的指标留空，默认推理模型保持不变。
 
 ## 目标与参照
 
@@ -35,24 +35,29 @@ A 批相对 tiles 的达标规则在训练前固定。全漏必须少于 875 对
 
 | 本卡顺序 | GPU 1 | GPU 0 |
 |---|---|---|
+| 交接前 | 完成 hires 复测 | 完成 fusion77 变化验证和复测 |
 | 1 | rescue · 三项联合 | proposal · 候选区域 |
 | 2 | window · 局部监督 | mining · 困难负样本 |
 | 3 | proposal_window · 候选与局部 | proposal_mining · 候选与困难负样本 |
 | 4 | window_mining · 局部与困难负样本 | rescue77 · B 批三项联合复验 |
+| 交接后 | spatial · 指令边界与多尺度 | temporal · 多尺度与双时相对齐 |
 
 [A 批七组和历史对照](../scripts/rescue.py)覆盖三项开关的全部组合。报告比较各组与同批参照，并将联合组与三种双项组逐一对照。B 批同时更换随机种子和部分变化训练数据。
 
 ## 接续
 
-服务器代码副本为 `tools/rescue-1224-03`，使用项目原 Docker 镜像。当前队列已启动。先核对实时状态和日志，避免重复开跑。
+专项使用 `tools/rescue-1224-03`，上一轮继续使用 `tools/detail-1224-03`。两个代码副本都通过项目原 Docker 镜像运行。当前[优先队列](../scripts/prioritize_rescue.sh)已启动，先核对实时状态和日志，避免重复开跑。
 
 ```bash
-tail -n 4 logs/{detail,rescue}-lane{0,1}.log logs/{detail,rescue}-report.log
+tail -n 4 logs/rescue-priority*.log logs/{detail,rescue}-report.log
+cat work/runs/rescue-v1/priority.plan
 grep -H . work/runs/{detail,rescue}-v1/*.state
 nvidia-smi --query-gpu=index,temperature.gpu,memory.used,utilization.gpu --format=csv
 ```
 
-- [队列入口](../scripts/run_detail.sh)分别等待本卡上一轮结束标记，随后取得原互斥锁并检查显存、磁盘与人工暂停标记。仅在确认对应进程已退出、锁已释放、查清失败原因并核验已保存阶段后，用 `bash tools/rescue-1224-03/scripts/run_detail.sh 0 rescue` 恢复 0 卡，1 卡用参数 1。已通过的阶段跳过。初始化命令 `python -m scripts.rescue prepare` 只用于镜像内首次建新目录。
+- 16:35 运行 `tools/rescue-priority-1224-01/scripts/prioritize_rescue.sh --arm`，替代原逐卡启动方式。它先在两个原镜像入口核对各自计划，保留两轮 ready.json、检查点和阶段标记。每卡独立等待在途阶段正常结束并释放原锁，按已有 .done 跳过完成阶段。GPU 0 在原变化验证后由新队列执行 fusion77 的 legacy 复测。两组后移实验依然使用原清单和原参数。
+- 交接时 `detail-v1/stop` 是 `rescue-v1/priority.handoff` 的硬链接。两卡取得原锁后，脚本只自动清理自己创建且签名一致的交接标记。不要手动删除它。人工暂停可使用 `rescue-v1/stop`。恢复前检查旧进程、四类锁、失败原因与阶段结果。仅在优先队列已退出且核验通过时，使用 `bash tools/rescue-priority-1224-01/scripts/prioritize_rescue.sh --resume`，不要并行启动旧的 run_detail.sh。
+- 每卡的最后一组专项完成后会写入该卡专项 complete 状态并继续后移组。专项逐组成绩照常发布。两张卡都跑完后移组且 detail 最终报告已生成，才写入专项两个 lane.finished，保证合并看板继续刷新到最后一组。若等候最终报告超时，先查 detail 报告进程及诊断记录。
 - [报告](../scripts/detail_report.py)每 90 秒从上一轮看板合并已核验结果，最长 72 小时。若进程已退出，可用 `bash tools/rescue-1224-03/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -u -m scripts.detail_report --rescue --watch` 恢复。最终聚合表在 `work/runs/rescue-v1/RESULTS.md`。
 - 本机同步为 `& .\scripts\Sync-Dashboard.ps1 -ThroughRescue -Watch`，每 120 秒更新。依赖原工作区本机连接配置。私有图库、日志、权重、逐对明细和专家判读留在本地或训练服务器。
 
