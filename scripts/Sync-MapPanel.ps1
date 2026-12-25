@@ -353,6 +353,25 @@ if(Test-Path -LiteralPath $scalePath){
        $a.unique -ne 500 -or $a.rows.tiles.weights -ne $d.joint.tiles.sha256){throw 'Different 4B validation cohort'}
     $d.scaleSegment=$a
 }
+$expandedPath=Join-Path $PSScriptRoot '../docs/SCALE_SEGMENT_FULL.json'
+if($d.scaleSegment -and (Test-Path -LiteralPath $expandedPath)){
+    $a=[IO.File]::ReadAllText($expandedPath)|ConvertFrom-Json -AsHashtable
+    $hash=(Get-FileHash -LiteralPath $expandedPath).Hash.ToLower()
+    $actual=(& $Connect -Command 'cd work/runs/maps-v1 && sha256sum scale-segment-full.json') -join ''
+    if($actual -ne "$hash  scale-segment-full.json" -or $a.val -ne $d.scaleSegment.val -or
+       $a.train_scale -ne $d.train -or $a.n -ne 1000 -or $a.groups -ne 79 -or $a.unique -ne 500 -or
+       $a.rows.Count -ne 5 -or $a.effects.satellite.Count -ne 7 -or $a.effects.satellite_alt.Count -ne 7){
+        throw 'Unverified model comparison'
+    }
+    foreach($k in 'tiles','expanded','uniform','adapt','adapt_query'){
+        $v=$a.rows[$k]
+        if($v.satellite.n -ne 1000 -or $v.satellite_alt.n -ne 1000 -or $v.weights -cnotmatch '^[0-9a-f]{64}$' -or
+           ($d.scaleSegment.rows[$k] -and $v.weights -ne $d.scaleSegment.rows[$k].weights)){
+            throw "Unmatched satellite results $k"
+        }
+    }
+    $d.scaleSegment=$a
+}
 $scaleChanges=Join-Path $PSScriptRoot '../docs/SCALE_CHANGE_ADAPT.json'
 if($d.scaleSegment -and (Test-Path -LiteralPath $scaleChanges)){
     $a=[IO.File]::ReadAllText($scaleChanges)|ConvertFrom-Json -AsHashtable
@@ -412,6 +431,20 @@ if($repair){
            $a.rows.Count -ne 3 -or $lines[3] -ne "$($a.index)  index.json" -or
            $lines[4] -ne "$($a.gallery)  private-gallery.json"){throw 'Incomplete SAM map audit'}
         $d.fusionSam.audit=$a
+        $file=Join-Path $PSScriptRoot '../docs/FUSION_SAM_REVIEW.json'
+        $auditFile=Join-Path $PSScriptRoot '../docs/FUSION_SAM_AUDIT.json'
+        if((Test-Path -LiteralPath $file) -and (Test-Path -LiteralPath $auditFile)){
+            $review=[IO.File]::ReadAllText($file)|ConvertFrom-Json -AsHashtable
+            $hash=(Get-FileHash -LiteralPath $file).Hash.ToLower()
+            $remote=@((& $Connect -Command 'cd work/runs/maps-v1 && sha256sum fusion-sam/audit.json fusion-sam-review.json') -split '\r?\n'|Where-Object { $_ })
+            if($remote.Count -ne 2 -or $remote[0] -ne "$($review.audit)  fusion-sam/audit.json" -or
+               $remote[1] -ne "$hash  fusion-sam-review.json" -or (Get-FileHash -LiteralPath $auditFile).Hash -ne $review.audit -or
+               $review.plan -ne $plan -or $review.n -ne 1000 -or $review.unique -ne 500 -or $review.bounds.Count -ne 4 -or
+               $review.dense_edits.expand.all -ne $a.edits.expand -or $review.dense_edits.mutual.all -ne $a.edits.mutual){
+                throw 'Different spatial reach audit'
+            }
+            $d.fusionSam.review=$review
+        }
         Import-VerifiedMapGallery 'fusion-sam' $a.gallery $a.scores @('expand','mutual')
     }
 }
@@ -475,6 +508,77 @@ Add-MapDecoderStudy 'land-pyramid-v2' 'pyramid' '5dae719d55aa6d2269f4049564cd26e
     'cdd489fecf2799a25599d9de4bab012345d8ced4a0acfdbf83425a5e2cb22493' @('fine','edge','focal') 9104
 Add-MapDecoderStudy 'land-support-v2' 'support' '5a5779922e14d0b7a3890cd0a1b151ac26a3e4ffe31001856de93b3676cff01c' `
     $pyramidAudit @('resume','absent','sparse','both') 4552
+$draft=(& $Connect -Command @'
+cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
+if test -s plan.json; then
+    sha256sum plan.json
+    if test -s status.json; then
+        base64 -w0 status.json
+        printf '\n'
+    fi
+    if test -s audit.json; then
+        sha256sum audit.json index.json private-gallery.json
+    fi
+fi
+'@) -join "`n"
+if($draft){
+    $lines=@($draft -split '\r?\n'|Where-Object { $_ })
+    $plan='2498383ecbc774c2347be2e908bfa3e0133c92acd85df47697bac910c4ef0e4d'
+    if($lines[0] -ne "$plan  plan.json" -or $lines.Count -notin @(1,2,5)){
+        throw 'Different FLUX editing plan'
+    }
+    $d.fluxDraft=@{n=0;total=178;complete=$false}
+    if($lines.Count -ge 2){
+        $st=ConvertFrom-MapPanelPayload $lines[1]
+        if($st.plan -ne $plan -or $st.n -lt 1 -or $st.total -ne 178 -or $st.n -gt 178){
+            throw 'Unverified map generation progress'
+        }
+        $d.fluxDraft.n=$st.n
+    }
+    if($lines.Count -eq 5){
+        $d.fluxDraft.complete=$true
+        $path=Join-Path $PSScriptRoot '../docs/FLUX_DRAFT_AUDIT.json'
+        if(Test-Path -LiteralPath $path){
+            $hash=(Get-FileHash -LiteralPath $path).Hash.ToLower()
+            $a=[IO.File]::ReadAllText($path)|ConvertFrom-Json -AsHashtable
+            if($d.fluxDraft.n -ne 178 -or $a.plan -ne $plan -or $a.n -ne 200 -or $a.unique -ne 178 -or
+               $a.rows.Count -ne 5 -or $a.val -ne $d.aligned.val -or $lines[2] -ne "$hash  audit.json" -or
+               $lines[3] -ne "$($a.index)  index.json" -or $lines[4] -ne "$($a.gallery)  private-gallery.json" -or
+               $a.archive -ne '3749ae5da545f7f08c5d0587a049d37609f1fec38c53e0dc04b2e31dd492f0ef'){
+                throw 'Different FLUX editing results'
+            }
+            $d.fluxDraft.audit=$a
+            $dest=Join-Path $Dir 'private-flux-draft.json'
+            if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $a.gallery){
+                $tmp="$dest.$PID.tmp"
+                try {
+                    & $Connect -Download work/runs/maps-v1/flux-draft/private-gallery.json -Destination $tmp
+                    if((Get-FileHash -LiteralPath $tmp).Hash -ne $a.gallery){throw 'Different FLUX draft gallery'}
+                    [IO.File]::Move($tmp,$dest,$true)
+                } finally {
+                    if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+                }
+            }
+            $views=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+            if($views.Count -ne 10 -or $d.fusionGallery.Count -ne 10){throw 'Incomplete draft gallery'}
+            foreach($i in 0..9){
+                if($views[$i].prompt -ne $d.fusionGallery[$i].prompt -or
+                   $views[$i].draft -ne $d.fusionGallery[$i].arms.edge.map){
+                    throw 'Mismatched expert draft'
+                }
+                foreach($field in 'raw','mapped','guarded'){
+                    if($views[$i][$field] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){
+                        throw 'Different draft illustration'
+                    }
+                }
+                [void]$views[$i].Remove('image')
+                [void]$views[$i].Remove('truth')
+                [void]$views[$i].Remove('draft')
+            }
+            $d.fluxDraft.gallery=$views
+        }
+    }
+}
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
 if test -s status.json; then

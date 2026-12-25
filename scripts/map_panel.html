@@ -25,6 +25,7 @@
 <p class="small">同一批卫星图，均用模型自动选择任务。七类为耕地、林地、水域、草地、居民地、道路和大棚。主指标沿用原指令，换问法作为补充测试。空标误报合计覆盖十类的 200 条空标指令。</p>
 <div class="scroll" id="mpScaleRows"></div>
 <p class="small" id="mpScaleDiff"></p>
+<div class="scroll" id="mpScalePairs"></div>
 </div>
 <div id="mpScaleChange" hidden>
 <b>4B 单模型 · 小变化漏检与误报</b>
@@ -40,6 +41,11 @@
 <div class="mp-grid" id="mpSteps"></div>
 <p id="mpSamRepairNote" class="small"></p>
 <div class="scroll" id="mpSamRepairScores"></div>
+<details id="mpReach" hidden>
+<summary>哪些分割错误靠局部修边无法解决</summary>
+<p class="small" id="mpReachNote"></p>
+<div class="scroll" id="mpReachScores"></div>
+</details>
 <p id="mpPyramidNote" class="small"></p>
 <div class="scroll" id="mpPyramidScores"></div>
 <p id="mpSupportNote" class="small"></p>
@@ -123,6 +129,14 @@
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
 <div class="scroll" id="mpScores"></div>
+<p id="mpDraftNote" class="small"></p>
+<div class="scroll" id="mpDraftScores"></div>
+<details id="mpDraftViews" hidden>
+<summary>查看同图生成地图与专家初稿</summary>
+<p class="small">下图使用同一组预先选择的十张影像。生成原图保留所有偏色，按色表转换后再比较局部约束。</p>
+<label>地类指令 <select id="mpDraftPicker"></select></label>
+<div id="mpDraftGallery" class="mp-grid"></div>
+</details>
 <div id="mpMapErrors" hidden>
 <label>查看生成地图的误分 <select id="mpMapClass"></select></label>
 <p class="small" id="mpMapNote"></p>
@@ -177,15 +191,21 @@ step('SAM 3.1 训练边界',d.evidence,4096,d.confirmed?'有边界证据 '+num(d
 step('FLUX.2 生成标签',d.maps,200,'先核验 20 条，再汇总 200 条');
 const order=d.queue[0].flatMap((k,i)=>[k,d.queue[1][i]]);
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
+const scaleTitles={tiles:'原 4B',expanded:'扩量 · 来源平衡',uniform:'扩量 · 等权',adapt:'等权 · 提高学习率',adapt_query:'提高学习率 · 查询解码'};
 if(d.scaleSegment){
- const s=d.scaleSegment,ci=v=>v.map(x=>x.toFixed(2));
+ const s=d.scaleSegment,keys=Object.keys(scaleTitles).filter(k=>s.rows[k]);
  $('ScaleSegment').hidden=false;
- grid('ScaleRows',['单份权重','七类 mIoU','七类边界 F1','十类 mIoU','空标误报像素','换问法七类 mIoU','换问法边界 F1'],['tiles','adapt','adapt_query'].map((k,i)=>{
+ grid('ScaleRows',['单份权重','七类 mIoU','七类边界 F1','十类 mIoU','空标误报像素','换问法七类 mIoU','换问法边界 F1'],keys.map(k=>{
   const t=s.rows[k],v=t.satellite;
-  return [['原 4B','扩量 · 常规解码','扩量 · 查询解码'][i],...v.seven.map(pct),pct(v.macro),num(v.empty_fp),...t.satellite_alt.seven.map(pct)];
+  return [scaleTitles[k],...v.seven.map(pct),pct(v.macro),num(v.empty_fp),...t.satellite_alt.seven.map(pct)];
  }));
- const a=s.effects.satellite['adapt_query − adapt'],m=ci(a.macro),e=ci(a.edge);
- $('ScaleDiff').textContent='两组扩量模型都更换了训练设置。与常规解码相比，查询解码的七类 mIoU 高 '+m[0]+' 个百分点，95% 区间为 '+m[1]+' 至 '+m[2]+'。边界 F1 低 '+(-e[0]).toFixed(2)+' 个百分点，差值区间为 '+e[1]+' 至 '+e[2]+'。按 79 个空间组配对。';
+ const ci=v=>(v[0]>0?'+':'')+v[0].toFixed(2)+' ['+v[1].toFixed(2)+', '+v[2].toFixed(2)+']';
+ const pairs=s.rows.expanded?[['expanded','tiles','增加样本和步数'],['uniform','expanded','按来源平衡改为等权'],['adapt','uniform','提高主干和视觉学习率'],['adapt_query','adapt','增加查询解码和地类监督']]:[['adapt','tiles','扩量、等权和调学习率'],['adapt_query','adapt','增加查询解码和地类监督']];
+ $('ScaleDiff').textContent='下表按 79 个空间组配对，差值和 95% 区间均为百分点。空标列为误报像素增减。';
+ grid('ScalePairs',['相对上一组的改动','七类 mIoU 差值','边界 F1 差值','空标误报增减'],pairs.map(([newer,older,caption])=>{
+   const e=s.effects.satellite[newer+' − '+older],delta=s.rows[newer].satellite.empty_fp-s.rows[older].satellite.empty_fp;
+   return [caption,ci(e.macro),ci(e.edge),(delta>0?'+':'')+num(delta)];
+ }));
 }
 if(d.scaleChange){
  const a=d.scaleChange,r=a.rows,keys=['tiles','adapt','adapt_query'],names=['原 4B','常规解码','查询解码'];
@@ -207,9 +227,19 @@ if(d.fusionSam){
  step('SAM 3.1 · 融合地图修边',p.n,p.total,p.audit?'已核验卫星图':'已处理卫星图');
  $('SamRepairNote').textContent='从整张融合地图提取候选框，SAM 3.1 只在轮廓附近 4 像素内修边，每个像素只保留一种地类。比较邻类扩展与相邻两类均支持修改的结果。';
  if(p.audit){
-  grid('SamRepairScores',['地图修边','七类 mIoU','七类边界 F1','十类 mIoU','道路 IoU','修改像素'],['joint','expand','mutual'].map((k,i)=>{
-    const a=p.audit.rows[k];return [['原融合','邻类扩展','两侧确认'][i],...a.seven.map(pct),pct(a.ten[0]),pct(a.classes['道路'][0]),i?num(p.audit.edits[k]):'—'];
+  grid('SamRepairScores',['地图修边','七类 mIoU','七类边界 F1','十类 mIoU','道路 IoU','有效区改动','改对','改错'],['joint','expand','mutual'].map((k,i)=>{
+    const a=p.audit.rows[k],v=p.review?.dense_edits[k];
+    return [['原融合','邻类扩展','两侧确认'][i],...a.seven.map(pct),pct(a.ten[0]),pct(a.classes['道路'][0]),num(v?.changed),num(v?.corrected),num(v?.damaged)];
   }));
+  if(p.review){
+    const b=p.review.bounds,t=b['4'];
+    $('Reach').hidden=false;
+    $('ReachNote').textContent='假设每个像素都能选对周围 4 像素范围内已有的类别，原融合专家在这批图上的七类 mIoU 最多为 '+pct(t.seven)+'。这是用真值算出的乐观上限，仅用于解释误差。远处漏标和大块内部误判需要改变区域分类。';
+    grid('ReachScores',['地类','原融合 IoU','半径 4 上限','半径 16 上限','4 像素外漏检','4 像素外误报'],p.audit.labels.slice(1).map(k=>{
+      const v=t.classes[k];
+      return [k,pct(v.iou),pct(v.ceiling),pct(b['16'].classes[k].ceiling),num(v.fn-v.can_recover),num(v.fp-v.can_remove)];
+    }));
+  }
  }
 }
 const emptyPixels=v=>Object.values(v.counts).reduce((s,c)=>s+c.empty_fp,0);
@@ -477,7 +507,33 @@ if(d.guide180){
  }
 }
 $('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案通过一致性检查 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'流程检查包含 16 条正例与 4 条空标注，每类仅 2 条，不能与完整验证直接比较。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
+if(d.fluxDraft){
+ const t=d.fluxDraft;
+ step('FLUX.2 · 同图地图纠错',t.n,t.total,t.audit?'已核验影像':t.complete?'等待复核':'已生成影像');
+ $('DraftNote').textContent='同一批 200 条指令、178 张卫星图。将原图和高分辨率专家预测的初稿一起交给 FLUX.2，保留原始输出。另测局部约束，只在 4 像素邻域有候选、颜色接近图例且与原融合预测一致时才改动。此子集单独比较。';
+ if(t.audit){
+  const names={edge:'高分辨率初稿',joint:'原融合',local:'仅邻域约束',raw:'生成图按色表解码',guarded:'生成图加局部约束'};
+  grid('DraftScores',['方案','七类 mIoU','边界 F1','十类 mIoU','整图十类 mIoU','改对像素','改错像素','内部错分率'],Object.entries(names).map(([k,name])=>{
+   const v=t.audit.rows[k],g=v.geometry;
+   return [name,...v.seven.map(pct),pct(v.ten[0]),pct(v.dense),num(v.edits.corrected),num(v.edits.damaged),pct(g.interior_wrong/g.interior)];
+  }));
+ }
+}
 const cases=JSON.parse($('Cases').textContent);
+if(d.fluxDraft?.gallery){
+ const q=$('DraftPicker'),g=$('DraftGallery');
+ $('DraftViews').hidden=false;
+ d.fluxDraft.gallery.forEach((v,i)=>q.add(new Option(v.prompt,i)));
+ q.onchange=()=>{
+  const i=+q.value,a=cases[i],v=d.fluxDraft.gallery[i];
+  g.replaceChildren();
+  for(const [title,src] of [['遥感原图',a.image],['人工地图标签',a.label],['高分辨率初稿',d.fusionGallery[i].arms.edge.map],['FLUX 生成原图',v.raw],['按色表转换',v.mapped],['生成图加局部约束',v.guarded]]){
+   const card=document.createElement('article'),img=new Image();
+   img.src=src;img.alt=title;card.append(title,img);g.append(card);
+  }
+ };
+ q.onchange();
+}
 if(d.panels){
  const l=d.panels.land,q=$('MapClass');
  $('MapErrors').hidden=false;

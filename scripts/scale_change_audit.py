@@ -11,6 +11,7 @@ from scripts.night_analysis import paired_iou
 from scripts.weekend_report import read_phase
 
 STUDIES = {"adapt":("adapt","adapt_query"),"coverage":("expanded","uniform")}
+STUDIES["full"] = STUDIES["coverage"]+STUDIES["adapt"]
 
 
 def counts_by_id(folder):
@@ -143,6 +144,15 @@ def audit(tag):
             require(ref["delta"]==result["all"] and ref["small_delta"]==result["small"] and
                     change["gain"][:2]==[ref["gained"],ref["usable"]] and change["loss"][0]==ref["lost"],
                     "Paired disagreement")
+    if tag=="full":
+        for part in ("adapt","coverage"):
+            prior = ROOT/("scale-change-"+part+".json")
+            if prior.exists():
+                old = parse(prior)
+                require(old["job"]==part and old["val"]==CD_SHA and
+                        all(rows[k]==row for k,row in old["rows"].items()) and
+                        all(contrasts[k]==pair for k,pair in old["contrasts"].items()) and
+                        all(digests[k]==sha for k,sha in old["sources"].items()),"Earlier results changed")
     return dict(job=tag,train_scale=scale.DIGEST,n=len(ids),val=CD_SHA,sources=digests,
                 rows=rows,contrasts=contrasts,common_still_missed=int((common &
                 np.logical_and.reduce([a[:,0]==0 for a in arrays.values()])).sum()))

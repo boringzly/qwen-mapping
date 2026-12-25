@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 26 日 07:50（北京时间）。** [四组 4B 分割](SCALE_SEGMENT_FULL.md)和 [SAM 整图修边](FUSION_SAM.md)已归档，旧实验无需重跑。四组分割中最大增益出现在主学习率和视觉学习率一起提高时。两侧确认修边改善轮廓，对区域 mIoU 影响很小。保留当前默认设置。
+
+- expanded、uniform 已完成训练与分割，正在验证变化，接着评测检测。CPU 控制器 `tools/maps-1226-28/scripts/run_scale_review.sh` 等待 legacy。查看 `logs/maps-scale-review-28.log`，不要重复启动 change_recovery 或 coverage。等 `work/runs/maps-v1/scale-change-full.json` 生成后再按 22,248 对和六项误报复核五份权重，加入完整三任务对照。原 transfer 两通道各自等待 GPU 交接。两卡此时均为 79°C，未见新增 Xid，保留监测。
+- 四组高分辨率续训已达 3,500 / 4,552 步。原 RGB 与 RGB 加编码的变化专家训练已结束，4 个进程已验证 1,184 / 22,248 对，等 scores 后复核。双时相千问训练特征约 4,650 / 13,200 对，三组融合已排队。所有进度以现场日志为准。
+- [FLUX.2 同图纠错](FLUX_DRAFT.md)已生成 9 / 178 张。查 `logs/maps-flux-draft-29.log`。等待完整后重算审计和私有图库，核对原始生成、邻域对照与有限制的修改。不要用生成图训练。看板会在归档审计后检查图像和原始高分辨率专家预测是否对应。
+- `fusion-sam` 已完整复核。两分片、两种修边的 1,000 张图和对照图库均核对完毕，独立回放与原汇总一致。最新脚本在 `tools/maps-1226-31`。训练和生成仍用各自部署时的固定代码目录。保留 Windows 私有看板，不往 Git 上传配对记录、影像、权重或完整日志。
+
 **12 月 26 日 06:40（北京时间）。** [高分辨率融合三组](MAP_PYRAMID.md)已复核，edge 通过可选推理入口 `--experts pyramid` 接入。七类 mIoU 和边界 F1 为 54.35% 和 22.16%。这是外接专家，尚未回训到 4B。十张同图切换及指标已用浏览器核验。服务器 `tools/maps-1226-27` 含推理与只读复算 `scripts.pyramid_errors`，不要重新启动高分辨率三组。
 
 - [四组续训](MAP_WEEKEND.md)已在独立 CPU 镜像运行，查 `logs/maps-land-support-26.log` 和 `work/runs/maps-v1/land-support-v2`，已过 100 / 4,552 步。旧目录 `land-support` 无检查点，保留诊断，勿启动。新版本脚本 `tools/maps-1226-26/scripts/run_land_support.sh`。完成后核对 `audit.json`、四组权重、2,000 张输出、15 组配对比较和独立私有图库。以 resume 为续训对照，先查草地空标误报与道路召回，再看大类和边界。
