@@ -17,7 +17,7 @@ REFS = {"fresh":zoom.ROOT,"fresh77":zoom.ROOT}
 
 def read_job(name,cache,*,study=atlas):
     root = ROOT if study is atlas else study.ROOT
-    row = progress(name,zoom.STEPS,root=root)
+    row = progress(name,getattr(study,"STEPS",zoom.STEPS),root=root)
     row["added"] = sum(study.PARAMS[k] for k in study.enabled(name))
     if not (root/f"{name}.train.done").exists():
         return row

@@ -5,7 +5,7 @@ umask 077
 gpu=${1:?GPU index}
 [[ "$gpu" == 0 || "$gpu" == 1 ]] || exit 2
 study=${2:-detail}
-[[ "$study" == detail || "$study" == rescue || "$study" == cascade || "$study" == query ]] || exit 2
+[[ "$study" == detail || "$study" == rescue || "$study" == cascade || "$study" == query || "$study" == scale ]] || exit 2
 root=work/runs/$study-v1
 runner="$(dirname "$0")/atlas_container.sh"
 test -s "$root/ready.json"
@@ -17,8 +17,9 @@ mark(){
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 pause_if_needed(){
-  if [[ ( $study == cascade || $study == query ) && ( -e work/runs/balance-v1/stop || -e work/runs/rescue-v1/stop ) ]] ||
-     [[ $study == query && -e work/runs/cascade-v1/stop ]]; then
+  if [[ ( $study == cascade || $study == query || $study == scale ) && ( -e work/runs/balance-v1/stop || -e work/runs/rescue-v1/stop ) ]] ||
+     [[ ( $study == query || $study == scale ) && -e work/runs/cascade-v1/stop ]] ||
+     [[ $study == scale && -e work/runs/query-v1/stop ]]; then
     mark "lane$gpu" paused
     exit 75
   fi
@@ -30,7 +31,9 @@ pause_if_needed(){
 }
 plan=$(bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -m "scripts.$study" lane "$gpu")
 read -ra jobs <<< "$plan"
-if [[ $study == cascade || $study == query ]]; then
+if [[ $study == scale ]]; then
+  [[ ${#jobs[@]} == 2 ]]
+elif [[ $study == cascade || $study == query ]]; then
   [[ ${#jobs[@]} == 3 ]]
 else
   [[ ${#jobs[@]} == 4 ]]
@@ -40,6 +43,7 @@ prior=(atlas zoom)
 if [[ "$study" == rescue ]]; then prior+=(detail); fi
 if [[ "$study" == cascade ]]; then prior+=(detail rescue balance); fi
 if [[ "$study" == query ]]; then prior+=(detail rescue balance cascade); fi
+if [[ "$study" == scale ]]; then prior+=(detail rescue balance cascade query); fi
 for queue in "${prior[@]}"; do
   prev=work/runs/$queue-v1/lane$gpu
   while [[ ! -f "$prev.finished" ]]; do
@@ -51,14 +55,21 @@ for queue in "${prior[@]}"; do
     sleep 30
   done
 done
-if [[ $study == query ]]; then
+if [[ $study == scale ]]; then
+  exec 10>>"logs/query-$gpu.lock"
+  if [[ $(cat "work/runs/query-v1/lane$gpu.state") != complete ]] || ! flock -w 120 10; then
+    mark "lane$gpu" blocked
+    exit 3
+  fi
+fi
+if [[ $study == query || $study == scale ]]; then
   exec 3>>"logs/cascade-$gpu.lock"
   if [[ $(cat "work/runs/cascade-v1/lane$gpu.state") != complete ]] || ! flock -w 120 3; then
     mark "lane$gpu" blocked
     exit 3
   fi
 fi
-if [[ $study == cascade || $study == query ]]; then
+if [[ $study == cascade || $study == query || $study == scale ]]; then
   exec 4>>"logs/balance-$gpu.lock"
   exec 5>>"logs/rescue-$gpu.lock"
   exec 6>>"logs/detail-$gpu.lock"

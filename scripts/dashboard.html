@@ -89,6 +89,22 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="scale" class="box" hidden>
+<div class="flex"><h2>4B · 扩量与训练设置</h2><span class="badge" id="scCount"></span></div>
+<p class="small" id="scQueue"></p>
+<div class="flex"><b>9,100 张大类切片 · 13,200 对变化主库训练影像</b>
+<label>查看<select id="scView">
+<option value="progress">进度与对照</option><option value="plan">训练设置</option>
+<option value="paired">配对差值与区间</option><option value="hits">小变化找回质量</option>
+<option value="fp">六项误报</option><option value="iou">分地类 IoU</option><option value="edge">分地类边界 F1</option>
+</select></label></div>
+<div class="scroll" id="scTable"></div>
+<p class="small" id="scNote"></p>
+<details><summary>哪些组可以直接比较</summary>
+<p>扩量组使用 37,000 条指令，合并同图指令后为 27,168 个训练单元。四组从同一父权重独立训练 6,792 步。上轮为 14,500 条指令、2,742 步。两轮比较同时涉及数据和训练步数。</p>
+<p>扩量 → 等权只取消按数据来源对空间损失的降权或加权。等权 → 提高学习率只调整共享参数和视觉末四层的学习率。最后一组增加四层查询与地类分支。固定掩膜阈值 0.5。按原规则与历史小变化头比较六项误报和漏检。</p>
+</details>
+</section>
 <section id="query" class="box" hidden>
 <div class="flex"><h2>4B · 四层视觉特征、地类语义与掩膜生成</h2><span class="badge" id="qmCount"></span></div>
 <p class="small" id="qmQueue"></p>
@@ -821,6 +837,63 @@ if(d.refine){
              }
              $('qmView').onchange=drawQueries;
              drawQueries();
+             if(d.scale){
+               const sc=d.scale, current=Object.keys(sc.rows), allScores={...byName,...sc.rows};
+               const names={...labels,tiles:'历史 · 小变化头',semantic:'历史 · 查询＋地类',transport:'历史 · 地类＋流匹配',
+                 expanded:'扩量',uniform:'等权',adapt:'提高学习率',adapt_query:'提高学习率＋查询与地类'};
+               const list=['tiles','hires','semantic','transport','expanded','uniform','adapt','adapt_query'];
+               $('scale').hidden=false;
+               const jump=anchor.cloneNode(false);
+               jump.href='#scale';jump.textContent='扩量与训练设置';anchor.before(jump);
+               $('scCount').textContent='已评完 '+current.filter(k=>sc.rows[k].state==='complete').length+' / '+current.length;
+               $('scQueue').textContent=sc.queue.map((group,i)=>'GPU '+i+' · '+(lane[sc.lanes[i]]||sc.lanes[i])+'　'+
+                 group.filter(k=>sc.rows[k].state!=='complete').map(k=>names[k]).join(' → ')).join('　　　');
+               function drawScale(){
+                 const view=$('scView').value;
+                 const draw=(h,fn)=>table(['模型',...h],list.map(k=>{
+                   const val=sc.detail[k]||qm.detail[k],old=!Object.hasOwn(sc.rows,k);
+                   return cells([names[k],...fn(allScores[k],val,sc.checks[k],old,k)],old);
+                 }));
+                 let html,note;
+                 if(view==='plan'){
+                   html=table(['模型','来源平衡','主学习率','视觉学习率','四层查询与地类','可训练参数'],list.slice(4).map(k=>{
+                     const [weight,lr,query]=sc.switches[k];
+                     return cells([names[k],weight?'开启':'关闭',lr?'5e-5':'1e-5',lr?'1.5e-6':'3e-7',
+                       query?'启用':'—',num(52269550+sc.rows[k].added)]);
+                   }));
+                   note='原图分支学习率统一为 2e-4。等权只指不按来源调整空间损失，前景、路由和辅助损失设置单独保留。';
+                 }else if(view==='paired'){
+                   const ci=v=>v?v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']':'—';
+                   html=Object.keys(sc.focus).length?table(['新模型 − 参照','七类 mIoU','边界 F1','小变化 IoU','净少漏（对）'],
+                     Object.entries(sc.focus).map(([p,m])=>{
+                       const x=sc.delta[p];
+                       return cells([p.split(' − ').map(k=>names[k]).join(' − '),ci(m.macro),ci(m.edge),ci(x?.small),x?signed(x.gained-x.lost):null]);
+                     })):'分割验证完成后显示配对差值。';
+                   note='差值单位为百分点，括号内为 95% 配对区间。与历史模型的比较包含训练预算变化。';
+                 }else if(view==='hits'){
+                   html=draw(['小变化全漏','极小全漏','小变化 IoU','找回','找回中 IoU ≥10%','丢失','全部 IoU ≥10%','全部 IoU ≥50%'],(r,v,c,old,k)=>{
+                     const x=c&&sc.delta[k+' − '+c.base];
+                     return [r.small_miss,r.tiny_miss,pct(r.small),x?.gained,x?.recovered?.[1],x?.lost,v?.overlap?.[1],v?.overlap?.[3]];
+                   });
+                   note='与历史小变化头在同一批 3,964 对小变化上比较。全漏表示与标注零重叠。';
+                 }else if(view==='fp'){
+                   html=draw(['空图响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','全库 FP','增加项数'],
+                     (r,v,c)=>[v?.any_empty,v?.medium_empty,v?.large_empty,num(v?.empty_fp),num(v?.small_fp),num(v?.fp),c?.increased.length]);
+                   note='12,603 对空标注，误报按现有真值统计，需人工复核。';
+                 }else if(view==='edge'||view==='iou'){
+                   html=draw(['七类均值',...focusLabels],r=>[pct(mean(r,view)),...focusLabels.map(c=>pct(r.satellite?.classes[c]?.[view]))]);
+                   note='新卫星七类等权，边界容差原图 2 像素。';
+                 }else{
+                   html=draw(['阶段','步数','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 ↓','空图响应','检测 F1@50','变化判定'],
+                     (r,v,c,old)=>[old&&r.state==='complete'?'参照':state(r),old?'—':steps(r),pct(mean(r,'iou')),pct(mean(r,'edge')),pct(r.cd),pct(r.small),r.small_miss,v?.any_empty,pct(r.det),c?.label]);
+                   note='各卡在四层视觉与掩膜生成实验结束后接续。变化达标要求全漏少于 875 对，六项误报均不增加。';
+                 }
+                 $('scTable').innerHTML=html;
+                 $('scNote').textContent=sc.updated+' 北京时间　'+note;
+               }
+               $('scView').onchange=drawScale;
+               drawScale();
+             }
              if(qm.shared){
                const {n,change,segmentation}=qm.shared, empty=change.empty;
                $('shared-errors').hidden=false;

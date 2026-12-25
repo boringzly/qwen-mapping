@@ -133,27 +133,31 @@ def verified(name):
     return verify_run(name, ROOT, args(name), ref(name), enabled(name), WEIGHTS, PARAMS)
 
 
-def verify_run(name, root, command, control, active, scales, params):
+def verify_run(name, root, command, control, active, scales, params, *, digest_train=None,
+               steps=zoom.STEPS,units=10968,pairs=3532,land=3400,overrides=None):
     """Check a matched continuation against its original fresh/fresh77 control."""
     import torch
     from safetensors.torch import load_file
     path = root/name
-    require(parse(root/(name+".plan.json")) == dict(args=command,init=zoom.SHA,train=zoom.data(control)[1]),
+    digest_train = digest_train or zoom.data(control)[1]
+    require(parse(root/(name+".plan.json")) == dict(args=command,init=zoom.SHA,train=digest_train),
             "Unexpected training arguments")
-    state = parse(path/f"checkpoint-{zoom.STEPS}/trainer_state.json")
+    state = parse(path/f"checkpoint-{steps}/trainer_state.json")
     digest = checksum(path/"final/rs.safetensors")
-    require(state["global_step"]==state["max_steps"]==zoom.STEPS and state["epoch"]==1 and
-            digest==checksum(path/f"checkpoint-{zoom.STEPS}/rs.safetensors"),"Unfinished checkpoint")
+    require(state["global_step"]==state["max_steps"]==steps and state["epoch"]==1 and
+            digest==checksum(path/f"checkpoint-{steps}/rs.safetensors"),"Unfinished checkpoint")
     baseline = parse(zoom.ROOT/control/"final/rs.json")
+    require(set(overrides or {}) <= {"lr","vision_lr","balance_sources"},"Unexpected override")
+    baseline.update(train_units=units,pairs=pairs,**(overrides or {}))
     meta = parse(path/"final/rs.json")
     tuning = dict(baseline["tuning"],**{k:True for k in active if params[k]})
     require(meta["tuning"]==tuning and not meta["smoke"] and meta["nir_mode"]=="rgb"
-            and meta["train_units"]==10968 and meta["pairs"]==3532,"Architecture or budget drift")
+            and meta["train_units"]==units and meta["pairs"]==pairs,"Architecture or budget drift")
     for k,v in baseline.items():
         if k not in ("tuning","init_from"):
             require(meta[k]==v,"Unmatched setting "+k)
     if "land_aux" in active or "semantic_bridge" in active:
-        require(meta["land_units"]==3400 and meta["land_labels"]==list(LABELS),"Different taxonomy")
+        require(meta["land_units"]==land and meta["land_labels"]==list(LABELS),"Different taxonomy")
     weights=load_file(str(path/"final/rs.safetensors"))
     require(all(torch.isfinite(t).all().item() for t in weights.values()),"Nonfinite parameters")
     for key,scale in scales.items():
