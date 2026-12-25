@@ -4,6 +4,8 @@
 
 ## 当前实验
 
+**12 月 26 日 02:32（北京时间）。** GPU 1 的即时采样曾到 93°C，风扇 100%，软件温控降频开启。随后每秒采样 16 次，均值 89°C，峰值 91°C，其中 7 次达到 90°C，未见硬件温控降频。同期 GPU 0 均值 83.4°C。分钟记录单独保留，不能覆盖全部瞬时波动。最近 25 分钟内核日志未查到 Xid，训练步数仍增长。未调整整机功耗、风扇或其他硬件设置。继续核对温控记录、异常日志和训练进度，提醒现场检查散热。驱动的相对温度余量字段含义见 [NVIDIA 温度说明](https://docs.nvidia.com/deploy/nvidia-smi/index.html#temperature)。
+
 **12 月 26 日 02:29（北京时间）。** 两卡继续扩量，adapt 和 adapt_query 均已过半。三组千问视觉与 FLUX 编码对照训练已完成 9,104 步，`land-fusion` 约 260 / 500 张验证图，尚无完整成绩。保留所有在途作业。
 
 - **已新增自动复核，勿手工重复启动。** 先查 `logs/maps-arbitration-07.log` 和 `tools/maps-1226-07/scripts/run_arbitration.sh` 进程。此控制器在 `land-fusion/status.json` 完成后运行 `land_detail_audit --fusion`，生成 `work/runs/maps-v1/land-fusion-audit.json` 与本机私有样例。核验前者、各组权重及配对区间后再归档汇总。看板会自动展示三组结果、逐类数据和六种解码器的同图切换。
