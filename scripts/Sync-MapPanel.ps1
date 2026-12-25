@@ -345,6 +345,19 @@ if($paired){
     }
     $d.changeExpert=$cd
 }
+$visibilityPath=Join-Path $PSScriptRoot '../docs/CHANGE_VISIBILITY.json'
+if($d.strata -and (Test-Path -LiteralPath $visibilityPath)){
+    $body=[IO.File]::ReadAllText($visibilityPath).Replace("`r`n","`n")
+    $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($body)))
+    $v=$body|ConvertFrom-Json -AsHashtable
+    if($digest -ne 'd1a637fe009d6efe5d64aa71e765fc0de0fd70a5b0233ceedfd8f7ebde8e421b' -or
+       $v.config.train -ne $d.train -or $v.config.models -ne 31 -or $v.config.window -ne 9 -or
+       $v.config.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
+       $v.config.reference -ne 'bdd08692842c24fc7f823f3d00355a9d1f15cd4ee5d6306dcef153fdffa91247'){
+        throw 'Changed small-change diagnostic'
+    }
+    $d.visibility=$v
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){

@@ -10,7 +10,9 @@ exec 9>"$out/run.lock"
 flock -n 9 || exit 0
 test ! -s "$out/scores.json" || exit 0
 run_pair(){
-  bash "$script/flux_container.sh" env OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 nice -n 8 python -u -m scripts.change_expert "$1"
+  local args=(scripts.change_expert "$1")
+  if [[ "$1" == train ]]; then args=(scripts.cpu_adam change); fi
+  bash "$script/flux_container.sh" env PYTHONFAULTHANDLER=1 OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 nice -n 8 python -u -m "${args[@]}"
 }
 check_ready(){
   test ! -e "$root/stop" && test ! -e "$root/cd-encoding/stop" && test ! -e "$out/stop" || exit 75

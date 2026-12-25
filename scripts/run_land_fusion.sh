@@ -11,7 +11,9 @@ exec 9>"$out/run.lock"
 flock -n 9 || exit 0
 test ! -s "$out/scores.json" || exit 0
 run_phase(){
-  bash "$script/flux_container.sh" env OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 nice -n 10 python -u -m scripts.land_fusion "$1"
+  local args=(scripts.land_fusion "$1")
+  if [[ "$1" == run ]]; then args=(scripts.cpu_adam land); fi
+  bash "$script/flux_container.sh" env PYTHONFAULTHANDLER=1 OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 nice -n 10 python -u -m "${args[@]}"
 }
 check_ready(){
   test ! -e "$root/stop" && test ! -e "$cache/stop" && test ! -e "$out/stop" || exit 75

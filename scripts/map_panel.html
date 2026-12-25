@@ -27,6 +27,11 @@
 <div class="scroll" id="mpFlowStages"></div>
 <p class="small" id="mpFlowNote"></p>
 </details>
+<details id="mpVisibility" hidden open><summary>31 个模型共同漏检的小变化 · 按面积和两期色差分组</summary>
+<p class="small" id="mpVisibilityNote"></p>
+<div class="scroll" id="mpVisibilityTable"></div>
+<p class="small">在原图上汇总 9×9 邻域内的两期 RGB 绝对差，取标注区内的中位数，计算它在本图所有位置的百分位。低为 ≤50%，中为 50% 到 90% 之间，高为 ≥90%。各项统计可重叠。训练两列仅描述样本构成，扩量包含原 A 批。验证标签只用于事后分析。</p>
+</details>
 <details id="mpAbsent" hidden open><summary>4B 四组查询解码 · 同一批影像换个问法</summary>
 <div class="scroll" id="mpQueryOutcomes"></div>
 <p class="small">七类按指令等权平均，边界容差为原图 2 像素。四组共享查询解码器，按有无地类监督和掩膜流匹配组成两两对照。</p>
@@ -161,6 +166,18 @@ if(d.panels){
  grid('FlowStages',['阶段','小变化 IoU','全漏 / 224','极小全漏 / 96','空图误报像素','小变化误报像素','较大变化误报像素','较大变化 IoU'],
   Object.entries({prior:'查询前',preflow:'流匹配前',limited:'修正限幅 ±0.5',final:'最终输出 · CPU',gpu:'同批参照 · GPU'}).map(([k,label])=>[label,pct(r.small[k].iou),num(r.small[k].missed),num(r.tiny[k].missed),...['empty','small','larger'].map(g=>num(r[g][k].fp)),pct(r.larger[k].iou)]));
  $('FlowNote').textContent='CPU 各阶段共享一次推理。CPU 与 GPU 最终命中和误报像素计数都相同的有 '+num(c.exact)+' 对。阶段差异只比较 CPU 各行。预选子集不能代替上方完整验证。';
+}
+if(d.visibility){
+ const {val,train}=d.visibility;
+ const bands={low:'低',middle:'中',high:'高'};
+ const rows=Object.entries({tiny:'≤0.1%',mid:'>0.1% 至 1%'}).flatMap(([size,label])=>Object.entries(bands).map(([band,caption])=>{
+   const k=size+'_'+band,t=train[k],v=val[k];
+   return [label,caption,num(t.original),num(t.expanded),num(v.n),num(v.missed),pct(v.missed/v.n),num(v.blank),num(v.below10)];
+ }));
+ $('Visibility').hidden=false;
+ grid('VisibilityTable',['标注面积占比','色差','A 批训练','扩量训练','验证对数','全部漏检','共同漏检率','全部未响应','全部 IoU <10%'],rows);
+ const a=val.tiny_high,b=val.mid_high,total=Object.values(val).reduce((n,v)=>n+v.missed,0);
+ $('VisibilityNote').textContent='同一批 31 个模型都漏掉的 '+num(total)+' 对中，有 '+num(a.missed+b.missed)+' 对的标注区色差排在全图前 10%。同样是高色差，极小变化共同漏检率为 '+pct(a.missed/a.n)+'，稍大的小变化为 '+pct(b.missed/b.n)+'。色差只能反映外观，成因仍需结合地物和配准检查。';
 }
 if(d.samSupport){
  const s=d.samSupport.support;

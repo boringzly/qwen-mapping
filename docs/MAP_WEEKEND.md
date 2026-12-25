@@ -196,7 +196,13 @@ bash tools/maps-1225-25/scripts/flux_container.sh python mapping.py predict \
 
 - [训练特征](../scripts/qwen_land_cache.py)取自原始 Qwen3-VL-4B-Instruct 的冻结视觉编码器，使用 415,347,712 个参数的视觉部分。每个 16 像素图块在千问视觉合并前保留向量，恢复空间顺序后得到 2,048 通道的 32×32 特征。按通道归一化和投影到 32 通道后，插值到 64×64，与同一图像的局部 RGB 和冻结的 FLUX.2 VAE 对齐。分类头输出 128×128 的 11 类分数，再插值到原图取最大值。先冻结整组预测，随后使用原指令指定的类别计分。
 - 这是固定分割任务的[特征对照](../scripts/land_fusion.py)。只调用千问视觉编码器，语言模型、扩散生成器、SAM 和历史联合增量权重均未参与。使用原始千问视觉初始化便于隔离额外训练的影响。与原 4B 的整体成绩分别记录。完整验证时检查指令七类、边界 F1、十类、空标误报、道路召回和整图误分。所有验证特征仅在内存中使用，训练缓存仅接受训练分区。
-- 四个低优先级 CPU 分片已于 00:18 启动。控制器等编码核验完成再同步训练三组，训练按轮存档，验证逐图存档。均使用离线容器。查看 `logs/maps-qwen-land*.log`、`logs/maps-land-fusion-03.log`、`work/runs/maps-v1/qwen-land-cache/checked.json` 和 `work/runs/maps-v1/land-fusion/status.json`。仅在确认对应进程已退出且故障解决后，再用 `bash tools/maps-1226-02/scripts/run_qwen_land_cache.sh` 或 `bash tools/maps-1226-03/scripts/run_land_fusion.sh` 恢复。完整验证后再用 `bash tools/maps-1226-04/scripts/flux_container.sh python -m scripts.land_detail_audit --fusion` 复核结果。
+- 四个 CPU 分片已在 01:05 完成 9,100 张训练影像的编码与校验，索引摘要为 `918bccac4a8c6fe7b69bbd16118b0cdd54f2a25095aacef793e39769ef85faff`。训练按轮存档，验证逐图存档。查看 `logs/maps-qwen-land*.log`、`logs/maps-land-fusion-05.log`、`work/runs/maps-v1/qwen-land-cache/checked.json` 和 `work/runs/maps-v1/land-fusion/status.json`。完整验证后用 `bash tools/maps-1226-04/scripts/flux_container.sh python -m scripts.land_detail_audit --fusion` 复核结果。
+
+#### 12 月 26 日 01:31 · 分割训练恢复
+
+原容器在第一次 AdamW 更新中退出，退出码 139。保留故障日志，在同一镜像以首批训练数据复现，关闭数据加载子进程仍可复现。堆栈停在 CPU AdamW 的平方根操作。新增[更新控制](../scripts/cpu_adam.py)仅在 AdamW 更新时用一个线程，随后恢复原线程数。保持模型、种子、训练输入、三个优化器和训练计划不变。仅在离线 CPU 容器生效，配置写入各自的 `cpu-update.json`。
+
+首十批三组均完成更新。确认原控制器退出、无训练存档后，用原锁和原目录在 01:20 启动修复版。现已完成第一轮存档，三组均到 1,600 / 9,104 步。仅在确认故障退出并排除问题后，用 `bash tools/maps-1226-05/scripts/run_land_fusion.sh` 恢复。已有训练特征无需再次生成。完整评测前不根据训练损失选择专家。
 
 #### 12 月 25 日 23:19 · 双时相专家配对试验已排队
 
@@ -204,7 +210,8 @@ bash tools/maps-1225-25/scripts/flux_container.sh python mapping.py predict \
 
 - 训练集 13,200 对。原生 512 图整张输入，1,024 图每轮裁一块 512 窗口，起点对齐步长 8。后者有标注时以 65% 概率先选变化像素，其余均匀抽窗。特征从整图提取后再裁切，故编码组还可能利用窗外上下文。不对缓存特征做旋转、翻转或光谱增强。
 - 批量 8，8 轮共 13,200 步，种子 1225。以每个 2×2 单元内的前景占比监督，沿用专业模型加权二元交叉熵和 Dice 损失。每轮存档。两组冻结后再用四个进程按原生尺寸验证 22,248 对，含 12,558 对 512 图和 9,690 对 1,024 图。按 0.5 阈值比较全量、小变化、全漏和六项误报。先预测两组，再读取验证真值。验证特征仅在内存使用。
-- [控制脚本](../scripts/run_change_expert.sh)已启动，等三路训练编码和摘要核验完成再训练。到北京时间 12 月 28 日 8 时尚未开始则不再新开。检查 `logs/maps-cd-expert-26.log`、`logs/maps-cd-expert-val-*.log`、`work/runs/maps-v1/cd-expert`。确认故障退出后可执行 `bash tools/maps-1225-26/scripts/run_change_expert.sh` 接续。不要改动原缓存、计划和检查点。冻结后分片每 16 对存档，汇总校验全部分片与输入。两种原始尺寸的训练样例均已通过前后向、原生网格预测和缓存逐值复核。未产生正式分数。
+- [控制脚本](../scripts/run_change_expert.sh)已启动，等三路训练编码和摘要核验完成再训练。到北京时间 12 月 28 日 8 时尚未开始则不再新开。检查 `logs/maps-cd-expert-26.log`、`logs/maps-cd-expert-val-*.log`、`work/runs/maps-v1/cd-expert`。原 1225-26 控制器保持运行。若确认也在 AdamW 更新中退出，先排查并核实锁已释放，再用 `bash tools/maps-1226-05/scripts/run_change_expert.sh` 接续。此版本的 CPU 更新已在 24 对训练样例上验证两组各三步，未保存试运行权重。不要改动原缓存、计划和检查点。冻结后分片每 16 对存档，汇总校验全部分片与输入。两种原始尺寸的训练样例均已通过前后向、原生网格预测和缓存逐值复核。未产生正式分数。
+- 完成后除原定指标外，按[小变化面积和两期色差](SHARED_ERRORS.md)检查原 31 组共同全漏 707 对中找回了多少，同时核查相对 tiles 的新增漏检、找回后 IoU ≥10% 的对数和六项误报。保留 0.5 阈值，不将分析分组送入模型。
 
 #### 千问、SAM 3.1 与对齐地图的联合验证
 
