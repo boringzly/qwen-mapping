@@ -1,5 +1,9 @@
 # Qwen 遥感指令解译
 
+[12 月 26 日 · 千问视觉与 FLUX 编码融合及三图投票](docs/MAP_FUSION.md) · [查看掩膜和分歧区](http://127.0.0.1:17869/#maps)
+
+固定卫星验证集上，外接融合地图专家七类 mIoU 为 53.78%，三图投票为 53.90%。使用 `predict --experts fusion` 或 `predict --experts vote` 试用。两者需要额外权重，适用于 512×512 RGB 单图和已支持的单地类提取指令。原 4B 默认推理保持不变。
+
 [周末 · 千问、SAM 3.1、FLUX.2 地图标签与专业模型](docs/MAP_WEEKEND.md) · [地图专家看板](http://127.0.0.1:17869/#maps) · [六组联合解码实测](docs/CASCADE_RESULTS.md)
 
 [12 月 25 日 · 4B 与 SAM 3.1 同图对照](docs/SAM31.md) · [本机实时看板](http://127.0.0.1:17869/#sam) · [联合解码](docs/CASCADE.md) · [掩膜查询](docs/QUERY.md) · [扩量实验](docs/SCALE.md) · [训练交接](docs/HANDOFF.md)

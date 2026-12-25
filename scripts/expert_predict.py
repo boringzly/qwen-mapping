@@ -25,7 +25,8 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 def route(task,prompt,shape,mode):
     if task=="detect":
         return "boxes",None
-    if mode=="aligned" and (task!="segment" or shape!=(512,512) or
+    fixed = mode in ("aligned","fusion","vote")
+    if fixed and (task!="segment" or shape!=(512,512) or
                             any(s in prompt for s in ("非","除","不","以外","之外","反选","背景"))):
         return "unsupported",None
     if task=="change":
@@ -35,8 +36,8 @@ def route(task,prompt,shape,mode):
         label=land_query(text)
     except ValueError:
         return "unsupported",None
-    if mode=="aligned":
-        return "aligned",label
+    if fixed:
+        return mode,label
     if mode=="sam" or shape!=(512,512):
         return "border_review",label
     return "joint",label
@@ -52,6 +53,11 @@ def experts(pred,inputs,prompt,folder,mode):
     info=dict(route=selected,selected="mask.png")
     if selected=="unsupported":
         return info
+    if selected in ("fusion","vote"):
+        if len(images)!=1:
+            return dict(route="unsupported",selected="mask.png")
+        from scripts.fusion_predict import predict
+        return predict(images[0],label,folder,selected)
     if selected=="aligned":
         from scripts.aligned_predict import predict
         return predict(images[0],label,folder)

@@ -288,8 +288,103 @@ if($vote){
                    $e.split_errors -gt $e.split -or $t.rows[$k].classes.Count -ne 10){throw 'Incomplete expert edits'}
             }
             $d.arbitration=$t
+            $dest=Join-Path $Dir 'private-land-vote.json'
+            $hash='88dbaf7cd91a0ea3c05f8c02a1891eae966aabe9e4a9b374cba0b0695d7655e0'
+            if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash){
+                $tmp="$dest.$PID.tmp"
+                try {
+                    & $Connect -Download work/runs/maps-v1/private-land-vote.json -Destination $tmp
+                    if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Vote gallery changed'}
+                    [IO.File]::Move($tmp,$dest,$true)
+                } finally {
+                    if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+                }
+            }
+            $pack=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+            if($pack.audit -ne 'ecaf2a619e519b139619b4656d0a42de631ef4bfab84b0b2c5a8f4aff960df58' -or
+               $pack.gallery -ne $d.flux.gallery -or $pack['items'].Count -ne 10){throw 'Missing vote examples'}
+            foreach($i in 0..9){
+                $item=$pack['items'][$i]
+                if($item.prompt -ne $d.alignedGallery[$i].prompt -or !$item.map -or !$item.mask -or
+                   !$item.errors -or !$item.disagreement){throw 'Unmatched vote prompt'}
+            }
+            $d.voteGallery=$pack['items']
         }
     }
+}
+$pyramid=(& $Connect -Command @'
+cd work/runs/maps-v1/land-pyramid-v2 2>/dev/null || exit 0
+if test -s status.json; then
+    sha256sum plan.json
+    base64 -w0 status.json
+    printf '\n'
+    if test -s audit.json; then
+        sha256sum scores.json predictions.json epoch.pt
+        base64 -w0 scores.json
+        printf '\n'
+        base64 -w0 audit.json
+        printf '\n'
+    fi
+fi
+'@) -join "`n"
+if($pyramid){
+    $lines=@($pyramid -split '\r?\n'|Where-Object { $_ })
+    $plan='5dae719d55aa6d2269f4049564cd26e0dd62f3d9e053a2770bc13b3bc5f37928'
+    $st=ConvertFrom-MapPanelPayload $lines[1]
+    $sizes=@{train=9104;validation=500;complete=1000}
+    if($lines[0] -ne "$plan  plan.json" -or $st.plan -ne $plan -or $st.train -ne $d.train -or $st.val -ne $d.aligned.val -or
+       $st.total -ne $sizes[$st.stage] -or $st.n -le 0 -or $st.n -gt $st.total -or $lines.Count -notin @(2,7)){
+        throw 'Unexpected pyramid study'
+    }
+    $d.pyramid=@{stage=$st.stage;n=$st.n;total=$st.total}
+    if($lines.Count -eq 7){
+        $sc=ConvertFrom-MapPanelPayload $lines[5]
+        $a=ConvertFrom-MapPanelPayload $lines[6]
+        if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $plan -or
+           $lines[2] -ne "$($a.scores)  scores.json" -or $lines[3] -ne "$($sc.index)  predictions.json" -or
+           $lines[4] -ne "$($a.weights)  epoch.pt" -or $a.weights -ne $sc.weights -or $a.val -ne $st.val -or
+           $a.reference -ne 'cdd489fecf2799a25599d9de4bab012345d8ced4a0acfdbf83425a5e2cb22493' -or
+           $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or
+           $a.effects.Count -ne 10 -or $a.rows.Count -ne 4 -or $sc.rows.Count -ne 3){throw 'Unverified pyramid results'}
+        $d.pyramid.audit=$a
+    }
+}
+$transfer=(& $Connect -Command @'
+cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
+if test -s status.json; then
+    sha256sum plan.json
+    base64 -w0 status.json
+    printf '\n'
+    if test -s checked.json; then
+        sha256sum export.json index.json
+        base64 -w0 export.json
+        printf '\n'
+        base64 -w0 checked.json
+        printf '\n'
+    fi
+fi
+'@) -join "`n"
+if($transfer){
+    $lines=@($transfer -split '\r?\n'|Where-Object { $_ })
+    $plan='f11efe36f85cd8a613bfdb74a55d73cf3e954d320c27ea1bc994658d87423240'
+    $st=ConvertFrom-MapPanelPayload $lines[1]
+    if($lines[0] -ne "$plan  plan.json" -or $st.plan -ne $plan -or $st.total -ne 9100 -or
+       $st.n -le 0 -or $st.n -gt 9100 -or $st.stage -notin @('export','audit','complete')){
+        throw 'Different fusion supervision plan'
+    }
+    if($st.stage -eq 'complete'){
+        if($lines.Count -ne 6 -or $st.n -ne 9100){throw 'Unfinished supervision audit'}
+        $meta=ConvertFrom-MapPanelPayload $lines[4]
+        $a=ConvertFrom-MapPanelPayload $lines[5]
+        if($a.plan -ne $plan -or $a.train -ne $d.train -or $a.n -ne 9100 -or $a.queries -ne 18200 -or
+           $a.probes -ne 32 -or $a.classes.Count -ne 10 -or $meta.plan -ne $plan -or $meta.train -ne $a.train -or
+           $meta.teacher -ne $a.teacher -or $a.teacher -ne $d.fusionAudit.weights -or $meta.n -ne 9100 -or
+           $lines[2] -ne "$($a.export)  export.json" -or $lines[3] -ne "$($meta.sha)  index.json"){
+            throw 'Unverified training probabilities'
+        }
+        $st.audit=$a
+    }
+    $d.fusionTeacher=$st
 }
 $auditFile=Join-Path $PSScriptRoot '../docs/EMPTY_LAND.json'
 if(Test-Path -LiteralPath $auditFile){

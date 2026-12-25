@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 26 日 03:35（北京时间）。** [千问视觉与 FLUX 编码融合](MAP_FUSION.md)、原八组联合判定、三图投票均已结束并在临时目录复算。固定卫星七类 mIoU 从原编码专家的 49.56% 提到 53.78%，边界 F1 从 19.11% 提到 20.75%。千问路由加三图投票为 53.90% 和 20.67%，mIoU 对融合的差值区间跨零。推荐试用 `--experts fusion`，需要外接权重，默认单份 4B 未改变。服务器副本 `tools/maps-1226-14` 已包含 fusion 和 vote 推理及图库脚本。十张私有样例在[本机看板](http://127.0.0.1:17869/#maps)点击“看投票掩膜与分歧区”。原检查和投票控制器均已完成，不要重启。
+
+- 两卡 adapt 和 adapt_query 各 6,792 步训练已完成，已自动进入分割验证。按阶段查看 `work/runs/scale-v1/*.done`、`logs/scale-report.log` 与各组评测文件，未完成的阶段不报告精度。继续原队列。单组全部完成后按[共同漏检分析](SHARED_ERRORS.md)核验 707 对、全库误报和检测。双时相 CPU 专家仍在等待 `cd-encoding/checked.json`，约 9,900 / 13,200 对，无需重启。
+- [融合地图高分辨率对照](MAP_WEEKEND.md)在独立 CPU 镜像训练，比较高分辨率、附加边界监督、再加焦点损失三组。只看修订版 `work/runs/maps-v1/land-pyramid-v2`、`logs/maps-land-pyramid-13.log` 和 `tools/maps-1226-13/scripts/run_land_pyramid.sh`。首版 12 在首批退出，无存档。修订版已通过首十批检查和 550 步正式训练。验证与复核自动接续，最终核对 `audit.json`、`scores.json` 与权重。看板已接入进度和审计后的总表，完成后再接入 `private-gallery.json` 的同图对照。
+- [融合专家的训练软监督](MAP_WEEKEND.md)正在单独导出，约 2,800 / 9,100。查 `logs/maps-fusion-teacher-15.log` 和 `work/runs/maps-v1/transfer-fusion/land`，等 `checked.json` 后再归档训练覆盖率。未修改运行中的 transfer 计划或其教师目录，尚未用这批概率训练 4B。此前 GPU 1 温度高，已提示用户。03:34 两卡进入评测时即时温度 79°C 和 85°C，继续核查温控和异常记录。
+
 **12 月 26 日 02:32（北京时间）。** GPU 1 的即时采样曾到 93°C，风扇 100%，软件温控降频开启。随后每秒采样 16 次，均值 89°C，峰值 91°C，其中 7 次达到 90°C，未见硬件温控降频。同期 GPU 0 均值 83.4°C。分钟记录单独保留，不能覆盖全部瞬时波动。最近 25 分钟内核日志未查到 Xid，训练步数仍增长。未调整整机功耗、风扇或其他硬件设置。继续核对温控记录、异常日志和训练进度，提醒现场检查散热。驱动的相对温度余量字段含义见 [NVIDIA 温度说明](https://docs.nvidia.com/deploy/nvidia-smi/index.html#temperature)。
 
 **12 月 26 日 02:29（北京时间）。** 两卡继续扩量，adapt 和 adapt_query 均已过半。三组千问视觉与 FLUX 编码对照训练已完成 9,104 步，`land-fusion` 约 260 / 500 张验证图，尚无完整成绩。保留所有在途作业。
