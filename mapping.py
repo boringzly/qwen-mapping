@@ -108,8 +108,8 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
-    r.add_argument("--experts", choices=("sam","joint"),
-                   help="Optional local SAM review or Qwen/SAM/FLUX map consensus on supported RGB tiles")
+    r.add_argument("--experts", choices=("sam","joint","aligned"),
+                   help="Optional SAM review, joint map consensus, or a supervised FLUX-encoder land map (512 RGB)")
     r.add_argument("--compare-masks", action="store_true",
                    help="Also write experimental mask variants for a native RGB checkpoint")
     r.add_argument("--images", type=Path, required=True, nargs="+")

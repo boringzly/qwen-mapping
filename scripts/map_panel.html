@@ -46,6 +46,15 @@
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
 <p id="mpAligned" class="small"></p>
 <div class="scroll" id="mpPaired"></div>
+<p class="small" id="mpAlignedDiff"></p>
+<div class="scroll" id="mpLandClass"></div>
+<p class="small" id="mpDetailStage"></p>
+<div class="scroll" id="mpDetailScores"></div>
+<div id="mpAlignedPicker" hidden>
+<label>同图对照 <select id="mpAlignedImage"></select></label>
+<p class="small">误差图中白色表示正确提取，橙色表示误报，蓝色表示漏分，灰色表示忽略区域。样例与下方生成试验共用十张预选影像。</p>
+<div class="mp-grid" id="mpAlignedGallery"></div>
+</div>
 </details>
 <details id="mpRegistered" hidden open><summary>千问、SAM 3.1 与对齐地图专家 · 卫星完整验证</summary>
 <p id="mpRegisteredInfo" class="small"></p>
@@ -177,6 +186,20 @@ if(d.aligned){
     const v=a.rows[k];return [k==='rgb'?'局部 RGB':'局部 RGB + FLUX.2 编码器',...v.seven.map(pct),...v.ten.map(pct)]
  }));
 }
+if(d.alignedAudit){
+ const a=d.alignedAudit,v=a.rows.rgb_vae,e=a.effects['rgb_vae − tiles'];
+ const ci=t=>t[0].toFixed(2)+' 个百分点（95% 区间 '+t[1].toFixed(2)+' 至 '+t[2].toFixed(2)+'）';
+ $('AlignedDiff').textContent='同一批卫星指令上，编码地图专家比原 4B 对照的七类 mIoU 高 '+ci(e.macro)+'，边界 F1 高 '+ci(e.edge)+'。两者训练数据量与任务不同。下表最后两列按全部 500 张图计分。';
+ grid('LandClass',['地类','局部 RGB IoU','编码地图 IoU','编码地图边界 F1','整图 IoU','整图最常错分到'],a.labels.slice(1).map((c,j)=>{
+   const i=j+1,row=v.matrix[i],k=row.reduce((best,x,p)=>p!==i&&x>row[best]?p:best,0);
+   return [c,pct(a.rows.rgb.classes[c][0]),...v.classes[c].map(pct),pct(v.dense[i]),a.labels[k]+' '+pct(row[k]/row.reduce((s,x)=>s+x,0))];
+ }));
+}
+if(d.landDetail){
+ const t=d.landDetail,stage={train:'训练步数',validation:'验证影像',complete:'已验证指令'};
+ $('DetailStage').textContent='多尺度解码与边界监督 · '+stage[t.stage]+' '+num(t.n)+' / '+num(t.total)+'。两组均保留 RGB 和冻结的 FLUX.2 编码器。';
+ if(t.rows)grid('DetailScores',['高分辨率地图','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],['context','boundary'].map(k=>[k==='context'?'多尺度':'多尺度加边界监督',...t.rows[k].seven.map(pct),...t.rows[k].ten.map(pct)]));
+}
 if(d.registered){
  const r=d.registered;
  $('Registered').hidden=false;
@@ -215,6 +238,18 @@ if(d.guide180){
 $('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案通过一致性检查 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'流程检查包含 16 条正例与 4 条空标注，每类仅 2 条，不能与完整验证直接比较。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
 const cases=JSON.parse($('Cases').textContent);
 if(!cases.length)return;
+if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt)){
+ $('AlignedPicker').hidden=false;
+ cases.forEach((c,i)=>$('AlignedImage').add(new Option(c.prompt,i)));
+ function drawExpert(){
+  const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
+  $('AlignedGallery').replaceChildren();
+  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],['局部 RGB 地图',a.maps.rgb],['加入 FLUX 编码的地图',a.maps.rgb_vae],['指令真值',c.truth],['千问原始掩膜',c.masks.base],['编码地图指令掩膜',a.masks.rgb_vae],['编码地图误差',a.errors]]){
+   const card=document.createElement('article'),img=new Image();img.src=src;img.alt=title;card.append(title,img);$('AlignedGallery').append(card);
+  }
+ }
+ $('AlignedImage').onchange=drawExpert;drawExpert();
+}
 if(f){
 const labels={base:'千问原始预测',sam:'千问与 SAM 修边',plain:'只给色表',example:'给一对示范',joint:'千问与两位专家'};
 grid('Scores',['处理方式','七类 mIoU','边界 F1','十类 mIoU','整图十类 mIoU','接近色表的像素'],Object.entries(labels).map(([k,name])=>{

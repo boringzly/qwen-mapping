@@ -25,6 +25,9 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 def route(task,prompt,shape,mode):
     if task=="detect":
         return "boxes",None
+    if mode=="aligned" and (task!="segment" or shape!=(512,512) or
+                            any(s in prompt for s in ("非","除","不","以外","之外","反选","背景"))):
+        return "unsupported",None
     if task=="change":
         return "change_review",None
     text=prompt.replace("水体","水域").replace("农田","耕地").replace("温室","大棚")
@@ -32,6 +35,8 @@ def route(task,prompt,shape,mode):
         label=land_query(text)
     except ValueError:
         return "unsupported",None
+    if mode=="aligned":
+        return "aligned",label
     if mode=="sam" or shape!=(512,512):
         return "border_review",label
     return "joint",label
@@ -41,13 +46,16 @@ def route(task,prompt,shape,mode):
 def experts(pred,inputs,prompt,folder,mode):
     if pred["task"]=="detect":
         return dict(route="boxes",selected="boxes")
-    from scripts.sam31 import Sam31,WEIGHT
     images=[v.permute(1,2,0).contiguous().cpu().numpy() for v in inputs["native"]]
     shape=images[0].shape[:2]
     selected,label=route(pred["task"],prompt,shape,mode)
     info=dict(route=selected,selected="mask.png")
     if selected=="unsupported":
         return info
+    if selected=="aligned":
+        from scripts.aligned_predict import predict
+        return predict(images[0],label,folder)
+    from scripts.sam31 import Sam31,WEIGHT
     z=F.interpolate(pred["output"].float(),shape,mode="bilinear",align_corners=False)[0,0].cpu().numpy()
     term=LABELS[label] if label else prompt
     masks,stats=Sam31().infer(z,images,term)

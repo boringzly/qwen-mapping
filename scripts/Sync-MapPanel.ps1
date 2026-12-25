@@ -56,6 +56,54 @@ if($aligned){
     }
     $d.aligned=$a
 }
+$detail=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s land-detail/status.json; then
+    base64 -w0 land-detail/status.json
+    printf '\n'
+    sha256sum land-detail/plan.json
+    if test -s land-detail/scores.json; then sha256sum land-detail/scores.json; fi
+fi
+'@) -join "`n"
+if($detail){
+    $lines=$detail -split '\r?\n' | Where-Object { $_ }
+    $b=ConvertFrom-MapPanelPayload $lines[0]
+    $totals=@{train=9104;validation=500;complete=1000}
+    if($b.train -ne $d.train -or $b.val -ne $d.aligned.val -or
+       $b.total -ne $totals[$b.stage] -or $b.n -lt 1 -or $b.n -gt $b.total -or
+       $b.plan -ne 'bb3bf72cd776153aef41072aff149211d6c66c688346255a538bce8303d54b4a' -or
+       $lines[1] -ne "$($b.plan)  land-detail/plan.json"){throw 'Changed detail experiment'}
+    if($b.stage -eq 'complete' -or $b.rows){
+        if($b.stage -ne 'complete' -or $b.n -ne 1000 -or $b.rows.Count -ne 2 -or
+           $lines[2] -ne "$($b.scores)  land-detail/scores.json"){throw 'Incomplete detail evaluation'}
+    }
+    $d.landDetail=$b
+}
+$auditPath=Join-Path $PSScriptRoot '../docs/ALIGNED_AUDIT.json'
+if($d.aligned.stage -eq 'complete' -and (Test-Path -LiteralPath $auditPath)){
+    $alignedAudit=[IO.File]::ReadAllText($auditPath)|ConvertFrom-Json -AsHashtable
+    if($alignedAudit.scores -ne $d.aligned.scores -or $alignedAudit.train -ne $d.train -or
+       $alignedAudit.val -ne $d.aligned.val -or $alignedAudit.n -ne 1000 -or
+       $alignedAudit.unique -ne 500 -or $alignedAudit.groups -ne 79 -or
+       $alignedAudit.labels.Count -ne 11){throw 'Invalid aligned results'}
+    $d.alignedAudit=$alignedAudit
+    $hash='7fd52f8eb7f1688f0aac8e1a69d45c73d26488fa1dbb1bebbb471016722988e0'
+    $dest=Join-Path $Dir 'private-aligned.json'
+    if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash){
+        $tmp="$dest.$PID.tmp"
+        try{
+            & $Connect -Download work/runs/maps-v1/private-aligned.json -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Aligned examples changed'}
+            [IO.File]::Move($tmp,$dest,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $pack=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+    if($pack.gallery -ne $d.flux.gallery -or $pack.scores -ne $d.aligned.scores -or
+       $pack['items'].Count -ne 10){throw 'Examples not aligned'}
+    $d.alignedGallery=$pack['items']
+}
 $registered=(& $Connect -Command @'
 cd work/runs/maps-v1
 if test -s registered/plan.json; then

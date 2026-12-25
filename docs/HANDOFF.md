@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 25 日 22:25（北京时间）。** 先看[地图专家结果与接续](MAP_WEEKEND.md)。aligned 第一批两组已全部核验，RGB 加 FLUX.2 编码地图专家达到七类 mIoU 49.56%、边界 F1 19.11%。它独立训练，千问联合对照 registered 仍在计算。单张 512×512 RGB 可用 `--experts aligned` 显式选择，保留原千问掩膜。复测结果在 `work/runs/maps-v1/check-aligned-23`。请保留地图专家 8 线程、千问 CPU 2 线程。图库已校验并仅在本地展示。
+
+- 两组高分辨率地图训练已在 `tools/maps-1225-23` 运行，查 `logs/maps-land-detail-23.log` 和 `land-detail/status.json`。双时相训练图编码在 `tools/maps-1225-25` 启动三路 CPU 分片，查 `logs/maps-cd-encode*.log`、`cd-encoding/worker*.json` 和 `checked.json`。两个结果目录均位于 `work/runs/maps-v1`。不要重复启动。编码完成前可准备双时相局部 RGB 对照和加入编码特征的解码器，保持原生网格、区域隔离、相同训练与阈值，勿使用验证标签优化。尚未训练该项变化专家。
+- [query](QUERY.md) 的 direct、flow 变化检测已核验，legacy 在跑。等完成后再复查检测指标及所有阶段，更新五组分层汇总与看板。原 200 条生成、180 条引导、544 对固定权重和 1,000 条联合专家测试各自独立，待各自完整结果。两卡后续队列未改。
+
 **12 月 25 日 21:17（北京时间）。** [四组查询分割](QUERY.md)已核验，原句七类最高为 semantic 的 42.705%。direct、flow 正在跑变化评测，等各自 legacy 标记后重新核对完整结果。别把前两组的漏检数字用于后两组。后续 B 批、scale、transfer 及固定权重诊断已在队列或运行中，无需重启。
 
 [全量卫星专家对照](MAP_WEEKEND.md)四个 CPU 分片已开始，版本 `tools/maps-1225-19`，日志 `logs/maps-registered*.log`，结果 `work/runs/maps-v1/registered`。完成后自动等待 aligned 两组地图完整验证，再计分。检查已有控制器与容器，避免重复启动。看板新增五模型的两种问法和八种专家组合的进度。原 200 条 FLUX 生成、180 条同图引导与 544 对变化诊断各自独立。
