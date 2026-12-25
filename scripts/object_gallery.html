@@ -102,6 +102,19 @@
    }
  }
  const overnight={weak_neg:'减弱困难负样本',strong_neg:'加强困难负样本',strong_local:'加强局部监督',weak_local:'减弱局部监督'};
+ const cascadeNames={combined:'完整联合',verified:'变化三阶段',coarse_fine:'粗定位＋精分割',region:'区域分割',
+   combined77:'完整联合 · B',region77:'区域分割 · B'};
+ for(const [k,v] of Object.entries(cascadeNames))labels['cascade-'+k]=v;
+ for(const [id,title,refs,arms] of [
+   ['cascadeA','4B · 分割与变化联合 A',['atlas-tiles','detail-hires'],['combined','verified','coarse_fine','region']],
+   ['cascadePast','4B · 与上一轮小变化对比',['atlas-tiles','rescue-window','balance-weak_neg','balance-strong_local'],['combined','verified']],
+   ['cascadeB','4B · 分割与变化联合 B',['detail-tiles77','rescue-rescue77'],['combined77','region77']]]){
+   const keys=arms.map(k=>'cascade-'+k).filter(k=>week[k]);
+   if(keys.length&&week[refs[0]]){
+     groups[id]=[...refs.filter(k=>week[k]),...keys];
+     $('gaGroup').add(new Option(title,id));
+   }
+ }
  const trials=Object.keys(overnight).filter(k=>week['balance-'+k]);
  if(trials.length&&week['atlas-tiles']){
    for(const k of trials)labels['balance-'+k]=overnight[k];

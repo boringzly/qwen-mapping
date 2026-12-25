@@ -89,6 +89,25 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="cascade" class="box" hidden>
+<div class="flex"><h2>4B · 变化检测与地物分割联合实验</h2><span class="badge" id="csCount"></span></div>
+<p id="csGoal"></p>
+<div id="csQueue" class="small"></div>
+<div class="flex"><b>同批对照 · RGB · 一份联合权重</b>
+<label>查看<select id="csView">
+<option value="progress">训练进度与主要指标</option><option value="gain">小变化掩膜质量</option>
+<option value="fp">六项误报</option><option value="iou">分地类 IoU</option><option value="edge">分地类边界 F1</option>
+<option value="paired">配对差值与区间</option><option value="plan">结构及参数量</option>
+</select></label></div>
+<div class="scroll" id="csTable"></div>
+<p class="small" id="csNote"></p>
+<details><summary>查看解码流程与评测标准</summary>
+<p>Qwen3-VL-4B 结合指令、全图语义和原分辨率 RGB 特征，自动选择任务。目标检测保留原有检测头。</p>
+<p><b>变化检测</b>　双时相特征差异 → 16 像素网格定位 → 子像素精细分割 → 8 像素网格复核背景 → 变化掩膜</p>
+<p><b>地物分割</b>　多尺度特征 → 根据当前指令估计前景与背景特征 → 分别修正区域内部与边缘 → 分割掩膜</p>
+<p>空标注按现有真值计误报。小变化为前景占比在 0 到 1% 之间且非空的 3,964 对。全漏表示预测与真值无重合。掩膜阈值固定 0.5，边界容差为原图 2 像素。</p>
+</details>
+</section>
 <section id="rescue" class="box" hidden>
 <div class="flex"><h2>4B · 小变化漏检与误报</h2><span class="badge" id="rcCount"></span></div>
 <p><b id="rcVerdict"></b></p>
@@ -655,6 +674,72 @@ if(d.refine){
          }
          $('blView').onchange=showBalance;
          showBalance();
+         const cs=d.cascade;
+         if(cs){
+           $('cascade').hidden=false;
+           const entry=nav.cloneNode(false);
+           entry.href='#cascade';entry.textContent='变化与分割联合';nav.before(entry);
+           const title={tiles:'A · 小变化头',hires:'A · 多尺度',window:'A · 局部监督',rescue:'A · 旧三项联合',
+             weak_neg:'A · 弱负样本',strong_local:'A · 强局部监督',tiles77:'B · 小变化头',rescue77:'B · 旧三项联合',
+             combined:'A · 完整联合',verified:'A · 变化三阶段',coarse_fine:'A · 粗定位＋精分割',
+             region:'A · 区域分割',combined77:'B · 完整联合',region77:'B · 区域分割'};
+           const all={...models,...bl.rows,...cs.rows};
+           const items=Object.keys(cs.rows), accepted=items.filter(k=>cs.checks[k]?.passed);
+           const list=['tiles','combined','verified','coarse_fine','region','hires','window','rescue',
+             'weak_neg','strong_local','tiles77','combined77','region77','rescue77'];
+           $('csCount').textContent='已评完 '+items.filter(k=>all[k].state==='complete').length+' / '+items.length;
+           $('csGoal').textContent=accepted.length?'已满足漏检与误报要求　'+accepted.map(k=>title[k]).join('、'):
+             '目标为 A 批全漏少于 875 对，六项误报均不增加。已验证 '+items.filter(k=>cs.checks[k]?.base==='tiles').length+' / 4 组，B 批独立对照 944 对。';
+           cs.queue.forEach((keys,i)=>{
+             const p=document.createElement('p');
+             p.textContent='GPU '+i+' · '+(lane[cs.lanes[i]]||cs.lanes[i])+'　'+keys.filter(k=>all[k].state!=='complete').map(k=>title[k]).join(' → ');
+             $('csQueue').appendChild(p);
+           });
+           function showCascade(){
+             const view=$('csView').value;
+             const summary=(head,fn)=>table(['模型',...head],list.map(k=>{
+               const ref=!Object.hasOwn(cs.rows,k);
+               return cells([title[k],...fn(all[k],cs.detail[k],cs.checks[k],ref,k)],ref);
+             }));
+             let html,note;
+             if(view==='gain'){
+               html=summary(['全漏','小变化 IoU','精确率','召回率','找回','其中 IoU ≥10%','丢失','全部 IoU ≥10%','全部 IoU ≥50%'],(r,v,c,ref,k)=>{
+                 const pair=c&&cs.delta[k+' − '+c.base];
+                 return [r.small_miss,pct(r.small),pct(r.small_precision),pct(r.small_recall),pair?.gained,
+                   pair?.recovered?.[1],pair?.lost,v?.overlap?.[1],v?.overlap?.[3]];
+               });
+               note='找回和丢失均相对同批小变化头。只有一个重合像素也算找回，请同时查看掩膜重合度。';
+             }else if(view==='fp'){
+               html=summary(['空图响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','全库 FP','增加项数'],
+                 (r,v,c)=>[v?.any_empty,v?.medium_empty,v?.large_empty,num(v?.empty_fp),num(v?.small_fp),num(v?.fp),c?.increased.length]);
+               note='前三列按 12,603 对空标注图统计。FP 为预测落在标注外的像素数。';
+             }else if(view==='edge'||view==='iou'){
+               html=summary(['七类均值',...focusLabels],r=>[pct(mean(r,view)),...focusLabels.map(c=>pct(r.satellite?.classes[c]?.[view]))]);
+               note='新卫星验证集，重点七类等权。';
+             }else if(view==='plan'){
+               html=table(['模型','粗定位＋精分割','背景复核','区域解码','新增参数含小变化头','可训练参数'],items.map(k=>
+                 cells([title[k],...cs.switches[k].map(b=>b?'启用':'—'),num(all[k].added),num(52269550+all[k].added)])));
+               note='每组从同一 4B 父权重独立训练。每批 14,500 条指令，2,742 个优化步。';
+             }else if(view==='paired'){
+               const ci=v=>v?v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']':'—';
+               html=Object.keys(cs.focus).length?table(['新模型 − 对照','七类 mIoU','边界 F1','小变化 IoU','净少漏（对）'],
+                 Object.entries(cs.focus).map(([pair,m])=>{
+                   const x=cs.delta[pair];
+                   return cells([pair.split(' − ').map(k=>title[k]).join(' − '),ci(m.macro),ci(m.edge),ci(x?.small),x?signed(x.gained-x.lost):null]);
+                 })):'分割验证完成后显示同批差值。';
+               note='精度差值单位为百分点。95% 区间按空间组或影像对配对重采样。';
+             }else{
+               html=summary(['阶段','训练步数','七类 mIoU','边界 F1','变化 IoU','小变化全漏 ↓','空图响应','检测 F1@50','判定'],
+                 (r,v,c,ref)=>[ref?'参照':state(r),ref?'—':steps(r),pct(mean(r,'iou')),pct(mean(r,'edge')),
+                   pct(r.cd),r.small_miss,v?.any_empty,pct(r.det),c?.label]);
+               note='各阶段验证通过后分别显示成绩。完整联合同时启用变化三阶段和区域分割解码器。';
+             }
+             $('csTable').innerHTML=html;
+             $('csNote').textContent=cs.updated+' 北京时间　'+note;
+           }
+           $('csView').onchange=showCascade;
+           showCascade();
+         }
        }
      }
    }

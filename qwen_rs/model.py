@@ -7,6 +7,7 @@ from torch.utils.checkpoint import checkpoint
 from pixels import decoder, objective
 from . import detection
 from .proposals import ChangeProposal
+from .cascade import ChangeCascade, ChangeVerifier, RegionDecoder
 from .joint import ChangeDecoder, EdgeDecoder, LandAux
 from .detail import HiresDecoder, PairAlign, PromptEdge
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
@@ -186,7 +187,9 @@ class Interpreter(nn.Module):
         # Adding a branch must not alter the initialization of other experimental arms.
         for key, cls in (("land_aux",LandAux),("edge_decoder",EdgeDecoder),("change_decoder",ChangeDecoder),
                          ("prompt_edge",lambda: PromptEdge(d)),("hires_decoder",HiresDecoder),
-                         ("pair_align",PairAlign),("change_proposal",ChangeProposal)):
+                         ("pair_align",PairAlign),("change_proposal",ChangeProposal),
+                         ("change_cascade",ChangeCascade),("change_verifier",ChangeVerifier),
+                         ("region_decoder",RegionDecoder)):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
@@ -245,6 +248,7 @@ class Interpreter(nn.Module):
         small = None
         contour = None
         edge = support = full_land = proposals = None
+        candidate = coarse = rejection = None
         if self.native_fusion is None:
             out = head(x)
         else:
@@ -254,7 +258,7 @@ class Interpreter(nn.Module):
             refine = self.contour_refine is not None and name == "segment"
             enhance = self.mask_refine is not None and name in ("segment","change")
             prompt_edge = name=="segment" and self.prompt_edge is not None
-            edge_on = name=="segment" and (self.edge_decoder is not None or prompt_edge)
+            edge_on = name=="segment" and (self.edge_decoder is not None or prompt_edge or self.region_decoder is not None)
             hires = name in ("segment","change") and self.hires_decoder is not None
             change_on = name=="change" and self.change_decoder is not None
             source_on = change_on or land_detail is not None
@@ -288,6 +292,8 @@ class Interpreter(nn.Module):
                 inputs = (features,out) if edge_on else (features,local[2],out)
                 if prompt_edge:
                     decoder, inputs = self.prompt_edge, (features, out, language)
+                if edge_on and self.region_decoder is not None:
+                    decoder, inputs = self.region_decoder, (features, x, out)
                 if self.training and torch.is_grad_enabled():
                     out, auxiliary = checkpoint(decoder,*inputs,use_reentrant=False)
                 else:
@@ -302,6 +308,15 @@ class Interpreter(nn.Module):
                             out, proposals = checkpoint(self.change_proposal, *inputs, use_reentrant=False)
                         else:
                             out, proposals = self.change_proposal(*inputs)
+                    if self.change_cascade is not None:
+                        inputs = (features, local[2], x, support, out)
+                        if self.training and torch.is_grad_enabled():
+                            candidate, coarse = checkpoint(self.change_cascade, *inputs, use_reentrant=False)
+                        else:
+                            candidate, coarse = self.change_cascade(*inputs)
+                        out = candidate
+                        if self.change_verifier is not None:
+                            out, rejection = self.change_verifier(features, local[2], coarse, candidate)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
@@ -311,6 +326,10 @@ class Interpreter(nn.Module):
             result["support"] = support
             if proposals is not None:
                 result["proposals"] = proposals
+            if candidate is not None:
+                result.update(candidate=candidate, coarse=coarse)
+            if rejection is not None:
+                result["rejection"] = rejection
         if edge is not None and self.training:
             result["edge_logits"] = edge
         if name == "change" and self.presence is not None:

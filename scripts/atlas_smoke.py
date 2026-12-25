@@ -15,7 +15,7 @@ from scripts.night import checksum, parse, require
 from scripts.zoom import PARENT, SHA, data
 
 
-def smoke(detail=False, cuda=False, rescue=False):
+def smoke(detail=False, cuda=False, rescue=False, cascade=False):
     torch.set_num_threads(16)
     torch.manual_seed(42)
     device = torch.device("cuda" if cuda else "cpu")
@@ -27,6 +27,10 @@ def smoke(detail=False, cuda=False, rescue=False):
              ("land_aux","edge_decoder","change_decoder"))
     if rescue:
         parts = ("change_decoder", "change_proposal")
+    if cascade:
+        if rescue or detail:
+            raise ValueError("Select one study")
+        parts = ("region_decoder", "change_decoder", "change_cascade", "change_verifier")
     tuning = Tuning(**ref["tuning"], **dict.fromkeys(parts,True))
     ds = Instructions(data("fresh")[0],"train",768,True)
     require(ds.pair_queries(42,4)==3532 and ds.enable_land()==3400,"Unexpected train units")
@@ -53,18 +57,25 @@ def smoke(detail=False, cuda=False, rescue=False):
         s = augment(ds[chosen[task]],dict(land_d4=True,date_jitter=True,seed=42))
         print("Forward",task,s["size"],flush=True)
         pred = net(**model_inputs(s,device),prompt=s["prompt"],supervise=task,
-                   paired_prompt=s.get("paired_prompt"),joint_land=task=="segment" and not detail)
+                   paired_prompt=s.get("paired_prompt"),joint_land=task=="segment" and not (detail or cascade))
         loss = sum(Interpreter.losses(pred,s["target"],s["size"]))
         if task=="segment":
             loss = loss+sum(Interpreter.losses(pred["paired"],s["paired_target"],s["size"]))
-            aux = 0 if detail else land_loss(pred["land_logits"],s["land_target"])
+            aux = 0 if detail or cascade else land_loss(pred["land_logits"],s["land_target"])
             edge = pred["edge_logits"]
             boundary = contour_loss(edge[:1],s["target"].to(device))+contour_loss(edge[1:],s["paired_target"].to(device))
-            loss = loss+.2*aux+(.05 if detail else .1)*boundary
-            check = parts[:2]
+            loss = loss+.2*aux+(.05 if detail or cascade else .1)*boundary
+            check = parts[:1] if cascade else parts[:2]
         else:
             loss = loss+.08*support_loss(pred["support"],s["target"])
             check = parts[1:] if detail else parts[2:]
+            if cascade:
+                from qwen_rs.cascade import cascade_loss, verifier_loss
+                check = parts[1:]
+                local = cascade_loss(pred["coarse"],pred["candidate"],s["target"])
+                verify = verifier_loss(pred["rejection"],pred["candidate"],s["target"])
+                require(local > 0 and verify > 0, "Inactive cascade")
+                loss = loss+.12*local+.08*verify
             if rescue:
                 from scripts.rescue import WEIGHTS
                 check = parts
@@ -90,4 +101,4 @@ def smoke(detail=False, cuda=False, rescue=False):
 
 
 if __name__=="__main__":
-    smoke("--detail" in sys.argv, "--cuda" in sys.argv, "--rescue" in sys.argv)
+    smoke("--detail" in sys.argv, "--cuda" in sys.argv, "--rescue" in sys.argv, "--cascade" in sys.argv)

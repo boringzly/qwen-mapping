@@ -5,7 +5,7 @@ umask 077
 gpu=${1:?GPU index}
 [[ "$gpu" == 0 || "$gpu" == 1 ]] || exit 2
 study=${2:-detail}
-[[ "$study" == detail || "$study" == rescue ]] || exit 2
+[[ "$study" == detail || "$study" == rescue || "$study" == cascade ]] || exit 2
 root=work/runs/$study-v1
 runner="$(dirname "$0")/atlas_container.sh"
 test -s "$root/ready.json"
@@ -17,6 +17,10 @@ mark(){
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 pause_if_needed(){
+  if [[ $study == cascade && ( -e work/runs/balance-v1/stop || -e work/runs/rescue-v1/stop ) ]]; then
+    mark "lane$gpu" paused
+    exit 75
+  fi
   if [[ -e "$root/stop" || -e work/runs/detail-v1/stop || -e work/runs/atlas-v1/stop || -e work/runs/zoom-v1/stop ]] ||
      [[ $(df -Pk work | awk 'NR==2 {print $4}') -lt 31457280 ]]; then
     mark "lane$gpu" paused
@@ -25,10 +29,15 @@ pause_if_needed(){
 }
 plan=$(bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -m "scripts.$study" lane "$gpu")
 read -ra jobs <<< "$plan"
-[[ ${#jobs[@]} == 4 ]]
+if [[ $study == cascade ]]; then
+  [[ ${#jobs[@]} == 3 ]]
+else
+  [[ ${#jobs[@]} == 4 ]]
+fi
 mark "lane$gpu" waiting
 prior=(atlas zoom)
 if [[ "$study" == rescue ]]; then prior+=(detail); fi
+if [[ "$study" == cascade ]]; then prior+=(detail rescue balance); fi
 for queue in "${prior[@]}"; do
   prev=work/runs/$queue-v1/lane$gpu
   while [[ ! -f "$prev.finished" ]]; do
@@ -40,6 +49,12 @@ for queue in "${prior[@]}"; do
     sleep 30
   done
 done
+if [[ $study == cascade ]]; then
+  exec 4>>"logs/balance-$gpu.lock"
+  exec 5>>"logs/rescue-$gpu.lock"
+  exec 6>>"logs/detail-$gpu.lock"
+  for fd in 4 5 6; do flock -n "$fd" || { mark "lane$gpu" blocked; exit 3; }; done
+fi
 exec 8>>"logs/atlas-$gpu.lock"
 exec 9>>"logs/refine-$gpu.lock"
 if ! flock -w 120 8 || ! flock -w 120 9; then mark "lane$gpu" blocked; exit 3; fi

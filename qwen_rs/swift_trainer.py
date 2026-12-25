@@ -16,6 +16,7 @@ from .data import datasets, spatial_weights
 from .mask_training import MASK_FLAGS, MASK_WEIGHTS, augment, extra_loss
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
 from .proposals import hard_negative_loss, local_mask_loss, proposal_loss
+from .cascade import cascade_loss, verifier_loss
 from .joint import land_loss, support_loss
 from .native import contour_loss
 from .landcover import LABELS
@@ -23,7 +24,8 @@ from .runtime import build, restore, save, warm_start
 
 EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
 CHANGE_LOSSES = ("local_mask", "hard_negative")
-JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align", "change_proposal")
+JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align",
+         "change_proposal", "change_cascade", "change_verifier", "region_decoder")
 
 
 def hard_background(logits, target):
@@ -106,7 +108,8 @@ class SpatialTrainer(Trainer):
                            self.model.contour_refine, self.model.temporal_align, self.model.spectral,
                            self.model.mask_refine, self.model.land_aux, self.model.edge_decoder,
                            self.model.change_decoder, self.model.prompt_edge,
-                           self.model.hires_decoder, self.model.pair_align, self.model.change_proposal):
+                           self.model.hires_decoder, self.model.pair_align, self.model.change_proposal,
+                           self.model.change_cascade, self.model.change_verifier, self.model.region_decoder):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -179,11 +182,17 @@ class SpatialTrainer(Trainer):
                 loss_edge = contour_loss(edge[:1],inputs["target"].to(edge.device))
                 if n==2:
                     loss_edge = loss_edge+contour_loss(edge[1:],inputs["paired_target"].to(edge.device))
-                extra["prompt_edge" if self.settings.get("prompt_edge") else "edge_decoder"] = loss_edge
+                key = "region_decoder" if self.settings.get("region_decoder") else (
+                    "prompt_edge" if self.settings.get("prompt_edge") else "edge_decoder")
+                extra[key] = loss_edge
             if "support" in pred:
                 extra["change_decoder"] = support_loss(pred["support"],inputs["target"])
                 if "proposals" in pred:
                     extra["change_proposal"] = proposal_loss(pred["proposals"], inputs["target"])
+                if "candidate" in pred:
+                    extra["change_cascade"] = cascade_loss(pred["coarse"], pred["candidate"], inputs["target"])
+                if "rejection" in pred:
+                    extra["change_verifier"] = verifier_loss(pred["rejection"], pred["candidate"], inputs["target"])
                 if self.settings.get("local_mask"):
                     extra["local_mask"] = local_mask_loss(pred["output"], inputs["target"])
                 if self.settings.get("hard_negative"):

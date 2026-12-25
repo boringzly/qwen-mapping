@@ -39,8 +39,17 @@ class Tuning:
     hires_decoder: bool = False
     pair_align: bool = False
     change_proposal: bool = False
+    change_cascade: bool = False
+    change_verifier: bool = False
+    region_decoder: bool = False
 
     def __post_init__(self):
+        if self.change_cascade and (not self.change_decoder or self.change_proposal):
+            raise ValueError("Cascade requires the change decoder and replaces the previous proposal head")
+        if self.change_verifier and not self.change_cascade:
+            raise ValueError("Verification requires the change cascade")
+        if self.region_decoder and (not self.native_fusion or self.edge_decoder or self.prompt_edge or self.contour_refine):
+            raise ValueError("Region decoder needs native RGB and its own contour head")
         if self.change_proposal and not self.change_decoder:
             raise ValueError("Change proposals require the change decoder")
         if (self.prompt_edge or self.hires_decoder or self.pair_align) and not self.native_fusion:
@@ -158,6 +167,9 @@ class Backbone(nn.Module):
         self.edge_decoder = tune.edge_decoder
         self.change_decoder = tune.change_decoder
         self.change_proposal = tune.change_proposal
+        self.change_cascade = tune.change_cascade
+        self.change_verifier = tune.change_verifier
+        self.region_decoder = tune.region_decoder
         self.prompt_edge = tune.prompt_edge
         self.hires_decoder = tune.hires_decoder
         self.pair_align = tune.pair_align

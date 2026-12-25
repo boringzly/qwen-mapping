@@ -1,5 +1,6 @@
 """Publish the detail study on top of the last verified dashboard, without changing older runs."""
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 import json
 import sys
 import time
@@ -17,7 +18,7 @@ from scripts.refine_report import comparisons, get_phase, markdown, masks, LABEL
 def controls(previous, cache, study=detail):
     rows = {}
     for name, root in study.REFS.items():
-        src = previous[{atlas.ROOT:"atlas", detail.ROOT:"detail", zoom.ROOT:"zoom"}[root]]["rows"][name]
+        src = previous[root.name.split("-")[0]]["rows"][name]
         digest = parse(root/name/"checked.json")["sha256"]
         require(src["state"] == "complete" and digest == src["sha256"], "Missing reference")
         row = dict(state="parent", sha256=digest)
@@ -64,7 +65,7 @@ def snapshot(previous, cache, study=detail):
     combined = {**refs, **rows}
     focus = focus_comparison(combined, cache, study)
     paired = dict(detail={}, delta={}, gallery=None)
-    if tag == "rescue" or any("cd" in r for r in rows.values()):
+    if tag in ("rescue", "cascade") or any("cd" in r for r in rows.values()):
         paired = comparisons(combined, cache, root=root, contrasts=study.PAIRS,
                              filename=f"private-{tag}.json", references=study.REFS)
     decoder = dict(runs={}, errors=[])
@@ -85,16 +86,19 @@ def snapshot(previous, cache, study=detail):
                 "Incomplete comparison")
     data = dict(done=done, rows=rows, lanes=lanes, queue=study.LANES, switches=study.JOBS,
                 focus=focus, decoder=decoder, **paired)
-    if tag == "rescue":
+    if tag in ("rescue", "cascade"):
         data["checks"] = study.checks(combined, paired["detail"])
+    if tag == "cascade":
+        data["parents"] = list(refs)
     if done:
         lines = ["## 重点七类的新卫星配对差值", "",
                  "按 79 个空间组配对抽样 2,000 次。单位为百分点，方括号内为 95% 区间。"]
         table(lines, ["对比","七类 mIoU","七类边界 F1"],
               [(k, interval(v["macro"]), interval(v["edge"])) for k,v in focus.items()])
         title = "4B 指令边界、多尺度解码和双时相对齐"
-        if tag == "rescue":
-            title = "4B 小变化候选、局部监督与困难负样本"
+        if tag in ("rescue", "cascade"):
+            title = ("4B 变化粗定位、精细分割、背景复核与区域解码" if tag=="cascade" else
+                     "4B 小变化候选、局部监督与困难负样本")
             lines += ["## 小变化漏检和标注外响应", "", "同批比较。B 批只作复验。像素数按原图汇总。"]
             table(lines, ["模型","全漏","空图有响应","空图 ≥0.1%","空图 ≥1%","空图误报像素",
                           "小变化误报像素","全部误报像素","判定"],
@@ -107,11 +111,12 @@ def snapshot(previous, cache, study=detail):
 
 
 def publish(cache, study=detail):
-    rescue = study is not detail
-    html = ((detail.ROOT if rescue else atlas.ROOT)/"index.html").read_text(encoding="utf8")
+    tag = study.ROOT.name.split("-")[0]
+    parent = {"detail":atlas.ROOT, "rescue":detail.ROOT, "cascade":Path("runs/balance-v1")}[tag]
+    html = (parent/"index.html").read_text(encoding="utf8")
     require("data:image/" not in html and 'id="private-review"' not in html, "Private dashboard")
     base = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
-    data = base["rescue" if rescue else "detail"] = snapshot(base, cache, study)
+    data = base[tag] = snapshot(base, cache, study)
     now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     data["updated"] = base["updated"] = now
     atomic(study.ROOT/"summary.json", json.dumps(data,ensure_ascii=False,allow_nan=False))
@@ -125,6 +130,8 @@ if __name__ == "__main__":
     study = detail
     if "--rescue" in sys.argv:
         from scripts import rescue as study
+    if "--cascade" in sys.argv:
+        from scripts import cascade as study
     cache = {}
     if "--watch" not in sys.argv:
         publish(cache, study)
