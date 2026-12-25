@@ -23,6 +23,9 @@
 <p class="small">误报面积按原图标注外像素数计算。三组分别为 12,603 对空标注、3,964 对小变化、5,681 对较大变化。</p>
 <div class="scroll" id="mpExcess"></div>
 <p class="small" id="mpAttribution"></p>
+<p class="small" id="mpFlowCaption"></p>
+<div class="scroll" id="mpFlowStages"></div>
+<p class="small" id="mpFlowNote"></p>
 </details>
 <details id="mpAbsent" hidden open><summary>4B 四组查询解码 · 同一批影像换个问法</summary>
 <div class="scroll" id="mpQueryOutcomes"></div>
@@ -50,6 +53,9 @@
 <div class="scroll" id="mpLandClass"></div>
 <p class="small" id="mpDetailStage"></p>
 <div class="scroll" id="mpDetailScores"></div>
+<p class="small" id="mpPairStage"></p>
+<div class="scroll" id="mpPairScores"></div>
+<div class="scroll" id="mpPairErrors"></div>
 <div id="mpAlignedPicker" hidden>
 <label>同图对照 <select id="mpAlignedImage"></select></label>
 <p class="small">误差图中白色表示正确提取，橙色表示误报，蓝色表示漏分，灰色表示忽略区域。样例与下方生成试验共用十张预选影像。</p>
@@ -64,10 +70,17 @@
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
 <div class="scroll" id="mpScores"></div>
+<div id="mpMapErrors" hidden>
+<label>查看生成地图的误分 <select id="mpMapClass"></select></label>
+<p class="small" id="mpMapNote"></p>
+<div class="scroll" id="mpMapConfusion"></div>
+</div>
 <p id="mpGuide" class="small"></p>
 <div class="scroll" id="mpEdits"></div>
 <p id="mpFollow" class="small"></p>
 <div class="scroll" id="mpFollowScores"></div>
+<p class="small" id="mpDistanceNote"></p>
+<div class="scroll" id="mpDistance"></div>
 <div id="mpPicker" hidden>
 <p class="small">十张不同影像生成的示范版地图与同一幅训练示范标签有 94.85% 至 97.59% 的像素同类。这是与示范的相似度。此处显示原始联合实验，新版推理另加复制检查。</p>
 <label>样例 <select id="mpImage"></select></label>
@@ -128,14 +141,21 @@ function draw(){
 }
 $('View').onchange=draw;draw();
 if(d.strata){
- const a=d.strata,b=a.tiles,t=a.transport,models={tiles:'原对照',semantic:'查询和地类',transport:'再加流匹配'};
+ const a=d.strata,b=a.tiles,t=a.transport,models={tiles:'原对照',direct:'仅查询',semantic:'查询和地类',flow:'查询和流匹配',transport:'查询、地类和流匹配'};
  const rows=fields=>Object.entries(models).map(([k,label])=>[label,...fields.map(x=>num(a[k][x]))]);
  $('Change').hidden=false;
- grid('Misses',['模型','变化 IoU','小变化 IoU','全漏','未响应','完全错开','找回','新增漏检','小变化 IoU ≥10%'],
-  Object.entries(models).map(([k,label])=>[label,pct(a[k].cd),pct(a[k].small),...['small_miss','blank','disjoint','gained','lost','reached'].map(x=>num(a[k][x]))]));
- grid('Excess',['模型','空图有响应（对）','空图响应 ≥10%（对）','空图误报','小变化误报','较大变化误报','总误报'],
-   rows(['any_empty','extensive_empty','empty_fp','small_fp','larger_fp','fp']));
- $('Attribution').textContent='找回与新增漏检均相对原对照。含流匹配的模型少触发 '+num(b.any_empty-t.any_empty)+' 对空图，但总误报增加 '+num(t.fp-b.fp)+' 个像素，其中 '+pct((t.larger_fp-b.larger_fp)/(t.fp-b.fp))+' 来自较大变化影像。此处的流匹配属于 4B 解码器，与 FLUX.2 生成地图实验分开统计。';
+ grid('Misses',['模型','变化 IoU','小变化 IoU','全漏','未响应','完全错开','找回','新增漏检','小变化 IoU ≥10%','检测 F1@50'],
+  Object.entries(models).map(([k,label])=>[label,pct(a[k].cd),pct(a[k].small),...['small_miss','blank','disjoint','gained','lost','reached'].map(x=>num(a[k][x])),pct(a[k].det)]));
+ grid('Excess',['模型','空图有响应（对）','空图 ≥0.1%（对）','空图 ≥1%（对）','空图 ≥10%（对）','空图误报','小变化误报','较大变化误报','总误报'],
+   rows(['any_empty','medium_empty','large_empty','extensive_empty','empty_fp','small_fp','larger_fp','fp']));
+ $('Attribution').textContent='找回与新增漏检均相对原对照。查询、地类和流匹配三项联合时，少触发 '+num(b.any_empty-t.any_empty)+' 对空图，但总误报增加 '+num(t.fp-b.fp)+' 个像素，其中 '+pct((t.larger_fp-b.larger_fp)/(t.fp-b.fp))+' 来自较大变化影像。此处的流匹配属于 4B 解码器，与 FLUX.2 生成地图实验分开统计。';
+}
+if(d.panels){
+ const c=d.panels.change,r=c.rows;
+ $('FlowCaption').textContent='三项联合 · 固定同一份权重观察解码过程。抽样 544 对，分为空标注 160 对、小变化 224 对和较大变化 160 对。极小变化 96 对计入小变化。';
+ grid('FlowStages',['阶段','小变化 IoU','全漏 / 224','极小全漏 / 96','空图误报像素','小变化误报像素','较大变化误报像素','较大变化 IoU'],
+  Object.entries({prior:'查询前',preflow:'流匹配前',limited:'修正限幅 ±0.5',final:'最终输出 · CPU',gpu:'同批参照 · GPU'}).map(([k,label])=>[label,pct(r.small[k].iou),num(r.small[k].missed),num(r.tiny[k].missed),...['empty','small','larger'].map(g=>num(r[g][k].fp)),pct(r.larger[k].iou)]));
+ $('FlowNote').textContent='CPU 各阶段共享一次推理。CPU 与 GPU 最终命中和误报像素计数都相同的有 '+num(c.exact)+' 对。阶段差异只比较 CPU 各行。预选子集不能代替上方完整验证。';
 }
 if(d.samSupport){
  const s=d.samSupport.support;
@@ -200,6 +220,17 @@ if(d.landDetail){
  $('DetailStage').textContent='多尺度解码与边界监督 · '+stage[t.stage]+' '+num(t.n)+' / '+num(t.total)+'。两组均保留 RGB 和冻结的 FLUX.2 编码器。';
  if(t.rows)grid('DetailScores',['高分辨率地图','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],['context','boundary'].map(k=>[k==='context'?'多尺度':'多尺度加边界监督',...t.rows[k].seven.map(pct),...t.rows[k].ten.map(pct)]));
 }
+if(d.changeExpert){
+ const t=d.changeExpert,stage={encode:'训练影像编码',ready:'已核验编码',train:'同步训练',validation:'整图验证',complete:'验证完成'};
+ $('PairStage').textContent='双时相变化专家 · '+stage[t.stage]+'。已编码 '+num(t.encoded)+' / 13,200 对，训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。两组均用 RGB，第二组增加冻结的 FLUX.2 图像编码特征。';
+ if(t.rows){
+   const labels={rgb:'局部 RGB',rgb_vae:'RGB 加编码特征'};
+   grid('PairScores',['变化专家','变化 IoU','小变化 IoU','小变化全漏','极小变化全漏'],Object.entries(labels).map(([k,name])=>{
+     const v=t.rows[k];return [name,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss)]
+   }));
+   grid('PairErrors',['变化专家','空图有响应（对）','空图 ≥0.1%（对）','空图 ≥1%（对）','空图误报像素','小变化误报像素','总误报像素'],Object.entries(labels).map(([k,name])=>[name,...['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(x=>num(t.rows[k][x]))]));
+ }
+}
 if(d.registered){
  const r=d.registered;
  $('Registered').hidden=false;
@@ -233,10 +264,25 @@ if(d.guide180){
    grid('FollowScores',['同图复验','七类 mIoU','边界 F1','十类 mIoU','净增加错误','空标注误报像素','改善条数','退步条数'],Object.entries(labels).map(([k,name])=>{
      const v=r.rows[k];return [name,...v.seven.map(pct),pct(v.ten[0]),num(v.damaged-v.corrected),num(v.empty_fp),num(v.better),num(v.worse)]
    }));
+   if(d.panels){
+     $('DistanceNote').textContent='改动发生在哪里 · 人工边界两侧 2 像素内算近处，其余有效区含空标注。近处指真值轮廓附近，仅用于统计。负值代表净减少错误。';
+     grid('Distance',['处理方式','近处改对','近处改错','近处净增加错误','远处改对','远处改错','远处净增加错误'],Object.entries(d.panels.land.distance).map(([k,v])=>[labels[k],...[v.near_correct,v.near_wrong,v.near_wrong-v.near_correct,v.far_correct,v.far_wrong,v.far_wrong-v.far_correct].map(num)]));
+   }
  }
 }
 $('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案通过一致性检查 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'流程检查包含 16 条正例与 4 条空标注，每类仅 2 条，不能与完整验证直接比较。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
 const cases=JSON.parse($('Cases').textContent);
+if(d.panels){
+ const l=d.panels.land,q=$('MapClass');
+ $('MapErrors').hidden=false;
+ l.labels.forEach((v,i)=>q.add(new Option(v,i)));q.value='7';
+ function show(){
+   const i=+q.value, a=l.matrices.plain[i],b=l.matrices.example[i],n=a.reduce((u,v)=>u+v,0);
+   $('MapNote').textContent='去重 '+num(l.unique)+' 张影像，真值为'+l.labels[i]+'的有效像素共 '+num(n)+' 个。表中比例为这些像素被分到各地类的占比。';
+   grid('MapConfusion',['预测地类','只给色表 · 像素','占比','提供示范 · 像素','占比'],l.labels.map((v,j)=>[v,num(a[j]),pct(a[j]/n),num(b[j]),pct(b[j]/n)]));
+ }
+ q.onchange=show;show();
+}
 if(!cases.length)return;
 if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt)){
  $('AlignedPicker').hidden=false;

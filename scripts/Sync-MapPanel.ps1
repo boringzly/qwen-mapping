@@ -151,13 +151,35 @@ if($d.audit -and (Test-Path -LiteralPath $strataFile)){
     $s=[IO.File]::ReadAllText($strataFile)|ConvertFrom-Json -AsHashtable
     if($s.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
        $s.n -ne 22248 -or $s.rows.tiles.small_miss -ne 875){throw 'Different change study'}
-    foreach($modelName in 'tiles','semantic','transport'){
+    foreach($modelName in 'tiles','direct','semantic','flow','transport'){
         $r=$s.rows[$modelName]
         if($r.weight -ne $d.audit.rows[$modelName].weight -or
            $r.blank+$r.disjoint -ne $r.small_miss -or 875+$r.lost-$r.gained -ne $r.small_miss -or
            $r.empty_fp+$r.small_fp+$r.larger_fp -ne $r.fp){throw 'Inconsistent change strata'}
     }
     $d.strata=$s.rows
+}
+$panelsFile=Join-Path $PSScriptRoot '../docs/MAP_PANELS.json'
+if($d.strata -and $d.flux.n -eq 200 -and $d.guide180.rows -and (Test-Path -LiteralPath $panelsFile)){
+    $panels=[IO.File]::ReadAllText($panelsFile)|ConvertFrom-Json -AsHashtable
+    $flow=$panels.change
+    $land=$panels.land
+    if($flow.weight -ne $d.strata.transport.weight -or $flow.n -ne 544 -or
+       $flow.plan -ne 'b7498b4c6fb80917e4500999f60b9b4a4fb3d202cf6a472021ae9b2ee8b9d6c0' -or
+       $land.parent -ne $d.joint.tiles.sha256 -or $land.n -ne $d.flux.n -or
+       $land.unique -ne $d.flux.unique -or $land.metrics -ne $d.guide180.metrics -or
+       $land.labels.Count -ne 11 -or $land.matrices.Count -ne 2){throw 'Unmatched diagnostic panels'}
+    foreach($mode in 'final','limited','prior','preflow','gpu'){
+        if($flow.rows.empty[$mode].n -ne 160 -or $flow.rows.tiny[$mode].n -ne 96 -or
+           $flow.rows.small[$mode].n -ne 224 -or $flow.rows.larger[$mode].n -ne 160){throw 'Different flow subset'}
+    }
+    foreach($mode in 'guided','restricted','boundary','smooth'){
+        $counts=$land.distance[$mode]
+        $expected=$d.guide180.rows[$mode]
+        if($counts.near_correct+$counts.far_correct -ne $expected.corrected -or
+           $counts.near_wrong+$counts.far_wrong -ne $expected.damaged){throw 'Invalid boundary edit totals'}
+    }
+    $d.panels=$panels
 }
 $supportFile=Join-Path $PSScriptRoot '../docs/SAM_SUPPORT.json'
 if($d.confirmed -and (Test-Path -LiteralPath $supportFile)){
@@ -171,6 +193,75 @@ if($d.confirmed -and (Test-Path -LiteralPath $supportFile)){
         throw 'Unexpected SAM support'
     }
     $d.samSupport=$a
+}
+$paired=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s cd-expert/plan.json; then
+    sha256sum cd-expert/plan.json cd-encoding/plan.json
+    find cd-encoding -maxdepth 1 -name '*.npy' -type f -printf . | wc -c
+    for f in cd-encoding/checked.json cd-expert/{train,inference,progress0,progress1,progress2,progress3,scores}.json; do
+        if test -s "$f"; then
+            printf '%s ' "$f"
+            base64 -w0 "$f"
+            printf '\n'
+        fi
+    done
+    for f in cd-encoding/index.json cd-expert/{inference,worker0,worker1,worker2,worker3}.json; do
+        if test -s "$f"; then sha256sum "$f"; fi
+    done
+fi
+'@) -join "`n"
+if($paired){
+    $lines=$paired -split '\r?\n' | Where-Object { $_ }
+    $plan='1170f5d5050a05fdd6abb9cae9619b28ea3d3216b5cfef2a1e765049251e5cc8'
+    $cachePlan='c2c5170cba7416b5814da74c3f14ba21e1feeca8f6658f00140b69feb57ccb25'
+    if($lines[0] -ne "$plan  cd-expert/plan.json" -or $lines[1] -ne "$cachePlan  cd-encoding/plan.json" -or
+       $lines[2] -notmatch '^\d+$' -or [int]$lines[2] -gt 13200){throw 'Changed paired change plan'}
+    $meta=@{}
+    $hashes=@{}
+    foreach($line in ($lines|Select-Object -Skip 3)){
+        if($line -cmatch '^([a-f0-9]{64})  (cd-[a-z]+/\w+\.json)$'){
+            $hashes[$Matches[2]]=$Matches[1]
+        } elseif($line -cmatch '^cd-[a-z]+/(\w+)\.json (\S+)$'){
+            $meta[$Matches[1]]=ConvertFrom-MapPanelPayload $Matches[2]
+        } else {throw 'Invalid paired change snapshot'}
+    }
+    $cd=@{encoded=[int]$lines[2];step=0;validated=0;stage='encode'}
+    if($meta.checked){
+        if($meta.checked.n -ne 13200 -or $cd.encoded -ne 13200 -or $meta.checked.plan -ne $cachePlan -or
+           $meta.checked.sha -ne $hashes['cd-encoding/index.json']){throw 'Unverified training features'}
+        $cd.stage='ready'
+    }
+    if($meta.train){
+        if(!$meta.checked -or $meta.train.plan -ne $plan -or $meta.train.index -ne $meta.checked.sha -or
+           $meta.train.total -ne 13200 -or $meta.train.n -lt 1 -or $meta.train.n -gt 13200){throw 'Invalid training progress'}
+        $cd.step=$meta.train.n
+        $cd.stage='train'
+    }
+    if($meta.inference){
+        $inference=$hashes['cd-expert/inference.json']
+        if($cd.step -ne 13200 -or $meta.inference.epoch -ne 8 -or $meta.inference.plan -ne $plan -or
+           $meta.inference.index -ne $meta.checked.sha -or !$inference){throw 'Unexpected change weights'}
+        $cd.stage='validation'
+        foreach($part in 0..3){
+            $p=$meta["progress$part"]
+            if(!$p){continue}
+            if($p.inference -ne $inference -or $p.n -lt 1 -or $p.n -gt 5562){throw 'Invalid change shard'}
+            $cd.validated+=$p.n
+        }
+        if($meta.scores){
+            $s=$meta.scores
+            if($cd.validated -ne 22248 -or $s.n -ne 22248 -or $s.inference -ne $inference -or
+               $s.train -ne $d.train -or $s.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
+               $s.plan -ne $plan -or !$s.rows.rgb -or !$s.rows.rgb_vae -or $s.shards.Count -ne 4){throw 'Incomplete change scores'}
+            foreach($part in 0..3){
+                if($s.shards[$part] -ne $hashes["cd-expert/worker$part.json"]){throw 'Changed validation shard'}
+            }
+            $cd.stage='complete'
+            $cd.rows=$s.rows
+        }
+    }
+    $d.changeExpert=$cd
 }
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'

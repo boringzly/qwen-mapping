@@ -61,5 +61,5 @@ def run(names):
 if __name__=="__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--models",nargs="+",choices=["tiles","semantic","transport","direct","flow",*scale.JOBS],
-                     default=["tiles","semantic","transport"])
+                     default=["tiles","direct","semantic","flow","transport"])
     print(json.dumps(run(cli.parse_args().models),sort_keys=True,allow_nan=False,indent=2))
