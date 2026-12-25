@@ -19,7 +19,15 @@
 <div class="scroll" id="mpBench"></div>
 <p class="small">空标误报和同图冲突均为像素数。冲突指同一个位置被该图的两条互斥指令同时选中。千问原模型只用一份联合权重，地图专家单独训练。下方可查看各地类和配对区间。</p>
 </div>
+<div id="mpScaleSegment" hidden>
+<b>4B 单模型 · 扩量后的卫星分割</b>
+<p class="small">同一批卫星图，均用模型自动选择任务。七类为耕地、林地、水域、草地、居民地、道路和大棚。主指标沿用原指令，换问法作为补充测试。空标误报合计覆盖十类的 200 条空标指令。</p>
+<div class="scroll" id="mpScaleRows"></div>
+<p class="small" id="mpScaleDiff"></p>
+</div>
 <div class="mp-grid" id="mpSteps"></div>
+<p id="mpSamRepairNote" class="small"></p>
+<div class="scroll" id="mpSamRepairScores"></div>
 <p id="mpPyramidNote" class="small"></p>
 <div class="scroll" id="mpPyramidScores"></div>
 <p class="small" id="mpTransferNote"></p>
@@ -78,6 +86,7 @@
 <p class="small" id="mpFusionEffect"></p>
 <div class="scroll" id="mpFusionClasses"></div>
 <p class="small" id="mpPairStage"></p>
+<p class="small" id="mpPairVision"></p>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
 <div id="mpAlignedPicker" hidden>
@@ -153,6 +162,26 @@ step('SAM 3.1 训练边界',d.evidence,4096,d.confirmed?'有边界证据 '+num(d
 step('FLUX.2 生成标签',d.maps,200,'先核验 20 条，再汇总 200 条');
 const order=d.queue[0].flatMap((k,i)=>[k,d.queue[1][i]]);
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
+if(d.scaleSegment){
+ const s=d.scaleSegment,ci=v=>v.map(x=>x.toFixed(2));
+ $('ScaleSegment').hidden=false;
+ grid('ScaleRows',['单份权重','七类 mIoU','七类边界 F1','十类 mIoU','空标误报像素','换问法七类 mIoU','换问法边界 F1'],['tiles','adapt','adapt_query'].map((k,i)=>{
+  const t=s.rows[k],v=t.satellite;
+  return [['原 4B','扩量 · 常规解码','扩量 · 查询解码'][i],...v.seven.map(pct),pct(v.macro),num(v.empty_fp),...t.satellite_alt.seven.map(pct)];
+ }));
+ const a=s.effects.satellite['adapt_query − adapt'],m=ci(a.macro),e=ci(a.edge);
+ $('ScaleDiff').textContent='两组扩量模型都更换了训练设置。与常规解码相比，查询解码的七类 mIoU 高 '+m[0]+' 个百分点，95% 区间为 '+m[1]+' 至 '+m[2]+'。边界 F1 低 '+(-e[0]).toFixed(2)+' 个百分点，差值区间为 '+e[1]+' 至 '+e[2]+'。按 79 个空间组配对。';
+}
+if(d.fusionSam){
+ const p=d.fusionSam;
+ step('SAM 3.1 · 融合地图修边',p.n,p.total,p.audit?'已核验卫星图':'已处理卫星图');
+ $('SamRepairNote').textContent='从整张融合地图提取候选框，SAM 3.1 只在轮廓附近 4 像素内修边，每个像素只保留一种地类。比较邻类扩展与相邻两类均支持修改的结果。';
+ if(p.audit){
+  grid('SamRepairScores',['地图修边','七类 mIoU','七类边界 F1','十类 mIoU','道路 IoU','修改像素'],['joint','expand','mutual'].map((k,i)=>{
+    const a=p.audit.rows[k];return [['原融合','邻类扩展','两侧确认'][i],...a.seven.map(pct),pct(a.ten[0]),pct(a.classes['道路'][0]),i?num(p.audit.edits[k]):'—'];
+  }));
+ }
+}
 if(d.pyramid){
  const p=d.pyramid;
  step('融合地图 · 高分辨率解码',p.n,p.total,{train:'三组同步训练步数',validation:'已验证独立影像',complete:p.audit?'已核验指令':'复核中'}[p.stage]);
@@ -321,6 +350,10 @@ if(d.fusionAudit){
    const i=t+1,v=j.counts[c],m=j.matrix[i],k=m.reduce((p,x,r)=>r!==i&&x>m[p]?r:p,0);
    return [c,pct(a.rows.vae.classes[c][0]),pct(a.rows.qwen.classes[c][0]),...j.classes[c].map(pct),pct(v.tp/(v.tp+v.fn)),num(v.empty_fp),a.labels[k]+' '+pct(m[k]/m.reduce((x,y)=>x+y,0))];
  }));
+}
+if(d.temporalVision){
+ const t=d.temporalVision;
+ $('PairVision').textContent='下一组对照 · 千问视觉特征。'+(t.checked?'已核验':'已保存')+' '+num(t.n)+' / 13,200 对训练影像的双时相特征。两期分别编码，保留原生分辨率。这一进度只统计训练数据准备。';
 }
 if(d.changeExpert){
  const t=d.changeExpert,stage={encode:'训练影像编码',ready:'已核验编码',train:'同步训练',validation:'整图验证',complete:'验证完成'};

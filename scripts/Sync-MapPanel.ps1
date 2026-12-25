@@ -312,6 +312,54 @@ if($vote){
         }
     }
 }
+$scalePath=Join-Path $PSScriptRoot '../docs/SCALE_SEGMENT_AUDIT.json'
+if(Test-Path -LiteralPath $scalePath){
+    $a=[IO.File]::ReadAllText($scalePath)|ConvertFrom-Json -AsHashtable
+    if((Get-FileHash -LiteralPath $scalePath).Hash -ne '36f935daa340d658099ddcc44bb4e675f2bd416e52fb7d87aaa20973be07aee6' -or
+       $a.train_scale -ne $d.train -or $a.val -ne $d.aligned.val -or $a.n -ne 1000 -or $a.groups -ne 79 -or
+       $a.unique -ne 500 -or $a.rows.tiles.weights -ne $d.joint.tiles.sha256){throw 'Different 4B validation cohort'}
+    $d.scaleSegment=$a
+}
+$repair=(& $Connect -Command @'
+cd work/runs/maps-v1/fusion-sam 2>/dev/null || exit 0
+if test -s plan.json; then
+    sha256sum plan.json
+    for part in 0 1; do
+        if test -s "part$part.status.json"; then base64 -w0 "part$part.status.json"; else printf '%s' "-$part"; fi
+        printf '\n'
+    done
+    if test -s audit.json; then
+        sha256sum index.json private-gallery.json
+        base64 -w0 audit.json
+        printf '\n'
+    fi
+fi
+'@) -join "`n"
+if($repair){
+    $lines=@($repair -split '\r?\n' | Where-Object { $_ })
+    $plan='6727a0ac3dde32bb897156b97c20d15be9d0cb09f7ce083afc6e86c877b20a32'
+    if($lines[0] -ne "$plan  plan.json" -or $lines.Count -notin @(3,6)){throw 'Wrong SAM map comparison'}
+    $n=0
+    foreach($i in 0,1){
+        if($lines[$i+1] -eq "-$i"){continue}
+        $part=ConvertFrom-MapPanelPayload $lines[$i+1]
+        if($part.plan -ne $plan -or $part.total -ne 250 -or $part.n -lt 1 -or $part.n -gt 250){
+            throw 'Different SAM shard'
+        }
+        $n+=$part.n
+    }
+    $d.fusionSam=@{n=$n;total=500}
+    if($lines.Count -eq 6){
+        $a=ConvertFrom-MapPanelPayload $lines[5]
+        if($n -ne 500 -or $a.plan -ne $plan -or $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or
+           $a.weights -ne $d.fusionAudit.weights -or $a.scores -ne $d.fusionAudit.scores -or
+           $a.sam -ne '0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6' -or
+           $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or $a.effects.Count -ne 3 -or
+           $a.rows.Count -ne 3 -or $lines[3] -ne "$($a.index)  index.json" -or
+           $lines[4] -ne "$($a.gallery)  private-gallery.json"){throw 'Incomplete SAM map audit'}
+        $d.fusionSam.audit=$a
+    }
+}
 $pyramid=(& $Connect -Command @'
 cd work/runs/maps-v1/land-pyramid-v2 2>/dev/null || exit 0
 if test -s status.json; then
@@ -462,6 +510,17 @@ if test -s cd-expert/plan.json; then
     for f in cd-encoding/index.json cd-expert/{inference,worker0,worker1,worker2,worker3}.json; do
         if test -s "$f"; then sha256sum "$f"; fi
     done
+    if test -s cd-vision/plan.json; then
+        sha256sum cd-vision/plan.json
+        printf 'cd-vision '
+        find cd-vision -maxdepth 1 -name '*.npy' -type f -printf . | wc -c
+        if test -s cd-vision/checked.json; then
+            sha256sum cd-vision/index.json
+            printf 'cd-vision/checked.json '
+            base64 -w0 cd-vision/checked.json
+            printf '\n'
+        fi
+    fi
 fi
 '@) -join "`n"
 if($paired){
@@ -475,11 +534,24 @@ if($paired){
     foreach($line in ($lines|Select-Object -Skip 3)){
         if($line -cmatch '^([a-f0-9]{64})  (cd-[a-z]+/\w+\.json)$'){
             $hashes[$Matches[2]]=$Matches[1]
+        } elseif($line -cmatch '^cd-vision (\d+)$'){
+            $meta.visionPairs=[int]$Matches[1]
+        } elseif($line -cmatch '^cd-vision/checked\.json (\S+)$'){
+            $meta.visionChecked=ConvertFrom-MapPanelPayload $Matches[1]
         } elseif($line -cmatch '^cd-[a-z]+/(\w+)\.json (\S+)$'){
             $meta[$Matches[1]]=ConvertFrom-MapPanelPayload $Matches[2]
         } else {throw 'Invalid paired change snapshot'}
     }
     $cd=@{encoded=[int]$lines[2];step=0;validated=0;stage='encode'}
+    if($hashes['cd-vision/plan.json']){
+        $visionPlan='d5e48b0328c4556c21b038b83876e122b98b11883baeb050ac5395d175d65458'
+        if($hashes['cd-vision/plan.json'] -ne $visionPlan -or $null -eq $meta.visionPairs -or
+           $meta.visionPairs -gt 13200){throw 'Unexpected temporal vision cache'}
+        $c=$meta.visionChecked
+        if($c -and ($c.n -ne 13200 -or $meta.visionPairs -ne 13200 -or $c.plan -ne $visionPlan -or
+           !$c.sha -or $c.sha -ne $hashes['cd-vision/index.json'])){throw 'Wrong temporal feature index'}
+        $d.temporalVision=@{n=$meta.visionPairs;checked=[bool]$c}
+    }
     if($meta.checked){
         if($meta.checked.n -ne 13200 -or $cd.encoded -ne 13200 -or $meta.checked.plan -ne $cachePlan -or
            $meta.checked.sha -ne $hashes['cd-encoding/index.json']){throw 'Unverified training features'}
