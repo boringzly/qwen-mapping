@@ -1,0 +1,107 @@
+<section id="sam" class="box">
+<div class="flex"><h2>4B 与 SAM 2.1 · 同图对照</h2><span id="samCount" class="badge"></span></div>
+<p class="small">固定验证子集 · 200 条分割指令，224 对小变化和 160 对空标注。CPU 同一份千问预测，自动生成提示点和框。子集精度与完整验证分开比较。</p>
+<div class="flex"><b>七类分割与小变化</b>
+<label>查看<select id="samMetric"><option value="main">综合</option><option value="edge">分地类边界 F1</option><option value="iou">分地类 IoU</option><option value="change">漏检与误报</option><option value="effect">相对千问的配对差值</option></select></label>
+</div>
+<div class="scroll" id="samTable"></div>
+<p class="small" id="samNote"></p>
+<details id="samImages"><summary>同一影像看原图、预测和真值 · 13 个预先固定的案例</summary>
+<div class="flex" style="margin:12px 0">
+<label>样例<select id="samPick"></select></label>
+<label>处理方式<select id="samMethod"><option value="edge">仅修边</option><option value="object">替换候选区域</option><option value="recover">修边与弱变化复核</option></select></label>
+<label>显示<select id="samStyle"><option value="overlay">叠加</option><option value="mask">二值掩膜</option><option value="difference">对照真值</option></select></label>
+</div>
+<b id="samPrompt"></b>
+<div id="samTiles" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:10px;margin:10px 0"></div>
+<p class="small">变化预测叠加在后期图上。对照真值时，绿色表示命中，橙色表示多画，蓝色表示漏画。灰色为无效区。可点开下方说明查看提示生成规则。</p>
+</details>
+<details><summary>提示规则与局限</summary>
+<p>SAM 读取千问预测的连通区域、内部点和外接框，每图最多 8 个强候选。两期分别分割，按与千问区域的重叠及 SAM 评分选择。只有弱变化复核会从低于原阈值的独立区域另提最多 3 个候选，并检查两期形状差异。未用真值选点、画框或选择预测。变化样本以建设用地为主，空图响应可能包含未标变化。</p>
+</details>
+<script id="samData" type="application/json">__SAM_SCORES__</script>
+<script id="samSamples" type="application/json">__SAM_EXAMPLES__</script>
+<script>
+(()=>{
+ const $=id=>document.getElementById('sam'+id);
+ const d=JSON.parse($('Data').textContent);
+ const labels={base:'原千问',edge:'仅修边',object:'替换候选区域',recover:'修边与弱变化复核'};
+ const classes=['耕地','林地','水域','草地','居民地','道路','大棚','园地','裸地','硬化地表'];
+ const pct=x=>(100*x).toFixed(2)+'%', num=x=>x.toLocaleString('zh-CN');
+ $('Count').textContent='已核验 584 条 · 正确路由 '+d.routed;
+ function draw(){
+   const mode=$('Metric').value,table=document.createElement('table');
+   function line(parent,items,tag){
+     const tr=parent.insertRow();
+     for(const text of items){let cell=document.createElement(tag);cell.textContent=text;tr.append(cell)}
+   }
+   let names,values,note;
+   if(mode==='effect'){
+     names=['七类 mIoU','边界 F1','小变化 IoU'];
+     const ci=v=>v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']';
+     values=(r,k)=>['macro','edge','small'].map(f=>ci(d.effects[k+' − base'][f]));
+     note='单位为百分点，括号内为配对重采样的 95% 区间。分割按 '+d.groups+' 个空间组、变化按图对重采样。';
+   }else if(mode==='change'){
+     names=['全漏','找回','其中 IoU ≥10%','丢失','IoU ≥50%','空图响应','空图 ≥1%','空图 FP','小变化 FP'];
+     values=r=>[r.miss,r.recovered,r.recovered10,r.lost,r.small50,r.empty,r.empty_large,num(r.empty_fp),num(r.small_fp)];
+     note='全漏指与标注没有任何重合。FP 为超出标注的像素。样本中没有较大变化，不能据此判断全库误报。';
+   }else if(mode==='main'){
+     names=['七类 mIoU','边界 F1','十类 mIoU','小变化 IoU','全漏 / 224','IoU ≥10%','空图响应 / 160'];
+     values=r=>[pct(r.macro),pct(r.edge),pct(r.ten),pct(r.small),r.miss,r.small10,r.empty];
+     note='第一行是这 584 条的千问 CPU 对照。修边只改轮廓附近的低置信像素。弱变化复核只影响变化检测。';
+   }else{
+     names=classes;
+     values=r=>classes.map(k=>pct(r.classes[k][mode]));
+     note='每类 20 条指令。边界容差为原图 2 像素。';
+   }
+   line(table.createTHead(),['处理方式',...names],'th');
+   const body=table.createTBody();
+   for(const [k,name] of Object.entries(labels)){
+     if((mode==='effect'&&k==='base')||(['edge','iou'].includes(mode)&&k==='recover'))continue;
+     line(body,[name,...values(d.rows[k],k)],'td');
+   }
+   $('Table').replaceChildren(table);$('Note').textContent=note;
+ }
+ $('Metric').onchange=draw;draw();
+ [...classes,'无变化','极小变化','小变化'].forEach((name,i)=>$('Pick').add(new Option(name,i)));
+ let gallery,token=0;
+ async function render(){
+   if(!$('Images').open)return;
+   const serial=++token;
+   gallery=gallery||JSON.parse($('Samples').textContent);
+   const r=gallery[+$('Pick').value], method=$('Method').value,style=$('Style').value;
+   const load=async src=>{const img=new Image();img.src=src;await img.decode();return img};
+   const [a,b,t,v,...images]=await Promise.all([r.masks.base,r.masks[method],r.truth,r.valid,...r.images].map(load));
+   if(token!==serial)return;
+   $('Prompt').textContent='指令　'+r.prompt;
+   const target=$('Tiles');target.replaceChildren();
+   function show(name,node){
+     const card=document.createElement('div'),caption=document.createElement('div');
+     node.style.cssText='display:block;width:100%;height:auto;border-radius:6px';
+     caption.textContent=name;caption.style.cssText='margin:4px 0;font-weight:600';
+     card.append(caption,node);target.append(card);
+   }
+   images.forEach((im,i)=>show(images.length===1?'原图':i?'后期':'前期',im));
+   const canvas=()=>{let c=document.createElement('canvas');c.width=t.width;c.height=t.height;return c};
+   const temp=canvas(),ctx=temp.getContext('2d',{willReadFrequently:true});
+   function pixels(im){ctx.drawImage(im,0,0);return ctx.getImageData(0,0,t.width,t.height)}
+   const truth=pixels(t).data,valid=pixels(v).data;
+   for(const [name,m] of [['原千问',a],[labels[method],b],['真值',t]]){
+     const out=canvas(),bg=pixels(images[images.length-1]),data=bg.data,mask=pixels(m).data;
+     for(let i=0;i<data.length;i+=4){
+       const p=mask[i]>127,g=truth[i]>127;
+       let color,alpha=.7;
+       if(!valid[i]){color=[130,130,130];alpha=1}
+       else if(style==='mask'){color=p?[255,255,255]:[0,0,0];alpha=1}
+       else if(style==='difference'&&m!==t){color=p?(g?[37,223,148]:[255,131,39]):g?[80,162,255]:null}
+       else if(p)color=[37,223,148];
+       if(color)for(let j=0;j<3;j++)data[i+j]=alpha*color[j]+(1-alpha)*data[i+j];
+     }
+     out.getContext('2d').putImageData(bg,0,0);show(name,out);
+   }
+ }
+ $('Images').ontoggle=render;
+ for(const k of ['Pick','Method','Style'])$(k).onchange=render;
+})();
+</script>
+</section>

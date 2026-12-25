@@ -299,6 +299,20 @@ do {
             $page = $page.Replace('<!--PRIVATE_GALLERY-->', $template.Replace('__GALLERY__', $json.Replace('<','\u003c')))
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
+        if ($ThroughScale -and $page.Contains('<section id="scale"')) {
+            try {
+                $sam = & (Join-Path $PSScriptRoot 'Sync-SamPanel.ps1') -Connect $connect -Dir $dir
+                if ($sam) {
+                    $slot = '<section id="scale"'
+                    $page = $page.Replace($slot,($sam + $slot))
+                    $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#sam">SAM 同图对照</a><a style="color:#a0ead7" href="#compare">')
+                    if (!$page.Contains('img-src data:')) {
+                        $page = $page.Replace("default-src 'none';","default-src 'none'; img-src data:;")
+                    }
+                    [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
+                }
+            } catch {Write-Warning 'SAM panel unavailable. Updating the other studies.'}
+        }
         [IO.File]::Move($temp, $target, $true)
         if ((-not $ThroughScale -or $scaleReady) -and (-not $ThroughQuery -or $queryReady) -and (-not $ThroughCascade -or $cascadeReady) -and (-not $ThroughBalance -or $balanceReady) -and (-not $ThroughRescue -or $rescueReady) -and (-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
             (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
