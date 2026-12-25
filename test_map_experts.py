@@ -94,6 +94,33 @@ class ExpertTests(unittest.TestCase):
         self.assertFalse(agreement(y,region,np.zeros_like(region)).any())
         self.assertFalse(agreement(np.full_like(y,255),region,region).any())
 
+    def test_reference_copy_veto_and_target_refinement(self):
+        from scripts.expert_predict import check_reference
+        from scripts.map_guided import edits, decode_binary
+        z=np.full((32,32),-2.)
+        z[10:20,10:20]=2.
+        z[10,10:20]=.3
+        sam=z>=1
+        code=sam.astype(np.uint8)
+        ok=np.ones_like(sam)
+        result,stats=check_reference(z,sam,code,ok,1,code)
+        np.testing.assert_array_equal(result,z>=0)
+        self.assertTrue(stats["copy_veto"])
+        self.assertFalse(stats["accepted"])
+        self.assertEqual(stats["flips"],0)
+        result,stats=check_reference(z,sam,code,ok,1,1-code)
+        self.assertEqual(stats["flips"],10)
+        np.testing.assert_array_equal(result,sam)
+        raw=np.repeat((code*255)[:,:,None],3,axis=2)
+        pred,conf=decode_binary(raw)
+        np.testing.assert_array_equal(pred,sam)
+        self.assertTrue(conf.all())
+        gold=code.astype(float)
+        gold[10,10:12]=-1
+        gold[10,12:15]=1
+        self.assertEqual(edits(z>=0,pred,gold),dict(corrected=5,damaged=3,valid=1022))
+        self.assertFalse(decode_binary(np.full_like(raw,128))[1].any())
+
     def test_expert_exchange_and_loss(self):
         x=torch.randint(0,256,(1,2,3,64,96),dtype=torch.uint8)
         change=Specialist("change").eval()

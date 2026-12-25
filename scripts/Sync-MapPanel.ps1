@@ -6,6 +6,26 @@ $raw=(& $Connect -Command "cat work/runs/maps-v1/progress.json") -join "`n"
 $d=$raw|ConvertFrom-Json -AsHashtable
 if($d.train -ne '1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c' -or
     $d.joint.tiles.small_miss -ne 875 -or $d.settings.Count -ne 22){throw 'Invalid transfer study'}
+$guided=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s guided/progress.json; then
+    cat guided/progress.json
+    printf '\n'
+    sha256sum guided/plan.json
+    if test -s guided/metrics.json; then sha256sum guided/metrics.json; fi
+fi
+'@) -join "`n"
+if($guided){
+    $lines=$guided -split '\r?\n' | Where-Object { $_ }
+    $g=$lines[0]|ConvertFrom-Json -AsHashtable
+    if($g.parent -ne $d.joint.tiles.sha256 -or $g.flux -ne 'e7b7dc27f91deacad38e78976d1f2b499d76a294' -or
+        $g.n -lt 1 -or $g.n -gt 20 -or $lines[1] -ne "$($g.plan)  guided/plan.json"){throw 'Invalid guided trial'}
+    if($g.rows -and ($g.n -ne 20 -or $g.rows.Count -ne 3 -or $lines[2] -ne "$($g.metrics)  guided/metrics.json")){
+        throw 'Incomplete guided metrics'
+    }
+    $d.guided=$g
+    $raw=$d|ConvertTo-Json -Depth 30 -Compress
+}
 $gallery='[]'
 if($d.flux){
     if($d.flux.n -notin @(20,200) -or $d.flux.protocol.flux -ne 'e7b7dc27f91deacad38e78976d1f2b499d76a294' -or
@@ -23,6 +43,35 @@ if($d.flux){
     }
     $gallery=[IO.File]::ReadAllText($dest)
     if(($gallery|ConvertFrom-Json -AsHashtable).Count -ne 10){throw 'Incomplete map gallery'}
+} elseif($d.maps -gt 0) {
+    $listing = & $Connect -Command @'
+cd work/runs/maps-v1/flux
+for i in 0 20 40 60 80 100 120 140 160 180; do
+    if test -s "$i.counts.json" && test -s "gallery$i.json"; then sha256sum "gallery$i.json"; fi
+done
+'@
+    $items = foreach ($line in (($listing -join "`n") -split '\r?\n')) {
+        if(!$line){continue}
+        if($line -cnotmatch '^([a-f0-9]{64})\s+gallery(0|20|40|60|80|100|120|140|160|180)\.json$'){throw 'Invalid map preview'}
+        $hash=$Matches[1]
+        $i=$Matches[2]
+        $dest=Join-Path $Dir "private-map-preview-$i.json"
+        if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash){
+            $tmp="$dest.$PID.tmp"
+            try {
+                & $Connect -Download "work/runs/maps-v1/flux/gallery$i.json" -Destination $tmp
+                if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Map preview digest changed'}
+                [IO.File]::Move($tmp,$dest,$true)
+            } finally {
+                if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+            }
+        }
+        $one=[IO.File]::ReadAllText($dest)
+        $case=$one|ConvertFrom-Json -AsHashtable
+        if(!$case.image -or !$case.label -or !$case.truth -or $case.masks.Count -ne 5 -or $case.maps.Count -ne 2 -or $case.raw.Count -ne 2){throw 'Incomplete preview'}
+        $one
+    }
+    $gallery='['+($items -join ',')+']'
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
 return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($d.done){'done'}else{'running'}))

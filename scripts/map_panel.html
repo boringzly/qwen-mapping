@@ -6,6 +6,9 @@
 #maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
 #maps .mp-grid progress{display:block;width:100%;accent-color:#127969;height:8px}
 #maps summary{cursor:pointer;margin-top:14px}#maps td:first-child{white-space:nowrap}
+#maps .mp-key{display:flex;flex-wrap:wrap;gap:5px 15px;margin:10px 0}
+#maps .mp-key span{display:inline-flex;align-items:center;gap:5px}
+#maps .mp-key i{width:12px;height:12px;border:1px solid #718583;border-radius:3px}
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
@@ -21,9 +24,13 @@
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
 <div class="scroll" id="mpScores"></div>
+<p id="mpGuide" class="small"></p>
+<div class="scroll" id="mpEdits"></div>
 <div id="mpPicker" hidden>
+<p class="small">注意示范复制。前 6 张不同影像生成的地图与同一幅示范标签有 94.85% 至 97.58% 的像素同类，6 次修改均被拒绝。这是与示范的相似度。此处显示原始联合实验，新版推理另加复制检查。</p>
 <label>样例 <select id="mpImage"></select></label>
 <label>生成方式 <select id="mpMethod"><option value="example">给一对训练示范</option><option value="plain">只给影像与色表</option></select></label>
+<div id="mpKey" class="mp-key small"></div>
 <div class="mp-grid" id="mpGallery"></div>
 <p class="small">地图色表包含 10 类和其他地类。忽略区只用于评测时屏蔽。联合结果仅在示范图预测的颜色、区域一致性和 SAM 边界均满足条件时修改千问低置信像素。</p>
 </div>
@@ -82,19 +89,36 @@ grid('Teachers',['模型','阶段','训练步数','七类 mIoU','边界 F1','变
  const v=d.teachers[k];return [names[k],st(v.state),v.total?num(v.step)+' / '+num(v.total):'—',pct(v.seven?.[0]),pct(v.seven?.[1]),pct(v.cd),pct(v.small),num(v.small_miss)]
 }));
 const f=d.flux;
+if(d.guided){
+ const g=d.guided;
+ $('Guide').textContent='同图掩膜引导 · '+g.n+' / 20。用千问对当前影像的预测替换外部示范，生成单类掩膜。改对与改错都相对千问原预测计数。小样仅检查流程。';
+ if(g.rows){
+   const labels={base:'千问原始掩膜',guided:'FLUX 全图修改',restricted:'仅改低置信且颜色明确的像素'};
+   grid('Edits',['同图引导','七类 mIoU','边界 F1','改对像素','改错像素'],Object.entries(labels).map(([k,name])=>{
+     const v=g.rows[k];return [name,...v.seven.map(pct),num(v.corrected),num(v.damaged)]
+   }));
+ }
+}
 $('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案采纳 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'小样只检查流程，部分地类可能没有正例。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
-if(!f)return;
+const cases=JSON.parse($('Cases').textContent);
+if(!cases.length)return;
+if(f){
 const labels={base:'千问原始预测',sam:'千问与 SAM 修边',plain:'只给色表',example:'给一对示范',joint:'千问与两位专家'};
 grid('Scores',['处理方式','七类 mIoU','边界 F1','十类 mIoU','整图十类 mIoU','接近色表的像素'],Object.entries(labels).map(([k,name])=>{
  const v=f.rows[k];return [name,...v.seven.map(pct),pct(v.ten[0]),pct(v.dense),pct(v.coverage)]
 }));
+}else{
+ $('Intro').textContent='已有 '+cases.length+' 组固定样例可查看。未完成整组验证，暂不公布精度。颜色偏离色表的像素仍会计入评测。';
+}
 $('Picker').hidden=false;
-const cases=JSON.parse($('Cases').textContent);
+for(const [label,color] of Object.entries({耕地:'#ffff00',林地:'#006400',水域:'#0000ff',草地:'#80ff00',居民地:'#ff0000',道路:'#ffffff',大棚:'#00ffff',园地:'#ff00ff',裸地:'#a05000',硬化地表:'#808080','其他或忽略区':'#000000'})){
+ const item=document.createElement('span'),key=document.createElement('i');key.style.background=color;item.append(key,label);$('Key').append(item);
+}
 cases.forEach((v,i)=>$('Image').add(new Option(v.prompt,i)));
 function gallery(){
  const v=cases[+$('Image').value],m=$('Method').value;
  $('Gallery').replaceChildren();
- for(const [name,src] of [['原图',v.image],['生成原图',v.raw[m]],['转换后的标签',v.maps[m]],['人工地图标签',v.label],['千问掩膜',v.masks.base],['SAM 修边',v.masks.sam],['联合结果',v.masks.joint],['指令真值',v.truth]]){
+ for(const [name,src] of [['遥感原图',v.image],['FLUX 直接生成',v.raw[m]],['按色表转换',v.maps[m]],['人工地图标签',v.label],['千问原始掩膜',v.masks.base],['SAM 修边',v.masks.sam],['FLUX 指令地类',v.masks[m]],['联合结果 · 使用示范',v.masks.joint],['指令真值',v.truth]]){
   const a=document.createElement('article'),im=new Image();im.src=src;im.alt=name;a.append(name,im);$('Gallery').append(a)
  }
 }

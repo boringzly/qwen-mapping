@@ -190,7 +190,7 @@ def cli():
 def inference(a):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
-        torch.set_num_threads(8 if getattr(a,"experts",None) else 2)
+        torch.set_num_threads(2)
     model, meta = open_checkpoint(a.checkpoint, device, a.model)
     native = meta["tuning"].get("native_fusion", False)
     report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}

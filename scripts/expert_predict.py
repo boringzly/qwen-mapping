@@ -9,6 +9,19 @@ from qwen_rs.landcover import LABELS
 from scripts.map_data import paint, save_png
 
 
+def check_reference(z,sam,code,valid,label,reference_codes):
+    """Veto maps that reproduce the training illustration, even when their colors are valid."""
+    if code.shape!=reference_codes.shape:
+        raise ValueError("Different reference grid")
+    mask,stats=consensus(z,sam,code,valid,label)
+    match=float((code==reference_codes).mean())
+    stats.update(reference_match=match,copy_veto=match>=.80)
+    if stats["copy_veto"]:
+        stats.update(accepted=False,flips=0)
+        mask=z>=0
+    return mask,stats
+
+
 def route(task,prompt,shape,mode):
     if task=="detect":
         return "boxes",None
@@ -47,7 +60,8 @@ def experts(pred,inputs,prompt,folder,mode):
     refid,example=reference()
     raw=FluxMaps().generate(images[0],example)
     code,valid=colors(raw)
-    mask,agreement=consensus(z,masks["edge"],code,valid,label)
+    ref_code,_=colors(np.asarray(example[1]))
+    mask,agreement=check_reference(z,masks["edge"],code,valid,label,ref_code)
     save_png(folder/"map-generated.png",raw)
     save_png(folder/"map-classes.png",code)
     save_png(folder/"map-legend.png",paint(code))
