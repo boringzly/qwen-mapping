@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 25 日 20:17（北京时间）。** [query](QUERY.md) 的 transport、semantic 已核验全部阶段，漏检 1,043、904 对，均未通过。两卡在跑 direct、flow，保留后续 query、scale、transfer 顺序。额外的 544 对固定权重诊断已启动，六个 CPU 分片均已产出首批计数。查 `logs/maps-flow-panel*.log`、`work/runs/maps-v1/flow-panel/worker*.json`、`summary.json` 与容器，勿重复启动。完成后先核对分片、样本数、CPU 与 GPU 最终计数差异，再看各阶段分层效果。此项只定位推理误差。
+
+[SAM 3.1 边界与实际指令覆盖](MAP_WEEKEND.md)已核验，索引和支持掩膜不要重建。FLUX 整图、同图引导 180 条和对齐编码仍在运行。地图专家页新增全量变化漏检与误报分解和 SAM 训练覆盖。Git 仅存 `docs/CHANGE_STRATA.json` 与 `docs/SAM_SUPPORT.json` 两份汇总。服务器脚本版本分别为 `tools/maps-1225-17` 和 `tools/maps-1225-16`，固定权重诊断用 `tools/maps-1225-15`。
+
 **12 月 25 日 19:13（北京时间）。** [query](QUERY.md) 的 semantic、transport 分割均已核验，正在运行变化评测。两份 [训练分支诊断](SCALE.md) 已完成。等待 change 和 legacy 标记后检查 22,248 对全量变化、六项误报、小变化漏检与检测。看板“地图专家”新增地类混淆和问法对照，数据来自 `docs/EMPTY_LAND.json`。两份同预算草地负指令清单已在 `work/runs/maps-v1/grass-pairs` 核验，当前未调度 GPU，勿重复准备或覆盖已排好的协议。原队列、SAM 和 FLUX 实验保持运行。
 
 **12 月 25 日 18:19（北京时间）。** 同图掩膜引导首批 20 条已完成并逐图复算，受限修改的七类均值上升但总错误增加，保留原默认预测。另起 `tools/maps-1225-11` 的 180 条复验，先检查 `logs/maps-guide180-11.log`、`work/runs/maps-v1/guide180/progress.json` 和容器。原 200 条地图生成、9,100 张卫星图编码、SAM 训练区边界和 GPU 任务独立运行。[实验与接续方式](MAP_WEEKEND.md)。

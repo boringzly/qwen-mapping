@@ -1,0 +1,114 @@
+{
+  "n": 22248,
+  "rows": {
+    "semantic": {
+      "any_empty": 2715,
+      "blank": 466,
+      "cd": 0.36030412889818614,
+      "delta": [
+        -0.07950598621556115,
+        -0.10076852396435645,
+        -0.05972852243904733
+      ],
+      "det": 0.5800651061850876,
+      "disjoint": 438,
+      "empty_fp": 12099992,
+      "extensive_empty": 15,
+      "fp": 98817317,
+      "gained": 1,
+      "half": 434,
+      "large_empty": 619,
+      "larger_fp": 67163718,
+      "larger_tp": 104852531,
+      "lost": 30,
+      "lost_blank": 14,
+      "medium_empty": 1732,
+      "reached": 2308,
+      "small": 0.16968005369709696,
+      "small_delta": [
+        -0.1442450228922476,
+        -0.16888630314307443,
+        -0.11899261534647626
+      ],
+      "small_fp": 19553607,
+      "small_miss": 904,
+      "small_tp": 5140604,
+      "tiny_miss": 393,
+      "usable": 0,
+      "weight": "292dbf0c10298b507f37a53dfbad6d7fa2e0be7e6dbf3e1f0e7cfbf2b6e4f300"
+    },
+    "tiles": {
+      "any_empty": 2785,
+      "blank": 434,
+      "cd": 0.36109918876034175,
+      "delta": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "det": 0.583204214440657,
+      "disjoint": 441,
+      "empty_fp": 12089723,
+      "extensive_empty": 16,
+      "fp": 97883073,
+      "gained": 0,
+      "half": 445,
+      "large_empty": 617,
+      "larger_fp": 66502644,
+      "larger_tp": 104759179,
+      "lost": 0,
+      "lost_blank": 0,
+      "medium_empty": 1749,
+      "reached": 2330,
+      "small": 0.17112250392601944,
+      "small_delta": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "small_fp": 19290706,
+      "small_miss": 875,
+      "small_tp": 5139316,
+      "tiny_miss": 382,
+      "usable": 0,
+      "weight": "03fd3a3648db0da880f6b0b1646d3e6ba4cc8537c7f3a7d39bc95abc806985e7"
+    },
+    "transport": {
+      "any_empty": 2351,
+      "blank": 623,
+      "cd": 0.35521741913068655,
+      "delta": [
+        -0.5881769629655198,
+        -0.8822925554987232,
+        -0.2834864155492374
+      ],
+      "det": 0.5799907791609037,
+      "disjoint": 420,
+      "empty_fp": 13016731,
+      "extensive_empty": 41,
+      "fp": 137066873,
+      "gained": 13,
+      "half": 413,
+      "large_empty": 587,
+      "larger_fp": 102321681,
+      "larger_tp": 116972182,
+      "lost": 181,
+      "lost_blank": 98,
+      "medium_empty": 1599,
+      "reached": 2182,
+      "small": 0.15567865928684857,
+      "small_delta": [
+        -1.5443844639170867,
+        -1.7174835802368922,
+        -1.3715473946214836
+      ],
+      "small_fp": 21728461,
+      "small_miss": 1043,
+      "small_tp": 5054998,
+      "tiny_miss": 425,
+      "usable": 0,
+      "weight": "b5356f3158ace1d95f8d454b8754be2de6437f70fb0a5de79241b6dcc50b9780"
+    }
+  },
+  "val": "1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83"
+}

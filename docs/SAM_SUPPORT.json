@@ -1,0 +1,70 @@
+{
+  "classes": {
+    "园地": {
+      "active": 496,
+      "pixels": 288297,
+      "queries": 814
+    },
+    "大棚": {
+      "active": 452,
+      "pixels": 189906,
+      "queries": 842
+    },
+    "居民地": {
+      "active": 464,
+      "pixels": 146838,
+      "queries": 788
+    },
+    "林地": {
+      "active": 512,
+      "pixels": 491053,
+      "queries": 802
+    },
+    "水域": {
+      "active": 389,
+      "pixels": 220122,
+      "queries": 803
+    },
+    "硬化地表": {
+      "active": 485,
+      "pixels": 166250,
+      "queries": 847
+    },
+    "耕地": {
+      "active": 589,
+      "pixels": 530843,
+      "queries": 800
+    },
+    "草地": {
+      "active": 537,
+      "pixels": 421632,
+      "queries": 859
+    },
+    "裸地": {
+      "active": 384,
+      "pixels": 225159,
+      "queries": 796
+    },
+    "道路": {
+      "active": 444,
+      "pixels": 239025,
+      "queries": 841
+    }
+  },
+  "code": {
+    "qwen_rs/map_supervision.py": "d1feb38f64796fd61baf669e6111ac8271c4a5906348d1115db6ca430f9d4b4d",
+    "scripts/sam_support_audit.py": "923b986abaf7c3602cb757a8d164985642ab4579c66eb0579753edfe35363c56"
+  },
+  "support": {
+    "accepted": 8675,
+    "both_pixels": 304632,
+    "distinct_pixels": 2614493,
+    "nonempty": 3552,
+    "pixels": 5175142,
+    "proposed": 21332,
+    "tiles": 4096,
+    "used_tiles": 3239
+  },
+  "teacher": "a71395983151cdeefb21aa4cdfa181f21abc737d33ca15bf69f1af9313c91556",
+  "train": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c"
+}

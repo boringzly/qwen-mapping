@@ -69,6 +69,32 @@ if(Test-Path -LiteralPath $auditFile){
     }
     $d.audit=$audit
 }
+$strataFile=Join-Path $PSScriptRoot '../docs/CHANGE_STRATA.json'
+if($d.audit -and (Test-Path -LiteralPath $strataFile)){
+    $s=[IO.File]::ReadAllText($strataFile)|ConvertFrom-Json -AsHashtable
+    if($s.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
+       $s.n -ne 22248 -or $s.rows.tiles.small_miss -ne 875){throw 'Different change study'}
+    foreach($modelName in 'tiles','semantic','transport'){
+        $r=$s.rows[$modelName]
+        if($r.weight -ne $d.audit.rows[$modelName].weight -or
+           $r.blank+$r.disjoint -ne $r.small_miss -or 875+$r.lost-$r.gained -ne $r.small_miss -or
+           $r.empty_fp+$r.small_fp+$r.larger_fp -ne $r.fp){throw 'Inconsistent change strata'}
+    }
+    $d.strata=$s.rows
+}
+$supportFile=Join-Path $PSScriptRoot '../docs/SAM_SUPPORT.json'
+if($d.confirmed -and (Test-Path -LiteralPath $supportFile)){
+    $a=[IO.File]::ReadAllText($supportFile)|ConvertFrom-Json -AsHashtable
+    $s=$a.support
+    if($a.train -ne $d.train -or $a.teacher -ne 'a71395983151cdeefb21aa4cdfa181f21abc737d33ca15bf69f1af9313c91556' -or
+       $s.tiles -ne 4096 -or $s.nonempty -ne $d.confirmed.nonempty -or $s.pixels -ne $d.confirmed.pixels -or
+       $s.used_tiles -gt $s.nonempty -or $s.distinct_pixels -gt $s.pixels -or $a.classes.Count -ne 10 -or
+       ($a.classes.Values.queries|Measure-Object -Sum).Sum -ne 8192 -or
+       ($a.classes.Values.pixels|Measure-Object -Sum).Sum -ne $s.distinct_pixels+$s.both_pixels){
+        throw 'Unexpected SAM support'
+    }
+    $d.samSupport=$a
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){
