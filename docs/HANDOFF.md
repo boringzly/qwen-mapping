@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 26 日 02:29（北京时间）。** 两卡继续扩量，adapt 和 adapt_query 均已过半。三组千问视觉与 FLUX 编码对照训练已完成 9,104 步，`land-fusion` 约 260 / 500 张验证图，尚无完整成绩。保留所有在途作业。
+
+- **已新增自动复核，勿手工重复启动。** 先查 `logs/maps-arbitration-07.log` 和 `tools/maps-1226-07/scripts/run_arbitration.sh` 进程。此控制器在 `land-fusion/status.json` 完成后运行 `land_detail_audit --fusion`，生成 `work/runs/maps-v1/land-fusion-audit.json` 与本机私有样例。核验前者、各组权重及配对区间后再归档汇总。看板会自动展示三组结果、逐类数据和六种解码器的同图切换。
+- `registered` 约 900 / 1,000 条。已有控制器继续逐条保存，四个分片核验后汇总八组。随后由上述新控制器对比地类投票、由千问判定分歧区、由千问与 SAM 判定分歧区。核对 `registered/summary.json` 和 `arbitration/summary.json` 的任务路由、空间组配对差值、空图误报及同图冲突。[试验及接续](MAP_WEEKEND.md)。
+- [十图生成分区试验](MAP_WEEKEND.md)没有改善边界，保持原预测。已核验[变化共同漏检](SHARED_ERRORS.md)，B 批三组在 707 对中均未达到单对 IoU 10%。`cd-encoding` 约 7,800 / 13,200 对，双时相专家仍在等缓存。各扩量模型或双时相专家完整评测后，按文档用 `tools/maps-1226-08` 的 `scripts.change_recovery` 逐组复算。已有 batch_b 结果无需重跑。
+
 **12 月 26 日 01:31（北京时间）。** [4B 查询六组](QUERY.md)均已完成并复核，结果见[完整对照表](QUERY_RESULTS.md)。全漏最少的新组 direct 为 899 对，原 A 批 tiles 为 875 对。B 批 semantic77、transport77 全漏 971、1,009 对，B 批对照为 944 对。未替换基准。两卡已转入[扩量实验](SCALE.md)，后续迁移队列等待正常。
 
 - 01:30 的 scale 报告显示 adapt 和 adapt_query 分别训练至 540 和 580 / 6,792 步，后续为 expanded 与 uniform。检查 `logs/scale-report.log`、`work/runs/scale-v1/*.state` 和各组 `logging.jsonl`。保留前序报告和两卡锁。过去 127 次每分钟采样均有记录，两卡都有软件温控降频，未见硬件温控降频。

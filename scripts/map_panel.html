@@ -31,6 +31,8 @@
 <p class="small" id="mpVisibilityNote"></p>
 <div class="scroll" id="mpVisibilityTable"></div>
 <p class="small">在原图上汇总 9×9 邻域内的两期 RGB 绝对差，取标注区内的中位数，计算它在本图所有位置的百分位。低为 ≤50%，中为 50% 到 90% 之间，高为 ≥90%。各项统计可重叠。训练两列仅描述样本构成，扩量包含原 A 批。验证标签只用于事后分析。</p>
+<p class="small" id="mpRecoveryCaption"></p>
+<div class="scroll" id="mpRecovery"></div>
 </details>
 <details id="mpAbsent" hidden open><summary>4B 四组查询解码 · 同一批影像换个问法</summary>
 <div class="scroll" id="mpQueryOutcomes"></div>
@@ -62,6 +64,8 @@
 <div class="scroll" id="mpDetailClasses"></div>
 <p class="small" id="mpFusionStage"></p>
 <div class="scroll" id="mpFusionScores"></div>
+<p class="small" id="mpFusionEffect"></p>
+<div class="scroll" id="mpFusionClasses"></div>
 <p class="small" id="mpPairStage"></p>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
@@ -76,6 +80,9 @@
 <p id="mpRegisteredInfo" class="small"></p>
 <div class="scroll" id="mpCoupled"></div>
 <p id="mpCoupledNote" class="small"></p>
+<p id="mpVoteInfo" class="small"></p>
+<div class="scroll" id="mpVoteTable"></div>
+<p id="mpVoteEffect" class="small"></p>
 </details>
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
@@ -85,6 +92,14 @@
 <p class="small" id="mpMapNote"></p>
 <div class="scroll" id="mpMapConfusion"></div>
 </div>
+<details id="mpGeometry" hidden>
+<summary>生成图能否帮忙修边 · 10 张固定样例</summary>
+<p class="small">忽略类别名称，比较所有地图分界线与人工分界线。容差为 2 像素。移动 4 或 16 像素的结果为上、下、左、右四个方向的均值，用于检查空间对应关系。内部错分率统计远离人工边界和图外 8 像素以上的位置。</p>
+<div class="scroll" id="mpDisplacement"></div>
+<p class="small">仅让生成图划分投票区域，类别由监督训练的编码地图提供。对照组包括无分区平滑和旋转 180° 的分区图。下表将 10 类的边界计数合并计算，要求类别也匹配。两表都只看同一批样例，不能替代完整七类评测。</p>
+<div class="scroll" id="mpRegionVote"></div>
+<p class="small" id="mpRegionNote"></p>
+</details>
 <p id="mpGuide" class="small"></p>
 <div class="scroll" id="mpEdits"></div>
 <p id="mpFollow" class="small"></p>
@@ -179,6 +194,14 @@ if(d.visibility){
  const a=val.tiny_high,b=val.mid_high,total=Object.values(val).reduce((n,v)=>n+v.missed,0);
  $('VisibilityNote').textContent='同一批 31 个模型都漏掉的 '+num(total)+' 对中，有 '+num(a.missed+b.missed)+' 对的标注区色差排在全图前 10%。同样是高色差，极小变化共同漏检率为 '+pct(a.missed/a.n)+'，稍大的小变化为 '+pct(b.missed/b.n)+'。色差只能反映外观，成因仍需结合地物和配准检查。';
 }
+if(d.recovery){
+ $('RecoveryCaption').textContent='更换训练样本和种子后 · B 批三组在上述 707 对中仅有一组命中 1 对，重合面积为 1 像素，均未达到 10% IoU。全量小变化的找回和新增全漏均对照 A 批 tiles，两批共用验证集。';
+ grid('Recovery',['模型','707 对中命中','其中 IoU ≥10%','未响应','完全错开','全量小变化全漏','找回','新增全漏','小变化 IoU','变化 IoU'],
+  ['tiles','tiles77','semantic77','transport77'].map(k=>{
+   const r=d.recovery[k],v=r.common.common;
+   return [k==='tiles'?'A 批对照':'B 批 '+k,...[v.hit,v.reached,v.blank,v.disjoint,r.small_miss,r.gained,r.lost].map(num),pct(r.small),pct(r.cd)];
+  }));
+}
 if(d.samSupport){
  const s=d.samSupport.support;
  $('SamAudit').hidden=false;
@@ -256,6 +279,15 @@ if(d.landFusion){
  $('FusionStage').textContent='千问视觉特征与 FLUX.2 图像编码 · '+stage[f.stage]+' '+num(f.n)+' / '+num(f.total)+'。固定两种编码器，比较局部 RGB 加千问视觉、加 FLUX 编码和同时加入两者。仅训练地类解码器，未调用语言模型或扩散生成器。';
  if(f.rows)grid('FusionScores',['附加特征','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],Object.entries({vae:'FLUX.2 编码',qwen:'千问视觉',joint:'两种特征融合'}).map(([k,label])=>[label,...f.rows[k].seven.map(pct),...f.rows[k].ten.map(pct)]));
 }
+if(d.fusionAudit){
+ const a=d.fusionAudit,j=a.rows.joint;
+ const ci=v=>(v[0]>0?'+':'')+v[0].toFixed(2)+' 个百分点（95% 区间 '+v[1].toFixed(2)+' 至 '+v[2].toFixed(2)+'）';
+ $('FusionEffect').textContent='79 个空间组配对。融合相对只加 FLUX 编码的七类 mIoU 变化 '+ci(a.effects['joint − vae'].macro)+'，相对只加千问视觉变化 '+ci(a.effects['joint − qwen'].macro)+'。下表末列按全部 500 张图统计。';
+ grid('FusionClasses',['地类','加 FLUX 编码 IoU','加千问视觉 IoU','融合 IoU','融合边界 F1','融合召回率','融合空标误报像素','融合最常错分到'],a.labels.slice(1).map((c,t)=>{
+   const i=t+1,v=j.counts[c],m=j.matrix[i],k=m.reduce((p,x,r)=>r!==i&&x>m[p]?r:p,0);
+   return [c,pct(a.rows.vae.classes[c][0]),pct(a.rows.qwen.classes[c][0]),...j.classes[c].map(pct),pct(v.tp/(v.tp+v.fn)),num(v.empty_fp),a.labels[k]+' '+pct(m[k]/m.reduce((x,y)=>x+y,0))];
+ }));
+}
 if(d.changeExpert){
  const t=d.changeExpert,stage={encode:'训练影像编码',ready:'已核验编码',train:'同步训练',validation:'整图验证',complete:'验证完成'};
  $('PairStage').textContent='双时相变化专家 · '+stage[t.stage]+'。已编码 '+num(t.encoded)+' / 13,200 对，训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。两组均用 RGB，第二组增加冻结的 FLUX.2 图像编码特征。';
@@ -278,6 +310,19 @@ if(d.registered){
      const v=r.rows[k],e=r.edits[k];return [name,...v.seven.map(pct),pct(v.ten[0]),num(e.corrected),num(e.damaged),num(e.empty_fp),num(e.conflict)]
    }));
    $('CoupledNote').textContent='改对和改错相对千问 CPU 输出。同一像素被两条互斥的地类指令同时选中，计为一次冲突。千问正确路由 '+num(r.routed)+' 条。正式 GPU 对照为七类 '+pct(r.gpu[0])+'，边界 '+pct(r.gpu[1])+'。';
+ }
+}
+if(d.arbitration){
+ const t=d.arbitration;
+ $('VoteInfo').textContent='三张地图意见不同时如何处理 · 使用同一批千问指令和 SAM 掩膜。三种地图分别加入千问视觉、FLUX 编码和两者融合。'+(t.rows?'改对、改错和空标误报均以像素计，前两项相对单个融合专家。':'等待完整验证与复核。');
+ if(t.rows){
+   const names={joint:'融合地图专家',vote:'千问路由后按类别投票',ask:'目标有分歧时用千问',ask_sam:'目标有分歧时用千问与 SAM'};
+   grid('VoteTable',['方案','七类 mIoU','边界 F1','十类 mIoU','改对','改错','空标误报','同图冲突','分歧区错误率'],Object.entries(names).map(([k,title])=>{
+     const r=t.rows[k],e=t.edits[k];
+     return [title,...r.seven.map(pct),pct(r.ten[0]),num(e.corrected),num(e.damaged),num(e.empty_fp),num(e.conflict),e.split?pct(e.split_errors/e.split):'—'];
+   }));
+   const v=t.effects['ask_sam − ask'].macro;
+   $('VoteEffect').textContent='三种地类各一票时采用融合预测。分歧区按当前指令是否选中该像素判定。分歧区用 SAM 修边后，七类 mIoU 相对千问直接判定变化 '+v[0].toFixed(2)+' 个百分点（95% 区间 '+v[1].toFixed(2)+' 至 '+v[2].toFixed(2)+'）。';
  }
 }
 if(d.guided){
@@ -319,14 +364,32 @@ if(d.panels){
  }
  q.onchange=show;show();
 }
+if(d.geometry&&d.edgeVote){
+ $('Geometry').hidden=false;
+ const g=d.geometry.rows,v=d.edgeVote.rows;
+ grid('Displacement',['地图','不分地类的边界 F1','平移 4 像素','平移 16 像素','边界精确率','边界召回率','内部错分率','近色表像素错分率'],
+  Object.entries({plain:'只给色表',example:'加一对示范',rgb:'局部 RGB',rgb_vae:'编码地图'}).map(([k,label])=>{
+   const r=g[k],a=r.displacement,b=a[0],avg=i=>pct(a.slice(i,i+4).reduce((x,y)=>x+y.boundary_f1,0)/4);
+   return [label,pct(b.boundary_f1),avg(1),avg(5),pct(b.boundary_precision),pct(b.boundary_recall),pct(r.interior_wrong/r.interior),r.close?pct(r.close_wrong/r.close):'—'];
+  }));
+ grid('RegionVote',['编码地图后处理','边界 F1','改对像素','改错像素','净减少错误','改善 / 退步（张）'],
+  Object.entries({base:'无处理',smooth:'普通平滑',rotated:'旋转分区',plain:'仅色表分区',example:'带示范分区'}).map(([k,label])=>{
+   const r=v[k];return [label,(100*r.boundary_f1).toFixed(3)+'%',num(r.fixed),num(r.hurt),num(r.fixed-r.hurt),r.better+' / '+r.worse];
+  }));
+ $('RegionNote').textContent='仅色表分区净减少 '+num(v.plain.fixed-v.plain.hurt)+' 个错误像素，占有效像素的 '+(100*(v.plain.fixed-v.plain.hurt)/v.plain.valid).toFixed(3)+'%。边界 F1 未超过原编码地图，当前保留原模型。';
+}
 if(!cases.length)return;
 if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt)){
  $('AlignedPicker').hidden=false;
- $('DecoderLabel').hidden=!d.detailGallery;
+ if(d.fusionGallery){
+  for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
+ }
+ $('DecoderLabel').hidden=!d.detailGallery&&!d.fusionGallery;
+ if(!d.detailGallery)for(const k of ['context','boundary'])$('Decoder').querySelector('option[value="'+k+'"]').remove();
  cases.forEach((c,i)=>$('AlignedImage').add(new Option(c.prompt,i)));
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
-  const k=$('Decoder').value,view=d.detailGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
+  const k=$('Decoder').value,view=d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
   const compare=view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('AlignedGallery').replaceChildren();
   for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){

@@ -59,6 +59,21 @@ tiles 全漏的 875 对里，707 对所有模型都没命中，占 80.8%。其�
 
 原始汇总见 [CHANGE_VISIBILITY.json](CHANGE_VISIBILITY.json)。复核了 48 对训练或验证图的逐像素窗口值和分组，重算方式为 81 个偏移量直接相加。使用 [change_visibility.py](../scripts/change_visibility.py) 在离线容器内执行 `python -m scripts.change_visibility`，输出在 `runs/maps-v1/change-visibility`。固定 query 最终报告摘要，训练集与验证集按组和图对隔离，先单独保存训练集构成，再汇总 31 组既有预测。新结果只包含各组数量和来源摘要。
 
+### 12 月 26 日 02:21 · B 批新模型找回了多少共同漏检
+
+冻结上述 31 个 A 批模型共同漏掉的 707 对，检查未参与分组的 B 批对照和两组查询模型。在这 707 对中，只有 transport77 与一对标注重合了一个像素，并集为 6,848 个像素。三组都没有一对达到 10% IoU，另 706 对仍然全部漏检。原先 293 对全部未响应和 286 对色差前 10% 的图对均无新增命中。这两类图对有交集。
+
+| 模型 | 707 对中命中 | 未响应 | 完全错开 | 3,964 对中全漏 | 比 tiles 找回 | 其中 IoU ≥10% | 比 tiles 新增全漏 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A 批 tiles | 0 | 369 | 338 | 875 | 0 | 0 | 0 |
+| B 批 tiles77 | 0 | 387 | 320 | 944 | 14 | 1 | 83 |
+| B 批 semantic77 | 0 | 397 | 310 | 971 | 4 | 1 | 100 |
+| B 批 transport77 | 1 | 424 | 282 | 1,009 | 13 | 2 | 147 |
+
+末三列均以 A 批 tiles 为参照，区别于[查询解码实验](QUERY.md)内相对 B 批 tiles77 的结构对照。更换训练样本和种子没有解决多数共同漏检。三组延续了相同父模型和推理尺度，验证集重复使用，不能由此判断标注质量或给出泛化上限。
+
+用独立的按图对编号取交集方式核验共同漏检、命中和新增全漏。见[完整汇总](CHANGE_RECOVERY_B.json)。[复算程序](../scripts/change_recovery.py)同时核验 22,248 对全库指标、六项误报和检测回归。只在各组训练及三阶段验证均完成后，运行 `bash tools/maps-1226-08/scripts/flux_container.sh env OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 python -m scripts.change_recovery adapt`。可将参数替换为 adapt_query、expanded、uniform 或 experts。experts 需要两组双时相专家冻结和四份验证分片全部完成，只核验变化任务。重用相同的固定分组、掩膜阈值与配对重采样。结果留在 `work/runs/maps-v1/change-recovery`，已完成 batch_b 无需重跑。
+
 ## 复现
 
 使用 [scripts/shared_errors.py](../scripts/shared_errors.py)，在服务器项目根目录用已有镜像执行以下命令。

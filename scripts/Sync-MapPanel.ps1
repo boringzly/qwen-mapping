@@ -215,6 +215,82 @@ if($registered){
         $d.registered=$result
     }
 }
+$vote=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s arbitration/plan.json; then
+    sha256sum arbitration/plan.json
+    if test -s land-fusion-audit.json; then
+        sha256sum land-fusion-audit.json private-land-fusion.json
+        base64 -w0 land-fusion-audit.json
+        printf '\n'
+        if test -s arbitration/summary.json; then
+            sha256sum registered/summary.json
+            base64 -w0 arbitration/summary.json
+            printf '\n'
+        fi
+    fi
+fi
+'@) -join "`n"
+if($vote){
+    $lines=@($vote -split '\r?\n' | Where-Object { $_ })
+    $trial='3f23d6ede87374c8062bd08c0120363a68966b05ff7f44828c000c7a33ed379a'
+    if($lines[0] -ne "$trial  arbitration/plan.json" -or $lines.Count -notin @(1,4,6)){
+        throw 'Unverified three-map comparison'
+    }
+    $d.arbitration=@{plan=$trial}
+    if($lines.Count -ge 4 -and $d.landFusion.stage -eq 'complete' -and $d.alignedGallery){
+        $a=ConvertFrom-MapPanelPayload $lines[3]
+        if($a.scores -ne $d.landFusion.scores -or $a.reference -ne $d.aligned.scores -or
+           $a.weights -ne $scores.weights -or $a.val -ne $d.aligned.val -or $a.train -ne $d.train -or
+           $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or $a.effects.Count -ne 10 -or
+           !$a.effects['joint − vae'] -or !$a.effects['joint − qwen'] -or $a.rows.Count -ne 4 -or
+           $a.labels.Count -ne 11 -or $lines[1] -cnotmatch '^([a-f0-9]{64})  land-fusion-audit\.json$'){
+            throw 'Invalid three-map audit'
+        }
+        if($lines[2] -cnotmatch '^([a-f0-9]{64})  private-land-fusion\.json$'){throw 'Missing three-map gallery'}
+        $hash=$Matches[1]
+        $dest=Join-Path $Dir 'private-land-fusion.json'
+        if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash){
+            $tmp="$dest.$PID.tmp"
+            try {
+                & $Connect -Download work/runs/maps-v1/private-land-fusion.json -Destination $tmp
+                if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Three-map gallery changed'}
+                [IO.File]::Move($tmp,$dest,$true)
+            } finally {
+                if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+            }
+        }
+        $pack=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+        if($pack.scores -ne $a.scores -or $pack.gallery -ne $d.flux.gallery -or $pack['items'].Count -ne 10){
+            throw 'Unmatched three-map gallery'
+        }
+        foreach($i in 0..9){
+            $item=$pack['items'][$i]
+            if($item.prompt -ne $d.alignedGallery[$i].prompt){throw 'Changed three-map instruction'}
+            foreach($name in 'vae','qwen','joint'){
+                $arm=$item.arms[$name]
+                if(!$arm.map -or !$arm.mask -or !$arm.errors){throw 'Missing three-map example'}
+            }
+        }
+        $d.fusionAudit=$a
+        $d.fusionGallery=$pack['items']
+        if($lines.Count -eq 6 -and $d.registered.rows){
+            $t=ConvertFrom-MapPanelPayload $lines[5]
+            if($t.plan -ne $trial -or $t.val -ne $a.val -or $t.fusion -ne $a.scores -or
+               $lines[1] -ne "$($t.audit)  land-fusion-audit.json" -or $lines[4] -ne "$($t.registered)  registered/summary.json" -or
+               $t.routed -ne $d.registered.routed -or $t.n -ne 1000 -or $t.unique -ne 500 -or $t.groups -ne 79 -or
+               $t.rows.Count -ne 8 -or $t.edits.Count -ne 8 -or $t.effects.Count -ne 9 -or !$t.effects['ask_sam − ask']){
+                throw 'Unverified expert arbitration'
+            }
+            foreach($k in 'base','sam','qwen','vae','joint','vote','ask','ask_sam'){
+                $e=$t.edits[$k]
+                if($e.better+$e.worse+$e.equal -ne 1000 -or $e.split -ne $t.edits.joint.split -or
+                   $e.split_errors -gt $e.split -or $t.rows[$k].classes.Count -ne 10){throw 'Incomplete expert edits'}
+            }
+            $d.arbitration=$t
+        }
+    }
+}
 $auditFile=Join-Path $PSScriptRoot '../docs/EMPTY_LAND.json'
 if(Test-Path -LiteralPath $auditFile){
     $audit=[IO.File]::ReadAllText($auditFile)|ConvertFrom-Json -AsHashtable
@@ -357,6 +433,43 @@ if($d.strata -and (Test-Path -LiteralPath $visibilityPath)){
         throw 'Changed small-change diagnostic'
     }
     $d.visibility=$v
+    $recoverPath=Join-Path $PSScriptRoot '../docs/CHANGE_RECOVERY_B.json'
+    if(Test-Path -LiteralPath $recoverPath){
+        $json=[IO.File]::ReadAllText($recoverPath).Replace("`r`n","`n")
+        $sha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($json)))
+        $report=$json|ConvertFrom-Json -AsHashtable
+        if($sha -ne '7ce1846d5a3740c43bf1a5aab75a3576222323730772aa6457b12b62284de33c' -or
+           $report.contrast -ne $digest -or $report.val -ne $v.config.val -or $report.reference -ne $v.config.reference -or
+           $report.job -ne 'batch_b' -or $report.n -ne 22248 -or $report.rows.tiles.weight -ne $d.strata.tiles.weight){
+            throw 'Different recovery study'
+        }
+        foreach($name in 'tiles','tiles77','semantic77','transport77'){
+            $check=$report.rows[$name]
+            $hard=$check.common.common
+            if($check.small_miss -ne (875+$check.lost-$check.gained) -or $hard.n -ne 707 -or
+               ($hard.hit+$hard.blank+$hard.disjoint) -ne $hard.n -or $hard.reached -gt $hard.hit){
+                throw 'Invalid recovery counts'
+            }
+        }
+        $d.recovery=$report.rows
+    }
+}
+$geometryFile=Join-Path $PSScriptRoot '../docs/MAP_GEOMETRY.json'
+$edgeFile=Join-Path $PSScriptRoot '../docs/MAP_EDGE_VOTE.json'
+if($d.alignedAudit -and $d.flux.gallery -and (Test-Path -LiteralPath $geometryFile) -and (Test-Path -LiteralPath $edgeFile)){
+    $before=[IO.File]::ReadAllText($geometryFile).Replace("`r`n","`n")
+    $after=[IO.File]::ReadAllText($edgeFile).Replace("`r`n","`n")
+    $gsha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($before)))
+    $esha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($after)))
+    $geo=$before|ConvertFrom-Json -AsHashtable
+    $edge=$after|ConvertFrom-Json -AsHashtable
+    if($gsha -ne '395d992309273d608efd9f64b5751adba543ce40f6d6d4bb11f13d231fd128dc' -or
+       $esha -ne '84e88366511633f6de50543574950d81f836ad554c2b6b707953d37fdb51c345' -or
+       $edge.diagnostic -ne $gsha -or $geo.gallery -ne $d.flux.gallery -or $geo.aligned -ne $d.aligned.scores -or
+       $geo.val -ne $d.aligned.val -or $edge.val -ne $geo.val -or $geo.n -ne 10 -or $edge.n -ne 10 -or
+       $edge.rows.base.wrong -ne $geo.rows.rgb_vae.wrong){throw 'Mismatched map geometry diagnostic'}
+    $d.geometry=$geo
+    $d.edgeVote=$edge
 }
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
