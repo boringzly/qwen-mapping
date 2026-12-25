@@ -1,5 +1,7 @@
 # Qwen 遥感指令解译
 
+[周末 · 千问、SAM 3.1、FLUX.2 地图标签与专业模型](docs/MAP_WEEKEND.md) · [地图专家看板](http://127.0.0.1:17869/#maps) · [六组联合解码实测](docs/CASCADE_RESULTS.md)
+
 [12 月 25 日 · 4B 与 SAM 3.1 同图对照](docs/SAM31.md) · [本机实时看板](http://127.0.0.1:17869/#sam) · [联合解码](docs/CASCADE.md) · [掩膜查询](docs/QUERY.md) · [扩量实验](docs/SCALE.md) · [训练交接](docs/HANDOFF.md)
 
 千问联合模型继续使用单份权重。看板按验证阶段更新七类分割、边界 F1、小变化找回质量和空标注响应。固定子集上的 SAM 3.1 辅助推理单独比较，默认推理保持不变。

@@ -1,0 +1,104 @@
+<section id="maps" data-progress="__MAP_STATUS__" class="box">
+<style>
+#maps .mp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin:14px 0}
+#maps .mp-grid article{background:#f1f6f6;color:#17393d;padding:14px;border-radius:10px;font-size:13px}
+#maps .mp-grid strong{display:block;font-size:21px;font-weight:650;color:#005851;margin:4px 0}
+#maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
+#maps .mp-grid progress{display:block;width:100%;accent-color:#127969;height:8px}
+#maps summary{cursor:pointer;margin-top:14px}#maps td:first-child{white-space:nowrap}
+</style>
+<div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
+<p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<div class="mp-grid" id="mpSteps"></div>
+<div class="flex"><b>4B 单模型 · 联合训练</b>
+<label>查看 <select id="mpView"><option value="main">完整验证</option><option value="queue">训练队列</option><option value="fp">小变化与六项误报</option><option value="compare">与同结构基准配对</option></select></label></div>
+<div class="scroll" id="mpResults"></div>
+<p class="small" id="mpNote"></p>
+<details open><summary>专业模型 · 固定任务对照</summary>
+<div class="scroll" id="mpTeachers"></div>
+<p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
+</details>
+<details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
+<p id="mpIntro" class="small"></p>
+<div class="scroll" id="mpScores"></div>
+<div id="mpPicker" hidden>
+<label>样例 <select id="mpImage"></select></label>
+<label>生成方式 <select id="mpMethod"><option value="example">给一对训练示范</option><option value="plain">只给影像与色表</option></select></label>
+<div class="mp-grid" id="mpGallery"></div>
+<p class="small">地图色表包含 10 类和其他地类。忽略区只用于评测时屏蔽。联合结果仅在示范图预测的颜色、区域一致性和 SAM 边界均满足条件时修改千问低置信像素。</p>
+</div>
+</details>
+<script type="application/json" id="mpData">__MAP_DATA__</script>
+<script type="application/json" id="mpCases">__MAP_EXAMPLES__</script>
+<script>
+(()=>{
+const $=s=>document.getElementById('mp'+s), d=JSON.parse($('Data').textContent);
+const names={tiles:'历史千问 4B',adapt:'常规解码基准',adapt_query:'查询解码基准',land:'分割专家',change:'变化专家',sam:'SAM 边界',both:'双专家',all:'双专家与 SAM'};
+const status={queued:'排队',waiting:'等待前序',running:'运行中',train:'训练',segment:'分割验证',change:'变化验证',legacy:'检测验证',complete:'完成',deferred:'后移',cutoff:'到期',validate:'验证',export:'生成训练软标签',incomplete:'中断',paused:'暂停',blocked:'阻塞'};
+const st=k=>status[k]||k,pct=x=>x==null?'—':(100*x).toFixed(2)+'%',num=x=>x==null?'—':x.toLocaleString('zh-CN');
+function title(k){let a=d.settings[k];return !a?names[k]||k:(k.startsWith('q_')?'查询':'常规')+' · '+(names[a[1]]||'原始监督')+(a[2]?' ×'+a[2]:'')+(a[3]==='5e-6'?' · 视觉加速':'')}
+function grid(where,head,rows){
+ const t=document.createElement('table');
+ for(const [i,line] of [head,...rows].entries()){
+   const tr=(i?t.tBodies[0]||t.createTBody():t.createTHead()).insertRow();
+   for(const v of line){const cell=document.createElement(i?'td':'th');cell.textContent=v??'—';tr.append(cell)}
+ }
+ $(where).replaceChildren(t)
+}
+function step(name,n,total,caption){
+ const a=document.createElement('article'),s=document.createElement('strong'),bar=document.createElement('progress');
+ s.textContent=num(n)+' / '+num(total);bar.max=total;bar.value=n;a.append(name,s,bar,document.createElement('br'),caption);$('Steps').append(a);
+}
+$('Stamp').textContent=d.updated+' · 北京时间';
+step('SAM 3.1 训练边界',d.evidence,4096,d.confirmed?'有边界证据 '+num(d.confirmed.nonempty)+' 张':'仅采纳与人工标签吻合的边缘');
+step('FLUX.2 生成标签',d.maps,200,'先核验 20 条，再汇总 200 条');
+const order=d.queue[0].flatMap((k,i)=>[k,d.queue[1][i]]);
+step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
+function draw(){
+ let mode=$('View').value,rows=[],head,note;
+ const visible=['tiles','adapt','adapt_query',...order].filter(k=>d.joint[k]?.seven);
+ if(mode==='queue'){
+   head=['卡','顺序','实验','名称','状态','训练步数'];
+   rows=order.map((k,i)=>[i%2,1+Math.floor(i/2),title(k),k,st(d.joint[k].state),num(d.joint[k].step)+' / '+num(d.joint[k].total)]);
+   note='两卡独立接续。常规和查询分别与相同结构、相同训练清单的基准比较。周一 08:00 后不再启动新组。';
+ }else if(mode==='fp'){
+   head=['实验','全漏','找回','找回且 IoU ≥10%','丢失','空图有响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','总 FP'];
+   rows=visible.filter(k=>d.joint[k].cd!=null).map(k=>[title(k),...['small_miss','gained','usable','lost','any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(f=>num(d.joint[k][f]))]);
+   note='找回和丢失相对历史千问。FP 以像素计。全漏低于 875 对，且六项误报都不增加，才满足漏检约束。';
+ }else if(mode==='compare'){
+   head=['实验','对照','七类 mIoU 差值','边界 F1 差值'];
+   const fmt=v=>v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']';
+   for(const [k,v] of Object.entries(d.focus)){let [b,a]=k.split(' − ');if(a==='adapt'||a==='adapt_query')rows.push([title(b),title(a),fmt(v.macro),fmt(v.edge)])}
+   note='单位为百分点，方括号为 79 个空间组配对重采样的 95% 区间。完成分割验证后显示。';
+ }else{
+   head=['实验','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','全漏 / 3,964','检测 F1@50'];
+   rows=visible.map(k=>{const v=d.joint[k];return [title(k),...v.seven.map(pct),pct(v.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(v.det)]});
+   note='卫星 1,000 条指令，变化 22,248 对。历史千问使用较小训练清单。未核验的阶段留空。';
+ }
+ grid('Results',head,rows);$('Note').textContent=note;
+}
+$('View').onchange=draw;draw();
+grid('Teachers',['模型','阶段','训练步数','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','小变化全漏'],['land','change'].map(k=>{
+ const v=d.teachers[k];return [names[k],st(v.state),v.total?num(v.step)+' / '+num(v.total):'—',pct(v.seven?.[0]),pct(v.seven?.[1]),pct(v.cd),pct(v.small),num(v.small_miss)]
+}));
+const f=d.flux;
+$('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案采纳 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'小样只检查流程，部分地类可能没有正例。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
+if(!f)return;
+const labels={base:'千问原始预测',sam:'千问与 SAM 修边',plain:'只给色表',example:'给一对示范',joint:'千问与两位专家'};
+grid('Scores',['处理方式','七类 mIoU','边界 F1','十类 mIoU','整图十类 mIoU','接近色表的像素'],Object.entries(labels).map(([k,name])=>{
+ const v=f.rows[k];return [name,...v.seven.map(pct),pct(v.ten[0]),pct(v.dense),pct(v.coverage)]
+}));
+$('Picker').hidden=false;
+const cases=JSON.parse($('Cases').textContent);
+cases.forEach((v,i)=>$('Image').add(new Option(v.prompt,i)));
+function gallery(){
+ const v=cases[+$('Image').value],m=$('Method').value;
+ $('Gallery').replaceChildren();
+ for(const [name,src] of [['原图',v.image],['生成原图',v.raw[m]],['转换后的标签',v.maps[m]],['人工地图标签',v.label],['千问掩膜',v.masks.base],['SAM 修边',v.masks.sam],['联合结果',v.masks.joint],['指令真值',v.truth]]){
+  const a=document.createElement('article'),im=new Image();im.src=src;im.alt=name;a.append(name,im);$('Gallery').append(a)
+ }
+}
+$('Image').onchange=$('Method').onchange=gallery;gallery();
+})();
+</script>
+</section>

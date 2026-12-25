@@ -147,6 +147,9 @@ class SpatialTrainer(Trainer):
         weights = (positive, self.settings["box_iou_weight"], self.settings["center_pos_weight"],
                    self.settings.get("presence_weight", 0.), focus)
         route, spatial = Interpreter.losses(pred, inputs["target"], inputs["size"], *weights)
+        if model.training and ("sam_agree" in inputs or "expert_prob" in inputs):
+            from .map_supervision import teacher_loss
+            spatial=spatial+self.settings["map_supervision"]["weight"]*teacher_loss(pred,inputs)
         if inputs["task"] == "change" and self.settings.get("hard_background", 0.):
             spatial = spatial + self.settings["hard_background"]*hard_background(pred["output"], inputs["target"])
         logits = pred["route"]
@@ -244,7 +247,7 @@ class SpatialTrainer(Trainer):
                      "contour_refine", "temporal_align", "spectral", "mask_refine", *JOINT):
             meta["tuning"].setdefault(name, False)
         meta.setdefault("nir_mode", "rgb")
-        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight"):
+        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision"):
             if self.settings.get(k) != meta.get(k):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
@@ -310,6 +313,13 @@ def train(a):
         data_seed=a.seed, disable_tqdm=True, prediction_loss_only=True, optim="adamw_torch",
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
+    if getattr(a,"map_teacher",None):
+        from .map_supervision import MapSupervision, digest
+        if getattr(a,"zoom_land",False) or getattr(a,"zoom_change",False):
+            raise ValueError("Use aligned unzoomed grids for map supervision")
+        train_set.map_teacher=MapSupervision(a.map_source,a.map_teacher,
+                                     digest(Path(a.data)/"instructions_train.jsonl"),a.map_weight)
+        settings["map_supervision"]=train_set.map_teacher.meta
     settings["nir_mode"] = a.nir_mode
     settings.update({k: getattr(a, k, 0.) for k in EXTRA_LOSSES})
     settings.update({k: getattr(a, k) for k in MASK_WEIGHTS + MASK_FLAGS if getattr(a, k, False)})

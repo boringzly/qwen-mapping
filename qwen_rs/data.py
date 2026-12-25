@@ -263,6 +263,8 @@ class Instructions(Dataset):
             if other["size"] != row["size"]:
                 raise ValueError("Paired queries disagree on image size")
             sample.update(paired_prompt=texts[0], paired_target=read_target(self.root, other, mode, size))
+        if getattr(self,"map_teacher",None) is not None:
+            self.map_teacher.attach(sample,[self.items[j][0] for j in indices])
         return sample
 
 

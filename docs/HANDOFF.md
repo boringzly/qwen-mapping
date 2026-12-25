@@ -4,6 +4,15 @@
 
 ## 当前实验
 
+**12 月 25 日 17:31（北京时间）。** 首先查看[周末专家实验](MAP_WEEKEND.md)、[联合解码六组结果](CASCADE_RESULTS.md)、[SAM 3.1 对照](SAM31.md)和[本机地图专家看板](http://127.0.0.1:17869/#maps)。目标为七类 mIoU 和变化前景 IoU 分别达到 80%。用户明确 FLUX 的用途是影像到地图标签。主线保持千问 4B 一份联合增量，外接专家单独记录，任何一项都不应用验证标注学习。
+
+- cascade 六组及验证已完成。query 的两组已启动。随后接 scale 四组，各卡再接 transfer 的专业模型与 4B 训练。工作目录在服务器项目根目录，状态以实时日志为准。周末后备组入口为 `bash tools/maps-1225-06/scripts/run_transfer.sh 0` 和 `1`，两者均已在等待，不能重复启动。第一组使用 RGB 512 像素训练分割专业模型，另一组训练变化专业模型。已启动的主任务不重启。
+- 已排好 query 前两组的训练子集诊断，等待对应的 train.done。查看 `logs/scale-probe-{semantic,transport}.log`。只用来看分支输出对训练样本的影响。
+- FLUX 下载日志为 `logs/flux-download-01.log`，控制器日志为 `logs/maps-flux-controller.log`。校验完成后自动开始 200 条同图实验。外接专家命令见周末文档。SAM 已完成同图验证，另有 4,096 张训练切片的边界生成任务。任务和真实样例仅在本地与训练服务器。
+- 使用一份 PowerShell 7 同步进程，命令为 `& .\scripts\Sync-Dashboard.ps1 -ThroughMaps -Watch`。替代上轮的 ThroughScale。只在旧进程已退出时恢复。本机连接脚本增加非交互 SSH 的 `-n`，避免后台同步进程等待标准输入。本机 Codex 每小时检查一次，周一上午 8 点后汇总。服务器排队不需要本机保持 SSH 连接。
+
+## 12 月 25 日下午的 SAM 准备
+
 **12 月 25 日 16:42（北京时间）。** 已从用户指定的镜像取得 [SAM 3.1](SAM31.md)，权重和许可证在项目下的 `models/sam3.1`。已校验文件与 1,166 项图像分支权重，用户无需再拷贝。六个 CPU 分片和汇总进程已启动，使用 `tools/sam31-1225-02`，不抢占训练卡。先查 `logs/sam31-part*.log`、`logs/sam31-publish.log` 与 `work/runs/sam31-v1/summary.json`。只在核验完毕后汇报子集指标。看板同步仍使用原进程。GPU 两组复验已完成分割，变化验证进行中。
 
 ## 12 月 25 日先验生成

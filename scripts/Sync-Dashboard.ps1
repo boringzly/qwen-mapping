@@ -3,8 +3,9 @@
 param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend,
       [switch]$ThroughRefine, [switch]$ThroughCoverage, [switch]$ThroughZoom, [switch]$ThroughAtlas,
       [switch]$ThroughDetail, [switch]$ThroughRescue, [switch]$ThroughBalance, [switch]$ThroughCascade,
-      [switch]$ThroughQuery, [switch]$ThroughScale)
+      [switch]$ThroughQuery, [switch]$ThroughScale, [switch]$ThroughMaps)
 $ErrorActionPreference = 'Stop'
+if ($ThroughMaps) {$ThroughScale=$true}
 if ($ThroughScale) {$ThroughQuery=$true}
 if ($ThroughQuery) {$ThroughCascade=$true}
 if ($ThroughCascade) {$ThroughBalance=$true}
@@ -312,6 +313,14 @@ do {
                     [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
                 }
             } catch {Write-Warning 'SAM panel unavailable. Updating the other studies.'}
+        }
+        if ($ThroughMaps) {
+            $maps = & (Join-Path $PSScriptRoot 'Sync-MapPanel.ps1') -Connect $connect -Dir $dir
+            $slot = if($page.Contains('<section id="sam"')) {'<section id="sam"'} else {'<section id="scale"'}
+            $page = $page.Replace($slot,($maps + $slot))
+            $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#maps">地图专家</a><a style="color:#a0ead7" href="#compare">')
+            [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
+            $scaleReady = $scaleReady -and $page.Contains('id="maps" data-progress="done"')
         }
         [IO.File]::Move($temp, $target, $true)
         if ((-not $ThroughScale -or $scaleReady) -and (-not $ThroughQuery -or $queryReady) -and (-not $ThroughCascade -or $cascadeReady) -and (-not $ThroughBalance -or $balanceReady) -and (-not $ThroughRescue -or $rescueReady) -and (-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and

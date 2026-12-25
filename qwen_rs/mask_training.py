@@ -87,7 +87,7 @@ def augment(sample, settings):
         sample = zoom(sample,key,zoom_land)
     out = sample.copy()
     if land:
-        for k in ("images","native","target","paired_target","land_target","nir"):
+        for k in ("images","native","target","paired_target","land_target","nir","sam_agree","expert_prob"):
             if k in sample:
                 out[k] = transform(sample[k],key[0])
         if key[0] % 2:

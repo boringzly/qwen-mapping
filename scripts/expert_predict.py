@@ -1,0 +1,60 @@
+"""Explicit external expert mode. Preserve the original 4B output and log all routing decisions."""
+import numpy as np
+from PIL import Image
+import torch
+from torch.nn import functional as F
+
+from qwen_rs.experts import consensus, land_query
+from qwen_rs.landcover import LABELS
+from scripts.map_data import paint, save_png
+
+
+def route(task,prompt,shape,mode):
+    if task=="detect":
+        return "boxes",None
+    if task=="change":
+        return "change_review",None
+    text=prompt.replace("水体","水域").replace("农田","耕地").replace("温室","大棚")
+    try:
+        label=land_query(text)
+    except ValueError:
+        return "unsupported",None
+    if mode=="sam" or shape!=(512,512):
+        return "border_review",label
+    return "joint",label
+
+
+@torch.inference_mode()
+def experts(pred,inputs,prompt,folder,mode):
+    if pred["task"]=="detect":
+        return dict(route="boxes",selected="boxes")
+    from scripts.sam31 import Sam31,WEIGHT
+    images=[v.permute(1,2,0).contiguous().cpu().numpy() for v in inputs["native"]]
+    shape=images[0].shape[:2]
+    selected,label=route(pred["task"],prompt,shape,mode)
+    info=dict(route=selected,selected="mask.png")
+    if selected=="unsupported":
+        return info
+    z=F.interpolate(pred["output"].float(),shape,mode="bilinear",align_corners=False)[0,0].cpu().numpy()
+    term=LABELS[label] if label else prompt
+    masks,stats=Sam31().infer(z,images,term)
+    save_png(folder/"mask-sam.png",masks["edge"].astype(np.uint8)*255)
+    info.update(sam=WEIGHT,sam_mask="mask-sam.png",sam_stats=stats)
+    # The change pilot did not support promoting SAM corrections into the default output.
+    if selected!="joint":
+        return info
+    from scripts.map_flux import FluxMaps, REVISION, reference, colors
+    refid,example=reference()
+    raw=FluxMaps().generate(images[0],example)
+    code,valid=colors(raw)
+    mask,agreement=consensus(z,masks["edge"],code,valid,label)
+    save_png(folder/"map-generated.png",raw)
+    save_png(folder/"map-classes.png",code)
+    save_png(folder/"map-legend.png",paint(code))
+    save_png(folder/"map-color-valid.png",valid.astype(np.uint8)*255)
+    save_png(folder/"mask-joint.png",mask.astype(np.uint8)*255)
+    info.update(flux=REVISION,reference=refid,query=term,classes=list(LABELS),agreement=agreement,
+                class_ids="map-classes.png",palette_coverage=float(valid.mean()),joint_mask="mask-joint.png")
+    if agreement["flips"]:
+        info["selected"]="mask-joint.png"
+    return info

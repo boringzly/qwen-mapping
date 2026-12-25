@@ -31,6 +31,13 @@ __SAM_PENDING__
  const latest=!!d.protocol.sam31;
  $('Title').textContent='4B 与 SAM '+(latest?'3.1':'2.1')+' · 同图对照';
  $('Concept').hidden=$('Rules').hidden=!latest;
+ if(latest){
+   const {segment,change}=d.stats;
+   $('Concept').textContent='3.1 在 '+segment.proposed+' 个分割候选中采用了 '+segment.accepted+
+     ' 个框提示结果。单独用地类名称时，200 条指令中有 '+segment.concept_nonempty+
+     ' 条产生掩膜。384 对变化影像中有 '+change.concept_nonempty+
+     ' 对提取到建筑轮廓差异。建筑差异只覆盖部分变化，融合时用它补充千问的弱响应。';
+ }
  const names={edge:'仅修边',object:'替换候选区域',recover:'修边与弱变化复核'};
  const labels={base:'原千问'};
  for(const [k,name] of Object.entries(names))labels[k]=(latest?'3.1 · ':'2.1 · ')+name;
@@ -57,7 +64,7 @@ __SAM_PENDING__
    }else if(mode==='change'){
      names=['全漏','找回','其中 IoU ≥10%','丢失','IoU ≥50%','空图响应','空图 ≥1%','空图 FP','小变化 FP'];
      values=r=>[r.miss,r.recovered,r.recovered10,r.lost,r.small50,r.empty,r.empty_large,num(r.empty_fp),num(r.small_fp)];
-     note='全漏指与标注没有任何重合。FP 为超出标注的像素。样本中没有较大变化，不能据此判断全库误报。';
+     note='全漏指与标注没有任何重合。找回和丢失均相对原千问。FP 为标注外像素数。空图响应对数相同，误报面积仍可能增加。样本中没有较大变化，不能据此判断全库误报。';
    }else if(mode==='main'){
      names=['七类 mIoU','边界 F1','十类 mIoU','小变化 IoU','全漏 / 224','IoU ≥10%','空图响应 / 160'];
      values=r=>[pct(r.macro),pct(r.edge),pct(r.ten),pct(r.small),r.miss,r.small10,r.empty];

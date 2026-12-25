@@ -64,6 +64,9 @@ def cli():
     t.add_argument("--parcel-positive", type=float, default=0., help="Override foreground weight for parcel lines")
     t.add_argument("--land-d4", action="store_true", help="Synchronized flips and quarter turns for broad land-cover queries")
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
+    t.add_argument("--map-teacher", choices=("land","change","sam","both","all"), help="Verified training-only spatial guidance")
+    t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
+    t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
     t.add_argument("--land-sides", type=float, default=0., help="Supervise inner and outer bands of land-cover edges")
@@ -105,6 +108,8 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
+    r.add_argument("--experts", choices=("sam","joint"),
+                   help="Optional local SAM review or Qwen/SAM/FLUX map consensus on supported RGB tiles")
     r.add_argument("--compare-masks", action="store_true",
                    help="Also write experimental mask variants for a native RGB checkpoint")
     r.add_argument("--images", type=Path, required=True, nargs="+")
@@ -185,7 +190,7 @@ def cli():
 def inference(a):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cpu":
-        torch.set_num_threads(2)
+        torch.set_num_threads(8 if getattr(a,"experts",None) else 2)
     model, meta = open_checkpoint(a.checkpoint, device, a.model)
     native = meta["tuning"].get("native_fusion", False)
     report = {"smoke": meta["smoke"], "model": meta["model"], "threshold": a.threshold}
@@ -209,6 +214,9 @@ def inference(a):
                 for row in report.pop("review"):
                     stream.write(json.dumps(row, ensure_ascii=False)+"\n")
     else:
+        experts_mode=getattr(a,"experts",None)
+        if experts_mode and (not native or getattr(a,"nir",None) is not None):
+            raise ValueError("Expert comparison requires a native RGB checkpoint and RGB inputs")
         inputs, size = read_inputs(a.images, side, native)
         compare = getattr(a, "compare_masks", False)
         if compare and not native:
@@ -243,6 +251,9 @@ def inference(a):
                     layers[key] = dict(file=filename,foreground=int(mask.sum()),
                                        changed=int((mask!=output).sum()))
                 report.update(decoders=layers,decoder_version=VERSION)
+        if experts_mode:
+            from scripts.expert_predict import experts
+            report["experts"]=experts(pred,inputs,a.prompt,a.out,experts_mode)
     s = json.dumps(report, ensure_ascii=False, indent=2)
     (a.out/"result.json").write_text(s, encoding="utf8")
     print(s)
