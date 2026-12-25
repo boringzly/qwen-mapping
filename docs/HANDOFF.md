@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 25 日 21:17（北京时间）。** [四组查询分割](QUERY.md)已核验，原句七类最高为 semantic 的 42.705%。direct、flow 正在跑变化评测，等各自 legacy 标记后重新核对完整结果。别把前两组的漏检数字用于后两组。后续 B 批、scale、transfer 及固定权重诊断已在队列或运行中，无需重启。
+
+[全量卫星专家对照](MAP_WEEKEND.md)四个 CPU 分片已开始，版本 `tools/maps-1225-19`，日志 `logs/maps-registered*.log`，结果 `work/runs/maps-v1/registered`。完成后自动等待 aligned 两组地图完整验证，再计分。检查已有控制器与容器，避免重复启动。看板新增五模型的两种问法和八种专家组合的进度。原 200 条 FLUX 生成、180 条同图引导与 544 对变化诊断各自独立。
+
 **12 月 25 日 20:17（北京时间）。** [query](QUERY.md) 的 transport、semantic 已核验全部阶段，漏检 1,043、904 对，均未通过。两卡在跑 direct、flow，保留后续 query、scale、transfer 顺序。额外的 544 对固定权重诊断已启动，六个 CPU 分片均已产出首批计数。查 `logs/maps-flow-panel*.log`、`work/runs/maps-v1/flow-panel/worker*.json`、`summary.json` 与容器，勿重复启动。完成后先核对分片、样本数、CPU 与 GPU 最终计数差异，再看各阶段分层效果。此项只定位推理误差。
 
 [SAM 3.1 边界与实际指令覆盖](MAP_WEEKEND.md)已核验，索引和支持掩膜不要重建。FLUX 整图、同图引导 180 条和对齐编码仍在运行。地图专家页新增全量变化漏检与误报分解和 SAM 训练覆盖。Git 仅存 `docs/CHANGE_STRATA.json` 与 `docs/SAM_SUPPORT.json` 两份汇总。服务器脚本版本分别为 `tools/maps-1225-17` 和 `tools/maps-1225-16`，固定权重诊断用 `tools/maps-1225-15`。

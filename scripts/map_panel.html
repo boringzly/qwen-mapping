@@ -24,7 +24,9 @@
 <div class="scroll" id="mpExcess"></div>
 <p class="small" id="mpAttribution"></p>
 </details>
-<details id="mpAbsent" hidden open><summary>4B 地类混淆 · 两种指令对同一批影像的影响</summary>
+<details id="mpAbsent" hidden open><summary>4B 四组查询解码 · 同一批影像换个问法</summary>
+<div class="scroll" id="mpQueryOutcomes"></div>
+<p class="small">七类按指令等权平均，边界容差为原图 2 像素。四组共享查询解码器，按有无地类监督和掩膜流匹配组成两两对照。</p>
 <div class="flex">
 <label>请求提取 <select id="mpClass"></select></label>
 <label>对照真值地类 <select id="mpContext"></select></label>
@@ -44,6 +46,11 @@
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
 <p id="mpAligned" class="small"></p>
 <div class="scroll" id="mpPaired"></div>
+</details>
+<details id="mpRegistered" hidden open><summary>千问、SAM 3.1 与对齐地图专家 · 卫星完整验证</summary>
+<p id="mpRegisteredInfo" class="small"></p>
+<div class="scroll" id="mpCoupled"></div>
+<p id="mpCoupledNote" class="small"></p>
 </details>
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
@@ -131,11 +138,13 @@ if(d.samSupport){
 if(d.audit){
  const a=d.audit;
  $('Absent').hidden=false;
+ const models={tiles:'原对照',direct:'仅查询',semantic:'查询和地类',flow:'查询和流匹配',transport:'查询、地类和流匹配'};
+ grid('QueryOutcomes',['模型','原句七类 mIoU','原句边界 F1','改写七类 mIoU','改写边界 F1'],
+   Object.entries(models).map(([k,title])=>[title,...a.rows[k].seven.map(pct),...a.rows[k+'_alt'].seven.map(pct)]));
  Object.keys(a.support.original).forEach(c=>$('Class').add(new Option(c,c)));
  $('Class').value='草地';
  function drawEmpty(){
    const c=$('Class').value,t=$('Context').value,rows=[];
-   const models={tiles:'原对照',semantic:'查询和地类',transport:'再加流匹配'};
    $('Wording').textContent='原句「请勾出这张影像中的'+c+'范围」　改写「把属于'+c+'的像素标出来。」每种问法均为 80 条正例与 20 条空标注。';
    for(const [k,label] of Object.entries(models)){
      for(const suffix of ['','_alt']){
@@ -167,6 +176,19 @@ if(d.aligned){
  if(a.rows)grid('Paired',['像素对齐对照','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],['rgb','rgb_vae'].map(k=>{
     const v=a.rows[k];return [k==='rgb'?'局部 RGB':'局部 RGB + FLUX.2 编码器',...v.seven.map(pct),...v.ten.map(pct)]
  }));
+}
+if(d.registered){
+ const r=d.registered;
+ $('Registered').hidden=false;
+ $('RegisteredInfo').textContent='千问与 SAM 已保存 '+num(r.n)+' / 1,000 条预测，覆盖目标为 500 张影像、79 个空间组。地图专家用真实训练标签学习地类，其中一组加入 FLUX.2 图像编码特征。';
+ $('CoupledNote').textContent='两组地图和全部指令都通过核验后再公布对比。此处未调用扩散生成器。';
+ if(r.rows){
+   const names={base:'千问 CPU',sam:'千问与 SAM 修边',rgb:'RGB 地图',rgb_vae:'RGB 加 FLUX 编码地图',weak_rgb:'千问低置信区用 RGB 地图',weak_rgb_vae:'千问低置信区用编码地图',joint_rgb:'千问、SAM 与 RGB 地图',joint_rgb_vae:'千问、SAM 与编码地图'};
+   grid('Coupled',['方案','七类 mIoU','边界 F1','十类 mIoU','改对像素','改错像素','空标误报','同图类别冲突像素'],Object.entries(names).map(([k,name])=>{
+     const v=r.rows[k],e=r.edits[k];return [name,...v.seven.map(pct),pct(v.ten[0]),num(e.corrected),num(e.damaged),num(e.empty_fp),num(e.conflict)]
+   }));
+   $('CoupledNote').textContent='改对和改错相对千问 CPU 输出。同一像素被两条互斥的地类指令同时选中，计为一次冲突。千问正确路由 '+num(r.routed)+' 条。正式 GPU 对照为七类 '+pct(r.gpu[0])+'，边界 '+pct(r.gpu[1])+'。';
+ }
 }
 if(d.guided){
  const g=d.guided;

@@ -56,12 +56,41 @@ if($aligned){
     }
     $d.aligned=$a
 }
+$registered=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s registered/plan.json; then
+    sha256sum registered/plan.json
+    find registered -maxdepth 1 -name '[0-9][0-9][0-9][0-9].npz' -type f | wc -l
+    if test -s registered/summary.json; then
+        sha256sum registered/index.json aligned/scores.json
+        base64 -w0 registered/summary.json
+    fi
+fi
+'@) -join "`n"
+if($registered){
+    $lines=$registered -split '\r?\n' | Where-Object { $_ }
+    $digest='1d87c1a7661093302068d2d385a9c20ec908c6d35c6236f7d1dd0a46afd241ca'
+    if($lines[0] -ne "$digest  registered/plan.json" -or $lines[1] -notmatch '^\d+$' -or
+       [int]$lines[1] -gt 1000 -or $lines.Count -notin @(2,5)){throw 'Different registered panel'}
+    $d.registered=@{n=[int]$lines[1]}
+    if($lines.Count -eq 5 -and $d.aligned.stage -eq 'complete'){
+        $result=ConvertFrom-MapPanelPayload $lines[4]
+        if($result.plan -ne $digest -or $result.val -ne $d.aligned.val -or $result.weight -ne $d.joint.tiles.sha256 -or
+            $result.n -ne 1000 -or $d.registered.n -ne 1000 -or $result.unique -ne 500 -or $result.groups -ne 79 -or
+            $result.reused -ne 200 -or $result.rows.Count -ne 8 -or $result.edits.Count -ne 8 -or
+            $result.effects.Count -ne 12 -or $lines[2] -ne "$($result.index)  registered/index.json" -or
+            $lines[3] -ne "$($result.maps)  aligned/scores.json" -or $result.maps -ne $d.aligned.scores){
+            throw 'Incomplete registered comparison'
+        }
+        $d.registered=$result
+    }
+}
 $auditFile=Join-Path $PSScriptRoot '../docs/EMPTY_LAND.json'
 if(Test-Path -LiteralPath $auditFile){
     $audit=[IO.File]::ReadAllText($auditFile)|ConvertFrom-Json -AsHashtable
     if($audit.train -ne $d.train -or $audit.satellite -ne 'f455395b6e430baeab576db476e8801ba4c9a4a92106e262c0c065ce73544f72' -or
        $audit.rows.tiles.weight -ne $d.joint.tiles.sha256){throw 'Different land comparison'}
-    foreach($modelName in 'tiles','semantic','transport'){
+    foreach($modelName in 'tiles','direct','semantic','flow','transport'){
         $a=$audit.rows[$modelName]
         $b=$audit.rows[$modelName+'_alt']
         if($a.weight -cnotmatch '^[a-f0-9]{64}$' -or $a.weight -ne $b.weight -or
