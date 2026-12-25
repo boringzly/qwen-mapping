@@ -25,6 +25,17 @@
 <div class="scroll" id="mpScaleRows"></div>
 <p class="small" id="mpScaleDiff"></p>
 </div>
+<div id="mpScaleChange" hidden>
+<b>4B 单模型 · 小变化漏检与误报</b>
+<p id="mpScaleOutcome"></p>
+<div class="scroll" id="mpScaleSmall"></div>
+<p class="small" id="mpScaleCommon"></p>
+<details><summary>查看六项误报、较大变化召回率与检测回归</summary>
+<div class="scroll" id="mpScaleFalse"></div>
+<div class="scroll" id="mpScaleTrade"></div>
+<p class="small">空标注共 12,603 对。前两列面积门槛以整幅影像为分母。误报像素按标注外响应计算，空标注可能存在未标变化。较大变化占图幅超过 1%，共 5,681 对。目标检测为同一权重在 2,784 张影像上的结果。</p>
+</details>
+</div>
 <div class="mp-grid" id="mpSteps"></div>
 <p id="mpSamRepairNote" class="small"></p>
 <div class="scroll" id="mpSamRepairScores"></div>
@@ -87,6 +98,7 @@
 <div class="scroll" id="mpFusionClasses"></div>
 <p class="small" id="mpPairStage"></p>
 <p class="small" id="mpPairVision"></p>
+<p class="small" id="mpTemporalStage"></p>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
 <div id="mpAlignedPicker" hidden>
@@ -171,6 +183,21 @@ if(d.scaleSegment){
  }));
  const a=s.effects.satellite['adapt_query − adapt'],m=ci(a.macro),e=ci(a.edge);
  $('ScaleDiff').textContent='两组扩量模型都更换了训练设置。与常规解码相比，查询解码的七类 mIoU 高 '+m[0]+' 个百分点，95% 区间为 '+m[1]+' 至 '+m[2]+'。边界 F1 低 '+(-e[0]).toFixed(2)+' 个百分点，差值区间为 '+e[1]+' 至 '+e[2]+'。按 79 个空间组配对。';
+}
+if(d.scaleChange){
+ const a=d.scaleChange,r=a.rows,keys=['tiles','adapt','adapt_query'],names=['原 4B','常规解码','查询解码'];
+ $('ScaleChange').hidden=false;
+ const m=r.adapt.recovery,q=r.adapt_query.recovery;
+ $('ScaleOutcome').textContent='完整验证 22,248 对。3,964 对小变化中，全漏从 '+num(r.tiles.recovery.small_miss)+' 对降到常规解码的 '+num(m.small_miss)+' 对、查询解码的 '+num(q.small_miss)+' 对。两组六项误报都下降。常规解码漏检更少，查询解码的变化 IoU 更高。';
+ grid('ScaleSmall',['单份权重','变化 IoU','小变化 IoU','小变化全漏','极小全漏','找回','新增全漏','找回且 IoU ≥10%','小变化 IoU ≥50%'],keys.map((k,i)=>{
+  const v=r[k].recovery;
+  return [names[i],pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),...[v.gained,v.lost,v.usable].map(x=>i?num(x):'—'),num(v.half)];
+ }));
+ $('ScaleCommon').textContent='找回按至少重合一个像素统计。此前 31 个模型共同漏掉的 707 对里，常规解码命中 '+m.common.common.hit+' 对，其中 '+m.common.common.reached+' 对达到 10% IoU。查询解码命中 '+q.common.common.hit+' 对，其中 '+q.common.common.reached+' 对达到 10% IoU。两组都没命中的还有 '+num(a.common_still_missed)+' 对。';
+ grid('ScaleFalse',['单份权重','有响应空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],keys.map((k,i)=>[names[i],...['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(f=>num(r[k].recovery[f]))]));
+ grid('ScaleTrade',['单份权重','变化精确率','变化召回率','较大变化 IoU','较大变化召回率','目标检测 F1@50'],keys.map((k,i)=>{
+  const v=r[k];return [names[i],...[v.precision,v.recall,v.areas.large.iou,v.areas.large.recall,v.detector.f1].map(pct)];
+ }));
 }
 if(d.fusionSam){
  const p=d.fusionSam;
@@ -355,6 +382,10 @@ if(d.temporalVision){
  const t=d.temporalVision;
  $('PairVision').textContent='下一组对照 · 千问视觉特征。'+(t.checked?'已核验':'已保存')+' '+num(t.n)+' / 13,200 对训练影像的双时相特征。两期分别编码，保留原生分辨率。这一进度只统计训练数据准备。';
 }
+if(d.temporalFusion){
+ const t=d.temporalFusion,stage={waiting:'已排队，等待训练特征核验',train:'训练中',validation:'全量验证中',complete:'验证结束，等待逐对复核'};
+ $('TemporalStage').textContent='双时相融合三组 · '+stage[t.stage]+'。比较千问视觉、千问加 FLUX 编码、再加局部特征匹配。训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。';
+}
 if(d.changeExpert){
  const t=d.changeExpert,stage={encode:'训练影像编码',ready:'已核验编码',train:'同步训练',validation:'整图验证',complete:'验证完成'};
  $('PairStage').textContent='双时相变化专家 · '+stage[t.stage]+'。已编码 '+num(t.encoded)+' / 13,200 对，训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。两组均用 RGB，第二组增加冻结的 FLUX.2 图像编码特征。';
@@ -457,6 +488,10 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
+ const refinements={fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ for(const [k,label] of Object.entries(refinements)){
+  if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
+ }
  if(d.voteGallery){
   $('Decoder').add(new Option('三张地图投票','vote'));
   $('SeeMasks').onclick=()=>{
@@ -472,10 +507,11 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
-  const compare=vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
+  const parent=refinements[k]?d.fusionGallery[i].arms.joint:null;
+  const compare=parent?['原融合地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
-  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){
+  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],parent?['原融合掩膜',parent.mask]:['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){
    const card=document.createElement('article'),img=new Image();img.src=src;img.alt=title;card.append(title,img);$('AlignedGallery').append(card);
   }
  }

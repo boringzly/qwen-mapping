@@ -8,6 +8,39 @@ function ConvertFrom-MapPanelPayload([string]$Value) {
     $strict=[Text.UTF8Encoding]::new($false,$true)
     $strict.GetString([Convert]::FromBase64String($Value)) | ConvertFrom-Json -AsHashtable
 }
+function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
+    if($Study -notin 'fusion-sam','land-pyramid-v2' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+       $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
+    $dest=Join-Path $Dir "private-$Study.json"
+    if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
+        $tmp="$dest.$PID.tmp"
+        try {
+            & $Connect -Download "work/runs/maps-v1/$Study/private-gallery.json" -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $Hash){throw 'Changed private gallery'}
+            [IO.File]::Move($tmp,$dest,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $pack=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+    if($pack.scores -ne $Scores -or $pack.gallery -ne $d.flux.gallery -or $pack['items'].Count -ne 10){
+        throw 'Mismatched gallery protocol'
+    }
+    foreach($i in 0..9){
+        $item=$pack['items'][$i]
+        if($item.prompt -ne $d.fusionGallery[$i].prompt -or $item.arms.Count -ne $Arms.Count){
+            throw 'Unexpected example order'
+        }
+        foreach($arm in $Arms){
+            foreach($field in 'map','mask','errors'){
+                if($item.arms[$arm][$field] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){
+                    throw 'Invalid map example'
+                }
+            }
+            $d.fusionGallery[$i].arms[$arm]=$item.arms[$arm]
+        }
+    }
+}
 $d=ConvertFrom-MapPanelPayload ((& $Connect -Command "base64 -w0 work/runs/maps-v1/progress.json") -join '')
 if($d.train -ne '1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c' -or
     $d.joint.tiles.small_miss -ne 875 -or $d.settings.Count -ne 22){throw 'Invalid transfer study'}
@@ -320,6 +353,27 @@ if(Test-Path -LiteralPath $scalePath){
        $a.unique -ne 500 -or $a.rows.tiles.weights -ne $d.joint.tiles.sha256){throw 'Different 4B validation cohort'}
     $d.scaleSegment=$a
 }
+$scaleChanges=Join-Path $PSScriptRoot '../docs/SCALE_CHANGE_ADAPT.json'
+if($d.scaleSegment -and (Test-Path -LiteralPath $scaleChanges)){
+    $a=[IO.File]::ReadAllText($scaleChanges)|ConvertFrom-Json -AsHashtable
+    if((Get-FileHash -LiteralPath $scaleChanges).Hash -ne '06ec274997fc58263cdbdff9c5829a0eb5870f6d5cd39aa3cf77d1cd375902f4' -or
+       $a.train_scale -ne $d.train -or $a.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
+       $a.job -ne 'adapt' -or $a.n -ne 22248 -or $a.rows.Count -ne 3){throw 'Different full change audit'}
+    foreach($k in 'tiles','adapt','adapt_query'){
+        $row=$a.rows[$k]
+        $r=$row.recovery
+        $h=$r.common.common
+        if($r.weight -ne $d.scaleSegment.rows[$k].weights -or $h.n -ne 707 -or $h.hit+$h.blank+$h.disjoint -ne 707 -or
+           $r.small_miss -ne 875+$r.lost-$r.gained -or $row.areas.small.n -ne 3964 -or $r.det -ne $row.detector.f1 -or
+           $r.fp -ne $r.larger_fp+$r.empty_fp+$r.small_fp){throw 'Unmatched expanded change statistics'}
+        if($d.joint[$k] -and $d.joint[$k].state -eq 'complete'){
+            foreach($field in 'small_miss','any_empty','medium_empty','large_empty','fp','small_fp','empty_fp','det'){
+                if($r[$field] -ne $d.joint[$k][$field]){throw 'Live and audited change scores disagree'}
+            }
+        }
+    }
+    $d.scaleChange=$a
+}
 $repair=(& $Connect -Command @'
 cd work/runs/maps-v1/fusion-sam 2>/dev/null || exit 0
 if test -s plan.json; then
@@ -358,6 +412,7 @@ if($repair){
            $a.rows.Count -ne 3 -or $lines[3] -ne "$($a.index)  index.json" -or
            $lines[4] -ne "$($a.gallery)  private-gallery.json"){throw 'Incomplete SAM map audit'}
         $d.fusionSam.audit=$a
+        Import-VerifiedMapGallery 'fusion-sam' $a.gallery $a.scores @('expand','mutual')
     }
 }
 $pyramid=(& $Connect -Command @'
@@ -372,6 +427,7 @@ if test -s status.json; then
         printf '\n'
         base64 -w0 audit.json
         printf '\n'
+        sha256sum private-gallery.json
     fi
 fi
 '@) -join "`n"
@@ -381,11 +437,11 @@ if($pyramid){
     $st=ConvertFrom-MapPanelPayload $lines[1]
     $sizes=@{train=9104;validation=500;complete=1000}
     if($lines[0] -ne "$plan  plan.json" -or $st.plan -ne $plan -or $st.train -ne $d.train -or $st.val -ne $d.aligned.val -or
-       $st.total -ne $sizes[$st.stage] -or $st.n -le 0 -or $st.n -gt $st.total -or $lines.Count -notin @(2,7)){
+       $st.total -ne $sizes[$st.stage] -or $st.n -le 0 -or $st.n -gt $st.total -or $lines.Count -notin @(2,8)){
         throw 'Unexpected pyramid study'
     }
     $d.pyramid=@{stage=$st.stage;n=$st.n;total=$st.total}
-    if($lines.Count -eq 7){
+    if($lines.Count -eq 8){
         $sc=ConvertFrom-MapPanelPayload $lines[5]
         $a=ConvertFrom-MapPanelPayload $lines[6]
         if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $plan -or
@@ -395,6 +451,8 @@ if($pyramid){
            $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or
            $a.effects.Count -ne 10 -or $a.rows.Count -ne 4 -or $sc.rows.Count -ne 3){throw 'Unverified pyramid results'}
         $d.pyramid.audit=$a
+        if($lines[7] -cnotmatch '^([0-9a-f]{64})  private-gallery\.json$'){throw 'Missing pyramid gallery'}
+        Import-VerifiedMapGallery 'land-pyramid-v2' $Matches[1] $a.scores @('fine','edge','focal')
     }
 }
 $transfer=(& $Connect -Command @'
@@ -521,6 +579,19 @@ if test -s cd-expert/plan.json; then
             printf '\n'
         fi
     fi
+    if test -s cd-fusion/validation.json; then
+        sha256sum cd-fusion/{plan,validation}.json
+        for f in cd-fusion/{train,inference,progress0,progress1,progress2,progress3,progress4,progress5,scores}.json; do
+            if test -s "$f"; then
+                printf '%s ' "$f"
+                base64 -w0 "$f"
+                printf '\n'
+            fi
+        done
+        for f in cd-fusion/{inference,worker0,worker1,worker2,worker3,worker4,worker5}.json; do
+            if test -s "$f"; then sha256sum "$f"; fi
+        done
+    fi
 fi
 '@) -join "`n"
 if($paired){
@@ -531,6 +602,7 @@ if($paired){
        $lines[2] -notmatch '^\d+$' -or [int]$lines[2] -gt 13200){throw 'Changed paired change plan'}
     $meta=@{}
     $hashes=@{}
+    $fusionMeta=@{}
     foreach($line in ($lines|Select-Object -Skip 3)){
         if($line -cmatch '^([a-f0-9]{64})  (cd-[a-z]+/\w+\.json)$'){
             $hashes[$Matches[2]]=$Matches[1]
@@ -538,6 +610,8 @@ if($paired){
             $meta.visionPairs=[int]$Matches[1]
         } elseif($line -cmatch '^cd-vision/checked\.json (\S+)$'){
             $meta.visionChecked=ConvertFrom-MapPanelPayload $Matches[1]
+        } elseif($line -cmatch '^cd-fusion/(\w+)\.json (\S+)$'){
+            $fusionMeta[$Matches[1]]=ConvertFrom-MapPanelPayload $Matches[2]
         } elseif($line -cmatch '^cd-[a-z]+/(\w+)\.json (\S+)$'){
             $meta[$Matches[1]]=ConvertFrom-MapPanelPayload $Matches[2]
         } else {throw 'Invalid paired change snapshot'}
@@ -551,6 +625,48 @@ if($paired){
         if($c -and ($c.n -ne 13200 -or $meta.visionPairs -ne 13200 -or $c.plan -ne $visionPlan -or
            !$c.sha -or $c.sha -ne $hashes['cd-vision/index.json'])){throw 'Wrong temporal feature index'}
         $d.temporalVision=@{n=$meta.visionPairs;checked=[bool]$c}
+    }
+    if($hashes['cd-fusion/validation.json']){
+        $fusionPlan='548d5b9cd9195bbafc57e253c9b0927b7dd95b98d5a95014c038cc82182f319d'
+        $evalPlan='9f7d17cc155821679866ee7392d1df50e91b577acb6c4aa8fe16222ba99249f4'
+        if($hashes['cd-fusion/plan.json'] -ne $fusionPlan -or $hashes['cd-fusion/validation.json'] -ne $evalPlan){
+            throw 'Unexpected temporal fusion setup'
+        }
+        $u=@{stage='waiting';step=0;validated=0}
+        if($fusionMeta.train){
+            $t=$fusionMeta.train
+            if(!$meta.visionChecked -or !$meta.checked -or $t.plan -ne $fusionPlan -or $t.total -ne 13200 -or
+               $t.n -lt 1 -or $t.n -gt 13200 -or $t.vision -ne $meta.visionChecked.sha -or $t.vae -ne $meta.checked.sha){
+                throw 'Unexpected fusion training state'
+            }
+            $u.stage='train'
+            $u.step=$t.n
+        }
+        if($fusionMeta.inference){
+            $frozen=$hashes['cd-fusion/inference.json']
+            $v=$fusionMeta.inference
+            if(!$frozen -or $u.step -ne 13200 -or $v.plan -ne $fusionPlan -or $v.epoch -ne 8 -or
+               $v.vision -ne $meta.visionChecked.sha -or $v.vae -ne $meta.checked.sha){throw 'Unverified fusion weights'}
+            $u.stage='validation'
+            foreach($i in 0..5){
+                $sh=$fusionMeta["progress$i"]
+                if(!$sh){continue}
+                if($sh.validation -ne $evalPlan -or $sh.inference -ne $frozen -or $sh.total -ne 3708 -or
+                   $sh.n -lt 1 -or $sh.n -gt 3708){throw 'Invalid fusion validation shard'}
+                $u.validated+=$sh.n
+            }
+            if($fusionMeta.scores){
+                $s=$fusionMeta.scores
+                if($s.inference -ne $frozen -or $s.validation -ne $evalPlan -or $s.n -ne 22248 -or $s.train -ne $d.train -or
+                   $s.val -ne $d.scaleChange.val -or $s.shards.Count -ne 6 -or $u.validated -ne 22248 -or
+                   !$s.rows.qwen -or !$s.rows.joint -or !$s.rows.match){throw 'Wrong full temporal evaluation'}
+                foreach($i in 0..5){
+                    if($s.shards[$i] -ne $hashes["cd-fusion/worker$i.json"]){throw 'Changed temporal shard'}
+                }
+                $u.stage='complete'
+            }
+        }
+        $d.temporalFusion=$u
     }
     if($meta.checked){
         if($meta.checked.n -ne 13200 -or $cd.encoded -ne 13200 -or $meta.checked.plan -ne $cachePlan -or
