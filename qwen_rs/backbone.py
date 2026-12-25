@@ -42,8 +42,17 @@ class Tuning:
     change_cascade: bool = False
     change_verifier: bool = False
     region_decoder: bool = False
+    query_decoder: bool = False
+    semantic_bridge: bool = False
+    mask_flow: bool = False
 
     def __post_init__(self):
+        if self.query_decoder and not self.native_fusion:
+            raise ValueError("Mask queries require native features")
+        if (self.semantic_bridge or self.mask_flow) and not self.query_decoder:
+            raise ValueError("Semantic exchange and flow require the query decoder")
+        if self.semantic_bridge and (self.land_aux or self.spectral):
+            raise ValueError("The semantic bridge uses its own RGB land head")
         if self.change_cascade and (not self.change_decoder or self.change_proposal):
             raise ValueError("Cascade requires the change decoder and replaces the previous proposal head")
         if self.change_verifier and not self.change_cascade:
@@ -170,6 +179,9 @@ class Backbone(nn.Module):
         self.change_cascade = tune.change_cascade
         self.change_verifier = tune.change_verifier
         self.region_decoder = tune.region_decoder
+        self.query_decoder = tune.query_decoder
+        self.semantic_bridge = tune.semantic_bridge
+        self.mask_flow = tune.mask_flow
         self.prompt_edge = tune.prompt_edge
         self.hires_decoder = tune.hires_decoder
         self.pair_align = tune.pair_align
@@ -238,7 +250,9 @@ class Backbone(nn.Module):
         def capture(module, args, tokens):
             maps.append(unmerge(tokens, n, gh, gw, m))
         blocks = self.net.visual.blocks
-        hooks = [blocks[i].register_forward_hook(capture) for i in (len(blocks)//2-1, -1)]
+        levels = [max(0, len(blocks)*i//4-1) for i in (1,2,3,4)]
+        selected = sorted(set(levels)) if self.query_decoder else [levels[1],levels[3]]
+        hooks = [blocks[i].register_forward_hook(capture) for i in selected]
         try:
             mixed = self.train_vision and images.is_cuda and pixels.dtype in (torch.float16, torch.bfloat16)
             with torch.autocast("cuda", dtype=pixels.dtype) if mixed else nullcontext():
@@ -258,4 +272,8 @@ class Backbone(nn.Module):
             for hook in hooks:
                 hook.remove()
         spatial = tokens.view(-1, gh//m, gw//m, self.text_width).permute(0, 3, 1, 2).float()
+        if self.query_decoder:
+            ordered = tuple(maps[selected.index(i)] for i in levels)
+            patches = torch.cat((ordered[1],ordered[3]),dim=1).float()
+            return language, context, spatial, patches, ordered
         return language, context, spatial, torch.cat(maps, dim=1).float()

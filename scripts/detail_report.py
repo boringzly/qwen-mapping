@@ -19,6 +19,9 @@ def controls(previous, cache, study=detail):
     rows = {}
     for name, root in study.REFS.items():
         src = previous[root.name.split("-")[0]]["rows"][name]
+        if root.name == "cascade-v1" and src["state"] != "complete":
+            # The new queue waits independently on each GPU. Never compare a partial reference.
+            continue
         digest = parse(root/name/"checked.json")["sha256"]
         require(src["state"] == "complete" and digest == src["sha256"], "Missing reference")
         row = dict(state="parent", sha256=digest)
@@ -65,7 +68,7 @@ def snapshot(previous, cache, study=detail):
     combined = {**refs, **rows}
     focus = focus_comparison(combined, cache, study)
     paired = dict(detail={}, delta={}, gallery=None)
-    if tag in ("rescue", "cascade") or any("cd" in r for r in rows.values()):
+    if tag in ("rescue", "cascade", "query") or any("cd" in r for r in rows.values()):
         paired = comparisons(combined, cache, root=root, contrasts=study.PAIRS,
                              filename=f"private-{tag}.json", references=study.REFS)
     decoder = dict(runs={}, errors=[])
@@ -86,9 +89,9 @@ def snapshot(previous, cache, study=detail):
                 "Incomplete comparison")
     data = dict(done=done, rows=rows, lanes=lanes, queue=study.LANES, switches=study.JOBS,
                 focus=focus, decoder=decoder, **paired)
-    if tag in ("rescue", "cascade"):
+    if tag in ("rescue", "cascade", "query"):
         data["checks"] = study.checks(combined, paired["detail"])
-    if tag == "cascade":
+    if tag in ("cascade", "query"):
         data["parents"] = list(refs)
     if done:
         lines = ["## 重点七类的新卫星配对差值", "",
@@ -96,9 +99,10 @@ def snapshot(previous, cache, study=detail):
         table(lines, ["对比","七类 mIoU","七类边界 F1"],
               [(k, interval(v["macro"]), interval(v["edge"])) for k,v in focus.items()])
         title = "4B 指令边界、多尺度解码和双时相对齐"
-        if tag in ("rescue", "cascade"):
-            title = ("4B 变化粗定位、精细分割、背景复核与区域解码" if tag=="cascade" else
-                     "4B 小变化候选、局部监督与困难负样本")
+        if tag in ("rescue", "cascade", "query"):
+            title = {"query":"4B 四层视觉特征、语义交互与掩膜流匹配",
+                     "cascade":"4B 变化粗定位、精细分割、背景复核与区域解码",
+                     "rescue":"4B 小变化候选、局部监督与困难负样本"}[tag]
             lines += ["## 小变化漏检和标注外响应", "", "同批比较。B 批只作复验。像素数按原图汇总。"]
             table(lines, ["模型","全漏","空图有响应","空图 ≥0.1%","空图 ≥1%","空图误报像素",
                           "小变化误报像素","全部误报像素","判定"],
@@ -112,7 +116,8 @@ def snapshot(previous, cache, study=detail):
 
 def publish(cache, study=detail):
     tag = study.ROOT.name.split("-")[0]
-    parent = {"detail":atlas.ROOT, "rescue":detail.ROOT, "cascade":Path("runs/balance-v1")}[tag]
+    parent = {"detail":atlas.ROOT, "rescue":detail.ROOT, "cascade":Path("runs/balance-v1"),
+              "query":Path("runs/cascade-v1")}[tag]
     html = (parent/"index.html").read_text(encoding="utf8")
     require("data:image/" not in html and 'id="private-review"' not in html, "Private dashboard")
     base = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
@@ -132,6 +137,8 @@ if __name__ == "__main__":
         from scripts import rescue as study
     if "--cascade" in sys.argv:
         from scripts import cascade as study
+    if "--query" in sys.argv:
+        from scripts import query as study
     cache = {}
     if "--watch" not in sys.argv:
         publish(cache, study)

@@ -8,6 +8,7 @@ from pixels import decoder, objective
 from . import detection
 from .proposals import ChangeProposal
 from .cascade import ChangeCascade, ChangeVerifier, RegionDecoder
+from .query import MaskFlow, QueryDecoder, SemanticBridge
 from .joint import ChangeDecoder, EdgeDecoder, LandAux
 from .detail import HiresDecoder, PairAlign, PromptEdge
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
@@ -189,13 +190,17 @@ class Interpreter(nn.Module):
                          ("prompt_edge",lambda: PromptEdge(d)),("hires_decoder",HiresDecoder),
                          ("pair_align",PairAlign),("change_proposal",ChangeProposal),
                          ("change_cascade",ChangeCascade),("change_verifier",ChangeVerifier),
-                         ("region_decoder",RegionDecoder)):
+                         ("region_decoder",RegionDecoder),
+                         ("query_decoder",lambda: QueryDecoder(backbone.vision_width//2,d)),
+                         ("semantic_bridge",lambda: SemanticBridge(backbone.vision_width)),
+                         ("mask_flow",MaskFlow)):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
     def forward(self, images, prompt, supervise=None, paired_prompt=None, native=None, nir=None, dual=False,
                 joint_land=False):
-        if joint_land and (self.land_aux is None or not self.training or supervise!="segment" or dual):
+        if joint_land and ((self.land_aux is None and self.semantic_bridge is None)
+                           or not self.training or supervise!="segment" or dual):
             raise ValueError("Joint land output requires supervised single-view segmentation")
         if nir is not None and self.spectral is None:
             raise ValueError("Checkpoint has no NIR branch")
@@ -209,7 +214,7 @@ class Interpreter(nn.Module):
             if (native is None or native.ndim != 4 or native.shape[:2] != images.shape[:2]
                     or native.dtype != torch.uint8):
                 raise ValueError("Expected original uint8 RGB images for native fusion")
-        language, context, tokens, patches = self.backbone(images, prompt, paired_prompt)
+        language, context, tokens, patches, *extra = self.backbone(images, prompt, paired_prompt)
         logits = self.router(language)
         # Only training uses the labelled head. Prediction never receives a task ID.
         name = supervise if supervise is not None else TASKS[logits.argmax(-1).item()]
@@ -232,7 +237,8 @@ class Interpreter(nn.Module):
         gain, shift = self.condition(torch.cat([language, context], -1)).chunk(2, dim=-1)
         x = x * (1 + gain.tanh()[:, :, None, None]) + shift[:, :, None, None]
         # One Qwen pass for both views. No NIR operation is executed on RGB-only requests.
-        args = (name, logits, language, native, paired_prompt, detail if joint_land else None)
+        args = (name, logits, language, native, paired_prompt, detail if joint_land else None,
+                (extra[0],patches) if extra else None)
         if nir is not None and name == "segment":
             enriched, correction = self.spectral(native, nir, x)
             fused = self._decode(enriched, *args, correction=correction)
@@ -243,12 +249,13 @@ class Interpreter(nn.Module):
             return rgb
         return self._decode(x, *args)
 
-    def _decode(self, x, name, logits, language, native, paired_prompt, land_detail=None, correction=None):
+    def _decode(self, x, name, logits, language, native, paired_prompt, land_detail=None, levels=None, correction=None):
         head = self.heads[name]
         small = None
         contour = None
         edge = support = full_land = proposals = None
         candidate = coarse = rejection = None
+        direct = flow_input = condition = None
         if self.native_fusion is None:
             out = head(x)
         else:
@@ -263,14 +270,16 @@ class Interpreter(nn.Module):
             change_on = name=="change" and self.change_decoder is not None
             source_on = change_on or land_detail is not None
             need_features = specialist or self.adaptive_fusion is not None or refine or enhance or edge_on or source_on or hires
-            args = (native, x, decoded, name, need_features, self.temporal_align, correction, source_on, self.pair_align)
+            query = name in ("segment","change") and self.query_decoder is not None
+            args = (native, x, decoded, name, need_features or query, self.temporal_align, correction,
+                    source_on, self.pair_align, query and self.semantic_bridge is not None)
             if self.training and torch.is_grad_enabled():
                 local = checkpoint(self.native_fusion, *args, use_reentrant=False)
             else:
                 local = self.native_fusion(*args)
-            if need_features:
+            if need_features or query:
                 residual, features = local[:2]
-                if land_detail is not None:
+                if land_detail is not None and self.land_aux is not None:
                     full_land = self.land_aux(land_detail,local[2])
                 if self.adaptive_fusion is not None:
                     gate = self.adaptive_fusion(features, language, out, name)
@@ -317,9 +326,31 @@ class Interpreter(nn.Module):
                         out = candidate
                         if self.change_verifier is not None:
                             out, rejection = self.change_verifier(features, local[2], coarse, candidate)
+            if query:
+                maps, patches = levels
+                semantic = None
+                if self.semantic_bridge is not None:
+                    semantic, classes = self.semantic_bridge(patches, local[3])
+                    if land_detail is not None:
+                        full_land = classes
+                inputs = (maps, features, x, language, out, semantic, name)
+                if self.training and torch.is_grad_enabled():
+                    out, direct, condition = checkpoint(self.query_decoder, *inputs, use_reentrant=False)
+                else:
+                    out, direct, condition = self.query_decoder(*inputs)
+                if self.mask_flow is not None:
+                    flow_input = out
+                    if self.training and torch.is_grad_enabled():
+                        out = checkpoint(self.mask_flow, condition, out, use_reentrant=False)
+                    else:
+                        out = self.mask_flow(condition, out)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
+        if self.training and direct is not None:
+            result["direct"] = direct
+            if flow_input is not None:
+                result.update(flow_input=flow_input, flow_condition=condition)
         if full_land is not None:
             result["land_logits"] = full_land
         if support is not None and self.training:

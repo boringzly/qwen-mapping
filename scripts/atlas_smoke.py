@@ -15,7 +15,7 @@ from scripts.night import checksum, parse, require
 from scripts.zoom import PARENT, SHA, data
 
 
-def smoke(detail=False, cuda=False, rescue=False, cascade=False):
+def smoke(detail=False, cuda=False, rescue=False, cascade=False, query=False):
     torch.set_num_threads(16)
     torch.manual_seed(42)
     device = torch.device("cuda" if cuda else "cpu")
@@ -31,6 +31,10 @@ def smoke(detail=False, cuda=False, rescue=False, cascade=False):
         if rescue or detail:
             raise ValueError("Select one study")
         parts = ("region_decoder", "change_decoder", "change_cascade", "change_verifier")
+    if query:
+        if rescue or detail or cascade:
+            raise ValueError("Choose one study")
+        parts = ("change_decoder", "query_decoder", "semantic_bridge", "mask_flow")
     tuning = Tuning(**ref["tuning"], **dict.fromkeys(parts,True))
     ds = Instructions(data("fresh")[0],"train",768,True)
     require(ds.pair_queries(42,4)==3532 and ds.enable_land()==3400,"Unexpected train units")
@@ -59,7 +63,20 @@ def smoke(detail=False, cuda=False, rescue=False, cascade=False):
         pred = net(**model_inputs(s,device),prompt=s["prompt"],supervise=task,
                    paired_prompt=s.get("paired_prompt"),joint_land=task=="segment" and not (detail or cascade))
         loss = sum(Interpreter.losses(pred,s["target"],s["size"]))
-        if task=="segment":
+        if query:
+            from qwen_rs.query import direct_loss
+            check = parts
+            target = s["target"]
+            if task == "segment":
+                check = parts[1:]
+                target = torch.cat((target,s["paired_target"]))
+                loss = loss+sum(Interpreter.losses(pred["paired"],s["paired_target"],s["size"]))
+                loss = loss+.2*land_loss(pred["land_logits"],s["land_target"])
+            else:
+                loss = loss+.08*support_loss(pred["support"],target)
+            loss = loss+.25*direct_loss(pred["direct"],target,2 if task=="segment" else 8)
+            loss = loss+.15*net.mask_flow.loss(pred["flow_condition"],pred["flow_input"],target)
+        elif task=="segment":
             loss = loss+sum(Interpreter.losses(pred["paired"],s["paired_target"],s["size"]))
             aux = 0 if detail or cascade else land_loss(pred["land_logits"],s["land_target"])
             edge = pred["edge_logits"]
@@ -101,4 +118,5 @@ def smoke(detail=False, cuda=False, rescue=False, cascade=False):
 
 
 if __name__=="__main__":
-    smoke("--detail" in sys.argv, "--cuda" in sys.argv, "--rescue" in sys.argv, "--cascade" in sys.argv)
+    smoke("--detail" in sys.argv, "--cuda" in sys.argv, "--rescue" in sys.argv, "--cascade" in sys.argv,
+          "--query" in sys.argv)

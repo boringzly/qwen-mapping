@@ -17,6 +17,7 @@ from .mask_training import MASK_FLAGS, MASK_WEIGHTS, augment, extra_loss
 from .model import Interpreter, TASKS, pair_ranking, spectral_distillation
 from .proposals import hard_negative_loss, local_mask_loss, proposal_loss
 from .cascade import cascade_loss, verifier_loss
+from .query import direct_loss
 from .joint import land_loss, support_loss
 from .native import contour_loss
 from .landcover import LABELS
@@ -25,7 +26,8 @@ from .runtime import build, restore, save, warm_start
 EXTRA_LOSSES = ("seg_focus", "change_focus", "hard_background", "land_ranking", "parcel_positive")
 CHANGE_LOSSES = ("local_mask", "hard_negative")
 JOINT = ("land_aux", "edge_decoder", "change_decoder", "prompt_edge", "hires_decoder", "pair_align",
-         "change_proposal", "change_cascade", "change_verifier", "region_decoder")
+         "change_proposal", "change_cascade", "change_verifier", "region_decoder",
+         "query_decoder", "semantic_bridge", "mask_flow")
 
 
 def hard_background(logits, target):
@@ -109,7 +111,8 @@ class SpatialTrainer(Trainer):
                            self.model.mask_refine, self.model.land_aux, self.model.edge_decoder,
                            self.model.change_decoder, self.model.prompt_edge,
                            self.model.hires_decoder, self.model.pair_align, self.model.change_proposal,
-                           self.model.change_cascade, self.model.change_verifier, self.model.region_decoder):
+                           self.model.change_cascade, self.model.change_verifier, self.model.region_decoder,
+                           self.model.query_decoder, self.model.semantic_bridge, self.model.mask_flow):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -176,7 +179,14 @@ class SpatialTrainer(Trainer):
         if model.training:
             extra = {}
             if "land_target" in inputs:
-                extra["land_aux"] = land_loss(pred["land_logits"],inputs["land_target"])
+                key = "semantic_bridge" if self.settings.get("semantic_bridge") else "land_aux"
+                extra[key] = land_loss(pred["land_logits"],inputs["land_target"])
+            if "direct" in pred:
+                target = inputs["target"] if n==1 else torch.cat((inputs["target"],inputs["paired_target"]))
+                extra["query_decoder"] = direct_loss(pred["direct"],target,positive)
+                if "flow_input" in pred:
+                    field = self.accelerator.unwrap_model(model).mask_flow
+                    extra["mask_flow"] = field.loss(pred["flow_condition"],pred["flow_input"],target)
             if "edge_logits" in pred:
                 edge = pred["edge_logits"]
                 loss_edge = contour_loss(edge[:1],inputs["target"].to(edge.device))
@@ -315,7 +325,7 @@ def train(a):
         pairs = train_set.pair_queries(a.seed, alignment)
         settings.update(train_units=len(train_set), pair_alignment=alignment, pairs=pairs)
     settings.update({key:getattr(a,key) for key in JOINT + CHANGE_LOSSES if getattr(a,key,0.)})
-    if tuning.land_aux:
+    if tuning.land_aux or tuning.semantic_bridge:
         settings.update(land_units=train_set.enable_land(), land_labels=list(LABELS))
     model = build(a.model, tuning, args.device)
     if a.init_from:

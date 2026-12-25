@@ -2,8 +2,10 @@
 [CmdletBinding()]
 param([switch]$Watch, [switch]$ThroughMasks, [switch]$ThroughExtension, [switch]$ThroughWeekend,
       [switch]$ThroughRefine, [switch]$ThroughCoverage, [switch]$ThroughZoom, [switch]$ThroughAtlas,
-      [switch]$ThroughDetail, [switch]$ThroughRescue, [switch]$ThroughBalance, [switch]$ThroughCascade)
+      [switch]$ThroughDetail, [switch]$ThroughRescue, [switch]$ThroughBalance, [switch]$ThroughCascade,
+      [switch]$ThroughQuery)
 $ErrorActionPreference = 'Stop'
+if ($ThroughQuery) {$ThroughCascade=$true}
 if ($ThroughCascade) {$ThroughBalance=$true}
 if ($ThroughBalance) {$ThroughRescue=$true}
 if ($ThroughRescue) {$ThroughDetail=$true}
@@ -51,6 +53,7 @@ try {
 do {
     try {
         $remotePage=if ($ThroughCascade) {'work/runs/cascade-v1/index.html'} elseif ($ThroughBalance) {'work/runs/balance-v1/index.html'} elseif ($ThroughRescue) {'work/runs/rescue-v1/index.html'} elseif ($ThroughDetail) {'work/runs/detail-v1/index.html'} elseif ($ThroughAtlas) {'work/runs/atlas-v1/index.html'} else {'work/runs/dashboard/index.html'}
+        if ($ThroughQuery) {$remotePage='work/runs/query-v1/index.html'}
         & $connect -Download $remotePage -Destination $temp
         $page = [IO.File]::ReadAllText($temp)
         if (-not $page.StartsWith('<!doctype html>') -or -not $page.TrimEnd().EndsWith('</html>') -or
@@ -60,6 +63,8 @@ do {
         $zoomReady=$page -match '"zoom":\s*\{"done":\s*true'
         $atlasReady=$page -match '"atlas":\s*\{"done":\s*true'
         $cascadeReady=$page -match '"cascade":\s*\{"done":\s*true,\s*"rows":'
+        $queryReady=$page -match '"query":\s*\{"done":\s*true,\s*"rows":'
+        if ($ThroughQuery -and -not $page.Contains('"query": {"done":')) {throw 'Missing query dashboard'}
         if ($ThroughCascade -and -not $page.Contains('"cascade": {"done":')) {throw 'Missing cascade dashboard'}
         $balanceReady=$page -match '"balance":\s*\{"done":\s*true,\s*"rows":'
         $rescueReady=$page -match '"rescue":\s*\{"done":\s*true,\s*"rows":\s*\{"rescue":'
@@ -217,13 +222,14 @@ do {
                         if ($model.state -ne 'complete' -or $week.models[$key] -ne $model.sha256 -or
                             $week.predictions[$key].Count -ne $ext.items.Count) {throw 'Weekend gallery model mismatch'}
                     }
-                    foreach ($study in @('refine','coverage','zoom','atlas','detail','rescue','balance','cascade')) {
+                    foreach ($study in @('refine','coverage','zoom','atlas','detail','rescue','balance','cascade','query')) {
                         $report=$summary[$study]
                         $digest=$report.gallery
                         if ($digest -notmatch '^[a-f0-9]{64}$') {continue}
-                        $download=@{cascade=$ThroughCascade;balance=$ThroughBalance;rescue=$ThroughRescue;detail=$ThroughDetail;atlas=$ThroughAtlas;zoom=$ThroughZoom;coverage=$ThroughCoverage;refine=$ThroughRefine}[$study]
-                        $parents=@{cascade=$report.parents.Count;balance=$report.parents.Count;rescue=2;detail=5;atlas=2;zoom=0;coverage=1;refine=2}[$study]
+                        $download=@{query=$ThroughQuery;cascade=$ThroughCascade;balance=$ThroughBalance;rescue=$ThroughRescue;detail=$ThroughDetail;atlas=$ThroughAtlas;zoom=$ThroughZoom;coverage=$ThroughCoverage;refine=$ThroughRefine}[$study]
+                        $parents=@{query=$report.parents.Count;cascade=$report.parents.Count;balance=$report.parents.Count;rescue=2;detail=5;atlas=2;zoom=0;coverage=1;refine=2}[$study]
                         $allowed=@{
+                            query='^(transport|semantic|direct|flow|transport77|semantic77)$'
                             cascade='^(combined|verified|coarse_fine|region|combined77|region77)$'
                             balance='^(weak_neg|strong_neg|weak_local|strong_local)$'
                             rescue='^(rescue|proposal|window|mining|proposal_window|proposal_mining|window_mining|rescue77)$'
@@ -289,7 +295,7 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
         }
         [IO.File]::Move($temp, $target, $true)
-        if ((-not $ThroughCascade -or $cascadeReady) -and (-not $ThroughBalance -or $balanceReady) -and (-not $ThroughRescue -or $rescueReady) -and (-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
+        if ((-not $ThroughQuery -or $queryReady) -and (-not $ThroughCascade -or $cascadeReady) -and (-not $ThroughBalance -or $balanceReady) -and (-not $ThroughRescue -or $rescueReady) -and (-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
             (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
             (-not $ThroughExtension -or $extensionReady) -and
             $page.Contains('data-status="done"') -and (-not $ThroughMasks -or

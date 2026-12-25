@@ -43,6 +43,9 @@ def cli():
     t.add_argument("--change-cascade", type=float, default=0., help="Coarse localization and local mask IoU weight")
     t.add_argument("--change-verifier", type=float, default=0., help="Candidate background verification weight")
     t.add_argument("--region-decoder", type=float, default=0., help="Multi-scale region decoder and edge loss weight")
+    t.add_argument("--query-decoder", type=float, default=0., help="Four-depth mask query decoder and direct loss")
+    t.add_argument("--semantic-bridge", type=float, default=0., help="Per-date dense land supervision and semantic exchange")
+    t.add_argument("--mask-flow", type=float, default=0., help="Conditional velocity matching for three-step mask refinement")
     t.add_argument("--local-mask", type=float, default=0., help="Overlapping local change mask supervision")
     t.add_argument("--hard-negative", type=float, default=0., help="Online change background mining")
     t.add_argument("--change-decoder", type=float, default=0., help="Temporal difference decoder and occupancy loss weight")
@@ -131,8 +134,12 @@ def cli():
         if (a.native_lr is not None or a.adaptive_fusion or a.small_head or a.contour_refine
                 or a.temporal_align or a.mask_refine or a.zoom_land or a.zoom_change
                 or a.land_aux or a.edge_decoder or a.change_decoder or a.prompt_edge
-                or a.hires_decoder or a.pair_align or a.region_decoder) and not a.native_fusion:
+                or a.hires_decoder or a.pair_align or a.region_decoder or a.query_decoder) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
+        if (a.semantic_bridge or a.mask_flow) and not a.query_decoder:
+            p.error("Semantic exchange and flow require --query-decoder")
+        if a.semantic_bridge and (a.land_aux or a.nir_mode!="rgb"):
+            p.error("The semantic bridge uses its own RGB land head")
         if (a.change_proposal or a.local_mask or a.hard_negative or a.change_cascade) and not a.change_decoder:
             p.error("Small-change options require --change-decoder")
         if a.change_verifier and not a.change_cascade:
@@ -157,7 +164,8 @@ def cli():
                (a.seg_focus,a.change_focus,a.hard_background,a.land_ranking,a.parcel_positive,
                 a.land_exclusion,a.land_contour,a.land_sides,a.change_tversky,a.change_rescue,a.change_guard,
                 a.tile_overlap,a.empty_guard,a.land_aux,a.edge_decoder,a.change_decoder,a.prompt_edge,
-                a.change_proposal,a.local_mask,a.hard_negative,a.change_cascade,a.change_verifier,a.region_decoder)):
+                a.change_proposal,a.local_mask,a.hard_negative,a.change_cascade,a.change_verifier,a.region_decoder,
+                a.query_decoder,a.semantic_bridge,a.mask_flow)):
             p.error("Expected finite nonnegative supervision weights")
         if any(not math.isfinite(x) or x < 0 for x in (a.box_iou_weight, a.pair_weight, a.presence_weight)):
             p.error("GIoU, ranking and presence weights must be finite and non-negative")

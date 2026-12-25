@@ -41,8 +41,9 @@ class NativeFusion(nn.Module):
         return fine + resize(self.context(fine), fine.shape[-2:])
 
     def forward(self, native, global_map, decoded, task, return_features=False, align=None, correction=None,
-                return_source=False, pair_align=None):
+                return_source=False, pair_align=None, return_stem=False):
         local = self.local_features(native)
+        stem = local
         source = local
         if correction is not None:
             local = local + correction
@@ -64,6 +65,8 @@ class NativeFusion(nn.Module):
         else:
             h, w = native.shape[-2:]
             residual = F.pixel_shuffle(z, 2)[..., :h, :w]
+        if return_stem:
+            return residual, features, source, stem
         if return_source:
             return residual, features, source
         return (residual, features) if return_features else residual

@@ -152,7 +152,7 @@ def verify_run(name, root, command, control, active, scales, params):
     for k,v in baseline.items():
         if k not in ("tuning","init_from"):
             require(meta[k]==v,"Unmatched setting "+k)
-    if "land_aux" in active:
+    if "land_aux" in active or "semantic_bridge" in active:
         require(meta["land_units"]==3400 and meta["land_labels"]==list(LABELS),"Different taxonomy")
     weights=load_file(str(path/"final/rs.safetensors"))
     require(all(torch.isfinite(t).all().item() for t in weights.values()),"Nonfinite parameters")

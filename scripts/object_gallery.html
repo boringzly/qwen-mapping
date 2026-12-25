@@ -116,6 +116,18 @@
    }
  }
  const trials=Object.keys(overnight).filter(k=>week['balance-'+k]);
+ const queryNames={direct:'直接查询',semantic:'查询＋地类',flow:'查询＋流匹配',transport:'地类＋流匹配',
+   transport77:'地类＋流匹配 · B',semantic77:'查询＋地类 · B'};
+ for(const [k,v] of Object.entries(queryNames))labels['query-'+k]=v;
+ for(const [id,title,refs,arms] of [
+   ['queryA','4B · 四层视觉与流匹配 A',['atlas-tiles','cascade-combined'],['transport','semantic','direct','flow']],
+   ['queryB','4B · 四层视觉与流匹配 B',['detail-tiles77','cascade-combined77'],['transport77','semantic77']]]){
+   const keys=arms.map(k=>'query-'+k).filter(k=>week[k]);
+   if(keys.length&&week[refs[0]]){
+     groups[id]=[...refs.filter(k=>week[k]),...keys];
+     $('gaGroup').add(new Option(title,id));
+   }
+ }
  if(trials.length&&week['atlas-tiles']){
    for(const k of trials)labels['balance-'+k]=overnight[k];
    groups.balance=['atlas-tiles',...week['rescue-rescue']?['rescue-rescue']:[],...trials.map(k=>'balance-'+k)];

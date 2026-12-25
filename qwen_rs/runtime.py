@@ -37,7 +37,8 @@ def save(model, folder, settings):
     save_file(tensors, str(folder/"rs.safetensors"))
     meta = dict(settings, spec=model.backbone.spec, tasks=TASKS, version=1)
     optional = ("mask_refine","land_aux","edge_decoder","change_decoder","prompt_edge","hires_decoder","pair_align",
-                "change_proposal","change_cascade","change_verifier","region_decoder")
+                "change_proposal","change_cascade","change_verifier","region_decoder",
+                "query_decoder","semantic_bridge","mask_flow")
     meta["tuning"] = {k:v for k,v in meta["tuning"].items() if k not in optional or v}
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
@@ -78,7 +79,7 @@ def warm_start(model, folder, settings):
     for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion",
                 "adaptive_fusion", "small_head", "contour_refine", "temporal_align", "spectral", "mask_refine",
                 "land_aux","edge_decoder","change_decoder","prompt_edge","hires_decoder","pair_align","change_proposal",
-                "change_cascade","change_verifier","region_decoder"):
+                "change_cascade","change_verifier","region_decoder","query_decoder","semantic_bridge","mask_flow"):
         if previous.get(key) and not current.get(key):
             raise ValueError(f"Warm start must keep the existing {key} module")
         if current.get(key) and not previous.get(key):

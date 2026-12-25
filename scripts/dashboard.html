@@ -89,6 +89,23 @@ details p{margin:.6em 0}
 </header>
 <main>
 <noscript>请在浏览器启用 JavaScript 后打开此离线报告。</noscript>
+<section id="query" class="box" hidden>
+<div class="flex"><h2>4B · 四层视觉特征、地类语义与掩膜生成</h2><span class="badge" id="qmCount"></span></div>
+<p class="small" id="qmQueue"></p>
+<div class="flex"><b>同批验证 · 固定掩膜阈值 0.5</b>
+<label>查看<select id="qmView">
+<option value="progress">进度与对照</option><option value="plan">解码路径及参数</option>
+<option value="paired">配对差值与区间</option><option value="hits">小变化找回质量</option>
+<option value="fp">六项误报</option><option value="iou">分地类 IoU</option><option value="edge">分地类边界 F1</option>
+</select></label></div>
+<div class="scroll" id="qmTable"></div>
+<p class="small" id="qmNote"></p>
+<details><summary>这次改了哪些结构</summary>
+<p><b>共享特征</b>　Qwen 第 6、12、18、24 层视觉特征 → 融合原图细节 → 指令控制的前景和背景查询 → 直接预测像素掩膜并与原输出融合。</p>
+<p><b>变化检测</b>　保留前后两期各自的特征 → 可选地类分布 → 每期 12 个区域向量跨期交互 → 比较两期 → 变化掩膜。</p>
+<p><b>生成式实验</b>　从模型初始掩膜出发，用条件流匹配做三步修正。推理只计算一次千问特征。验证影像和标签始终使用原始数据。</p>
+</details>
+</section>
 <section id="cascade" class="box" hidden>
 <div class="flex"><h2>4B · 变化检测与地物分割联合实验</h2><span class="badge" id="csCount"></span></div>
 <p id="csGoal"></p>
@@ -739,6 +756,64 @@ if(d.refine){
            }
            $('csView').onchange=showCascade;
            showCascade();
+           const qm=d.query;
+           if(qm){
+             $('query').hidden=false;
+             const anchor=entry.cloneNode(false);
+             anchor.href='#query';anchor.textContent='四层特征与掩膜生成';entry.before(anchor);
+             const labels={...title,direct:'A · 直接查询',semantic:'A · 查询＋地类',flow:'A · 查询＋流匹配',
+               transport:'A · 地类＋流匹配',semantic77:'B · 查询＋地类',transport77:'B · 地类＋流匹配',
+               combined:'A · 上轮完整联合',combined77:'B · 上轮完整联合'};
+             const keys=Object.keys(qm.rows);
+             const byName={...all,...qm.rows};
+             const order=['tiles','combined','transport','semantic','flow','direct','hires','window','weak_neg',
+               'strong_local','tiles77','combined77','transport77','semantic77'];
+             $('qmCount').textContent='已评完 '+keys.filter(k=>qm.rows[k].state==='complete').length+' / '+keys.length;
+             $('qmQueue').textContent=qm.queue.map((group,i)=>'GPU '+i+' · '+(lane[qm.lanes[i]]||qm.lanes[i])+'　'+
+               group.filter(k=>byName[k].state!=='complete').map(k=>labels[k]).join(' → ')).join('　　　');
+             function drawQueries(){
+               const view=$('qmView').value;
+               const draw=(h,fn)=>table(['模型',...h],order.map(k=>{
+                 const old=!Object.hasOwn(qm.rows,k);
+                 return cells([labels[k],...fn(byName[k],qm.detail[k]||cs.detail[k],qm.checks[k],old,k)],old);
+               }));
+               let html,note;
+               if(view==='plan'){
+                 html=table(['模型','四层视觉查询','地类语义','掩膜流匹配','可训练参数'],keys.map(k=>
+                   cells([labels[k],'启用',...qm.switches[k].map(b=>b?'启用':'—'),num(52269550+qm.rows[k].added)])));
+                 note='完整模型与地类组仅相差流匹配。A 批还可比较不使用地类监督时流匹配的影响。';
+               }else if(view==='paired'){
+                 const ci=v=>v?v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']':'—';
+                 html=Object.keys(qm.focus).length?table(['新模型 − 参照','七类 mIoU','边界 F1','小变化 IoU','净少漏（对）'],
+                   Object.entries(qm.focus).map(([p,m])=>{
+                     const x=qm.delta[p];
+                     return cells([p.split(' − ').map(k=>labels[k]).join(' − '),ci(m.macro),ci(m.edge),ci(x?.small),x?signed(x.gained-x.lost):null]);
+                   })):'分割验证完成后显示同批差值。';
+                 note='差值单位为百分点，方括号为 95% 配对区间。';
+               }else if(view==='hits'){
+                 html=draw(['小变化全漏','极小全漏','小变化 IoU','找回','找回中 IoU ≥10%','丢失','全部 IoU ≥10%','全部 IoU ≥50%'],(r,v,c,old,k)=>{
+                   const x=c&&qm.delta[k+' − '+c.base];
+                   return [r.small_miss,r.tiny_miss,pct(r.small),x?.gained,x?.recovered?.[1],x?.lost,v?.overlap?.[1],v?.overlap?.[3]];
+                 });
+                 note='按 3,964 对小变化和其中 803 对极小变化统计，找回和丢失相对同批小变化头。';
+               }else if(view==='fp'){
+                 html=draw(['空图响应','空图 ≥0.1%','空图 ≥1%','空图 FP','小变化 FP','全库 FP','增加项数'],
+                   (r,v,c)=>[v?.any_empty,v?.medium_empty,v?.large_empty,num(v?.empty_fp),num(v?.small_fp),num(v?.fp),c?.increased.length]);
+                 note='空图响应按 12,603 对空标注影像统计，后三项 FP 为标注外像素数。';
+               }else if(view==='edge'||view==='iou'){
+                 html=draw(['七类均值',...focusLabels],r=>[pct(mean(r,view)),...focusLabels.map(c=>pct(r.satellite?.classes[c]?.[view]))]);
+                 note='新卫星七类等权，边界容差为原图 2 像素。';
+               }else{
+                 html=draw(['阶段','步数','七类 mIoU','边界 F1','变化 IoU','全漏 ↓','空图响应','检测 F1@50','变化判定'],
+                   (r,v,c,old)=>[old&&r.state==='complete'?'参照':state(r),old?'—':steps(r),pct(mean(r,'iou')),pct(mean(r,'edge')),pct(r.cd),r.small_miss,v?.any_empty,pct(r.det),c?.label]);
+                 note='新实验在本卡上轮验证完成后启动。A 批目标为少于 875 对全漏且六项误报均不增加。B 批对照为 944 对。';
+               }
+               $('qmTable').innerHTML=html;
+               $('qmNote').textContent=qm.updated+' 北京时间　'+note;
+             }
+             $('qmView').onchange=drawQueries;
+             drawQueries();
+           }
          }
        }
      }
