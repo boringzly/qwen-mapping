@@ -1,6 +1,8 @@
 <section id="sam" class="box">
-<div class="flex"><h2>4B 与 SAM 2.1 · 同图对照</h2><span id="samCount" class="badge"></span></div>
-<p class="small">固定验证子集 · 200 条分割指令，224 对小变化和 160 对空标注。CPU 同一份千问预测，自动生成提示点和框。子集精度与完整验证分开比较。</p>
+__SAM_PENDING__
+<div class="flex"><h2 id="samTitle">4B 与 SAM · 同图对照</h2><span id="samCount" class="badge"></span></div>
+<p class="small">固定验证子集 · 200 条分割指令，224 对小变化和 160 对空标注。所有方法共用同一份千问 CPU 预测。子集精度与完整验证分开比较。</p>
+<p class="small" id="samConcept" hidden>3.1 文字提示按地类名称分割。变化任务只比较两期建筑轮廓，无法覆盖所有地物变化。融合方案用建筑差异补充千问的弱变化候选。</p>
 <div class="flex"><b>七类分割与小变化</b>
 <label>查看<select id="samMetric"><option value="main">综合</option><option value="edge">分地类边界 F1</option><option value="iou">分地类 IoU</option><option value="change">漏检与误报</option><option value="effect">相对千问的配对差值</option></select></label>
 </div>
@@ -9,7 +11,7 @@
 <details id="samImages"><summary>同一影像看原图、预测和真值 · 13 个预先固定的案例</summary>
 <div class="flex" style="margin:12px 0">
 <label>样例<select id="samPick"></select></label>
-<label>处理方式<select id="samMethod"><option value="edge">仅修边</option><option value="object">替换候选区域</option><option value="recover">修边与弱变化复核</option></select></label>
+<label>处理方式<select id="samMethod"></select></label>
 <label>显示<select id="samStyle"><option value="overlay">叠加</option><option value="mask">二值掩膜</option><option value="difference">对照真值</option></select></label>
 </div>
 <b id="samPrompt"></b>
@@ -17,7 +19,8 @@
 <p class="small">变化预测叠加在后期图上。对照真值时，绿色表示命中，橙色表示多画，蓝色表示漏画。灰色为无效区。可点开下方说明查看提示生成规则。</p>
 </details>
 <details><summary>提示规则与局限</summary>
-<p>SAM 读取千问预测的连通区域、内部点和外接框，每图最多 8 个强候选。两期分别分割，按与千问区域的重叠及 SAM 评分选择。只有弱变化复核会从低于原阈值的独立区域另提最多 3 个候选，并检查两期形状差异。未用真值选点、画框或选择预测。变化样本以建设用地为主，空图响应可能包含未标变化。</p>
+<p>千问预测提供每图最多 8 个强候选。SAM 2.1 接收内部点和外接框。两期分别分割，按与千问区域的重叠及 SAM 评分选择。弱变化复核另提最多 3 个低于原阈值的独立候选，检查两期形状差异。全程未用真值选点、画框或选择预测。变化样本以建设用地为主，空图响应可能包含未标变化。</p>
+<p id="samRules" hidden>SAM 3.1 从同一批候选提取外接框，每个框独立提示。文字提示单独运行，按指令翻译地类，双时相固定用 building。两期建筑差异允许 2 像素位移，过滤小于 16 像素的连通区。融合从修边结果出发，单期仅在文字有响应时改动千问置信度接近阈值的位置，双期仅增加千问有一定响应的建筑差异。两版提示形式不同，结果反映整套方案的表现。</p>
 </details>
 <script id="samData" type="application/json">__SAM_SCORES__</script>
 <script id="samSamples" type="application/json">__SAM_EXAMPLES__</script>
@@ -25,7 +28,17 @@
 (()=>{
  const $=id=>document.getElementById('sam'+id);
  const d=JSON.parse($('Data').textContent);
- const labels={base:'原千问',edge:'仅修边',object:'替换候选区域',recover:'修边与弱变化复核'};
+ const latest=!!d.protocol.sam31;
+ $('Title').textContent='4B 与 SAM '+(latest?'3.1':'2.1')+' · 同图对照';
+ $('Concept').hidden=$('Rules').hidden=!latest;
+ const names={edge:'仅修边',object:'替换候选区域',recover:'修边与弱变化复核'};
+ const labels={base:'原千问'};
+ for(const [k,name] of Object.entries(names))labels[k]=(latest?'3.1 · ':'2.1 · ')+name;
+ if(latest){
+   labels.concept='3.1 · 文字提示';labels.fused='3.1 · 修边与文字融合';
+   for(const [k,name] of Object.entries(names))labels['previous_'+k]='2.1 · '+name;
+ }
+ for(const [k,name] of Object.entries(labels))if(k!=='base')$('Method').add(new Option(name,k));
  const classes=['耕地','林地','水域','草地','居民地','道路','大棚','园地','裸地','硬化地表'];
  const pct=x=>(100*x).toFixed(2)+'%', num=x=>x.toLocaleString('zh-CN');
  $('Count').textContent='已核验 584 条 · 正确路由 '+d.routed;
@@ -57,7 +70,7 @@
    line(table.createTHead(),['处理方式',...names],'th');
    const body=table.createTBody();
    for(const [k,name] of Object.entries(labels)){
-     if((mode==='effect'&&k==='base')||(['edge','iou'].includes(mode)&&k==='recover'))continue;
+     if((mode==='effect'&&k==='base')||(['edge','iou'].includes(mode)&&k.endsWith('recover')))continue;
      line(body,[name,...values(d.rows[k],k)],'td');
    }
    $('Table').replaceChildren(table);$('Note').textContent=note;

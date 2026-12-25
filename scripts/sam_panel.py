@@ -70,7 +70,7 @@ def ratio(c):
     return t/max(1,t+f+n)
 
 
-def summarize(rows):
+def summarize(rows, *, modes=MODES, protocol=PROTOCOL):
     require([r["index"] for r in rows]==list(range(SIZE)),"Missing or reordered rows")
     seg,cd = rows[:200],rows[200:]
     require(all(r["source"] for r in seg) and all(r["source"] is None for r in cd),"Wrong task")
@@ -79,9 +79,9 @@ def summarize(rows):
     require(len(small)==224 and len(empty)==160 and all(r["positive"]*100<=r["pixels"] for r in small)
             and sum(r["positive"]*1000<=r["pixels"] for r in small)==96, "Wrong change strata")
     for r in rows:
-        require(set(r["metrics"])==set(MODES) and all(c["tp"]+c["fn"]==r["positive"]
+        require(set(r["metrics"])==set(modes) and all(c["tp"]+c["fn"]==r["positive"]
                 and r["positive"]+c["fp"]<=r["pixels"] for c in r["metrics"].values()), "Truth mismatch")
-    groups = {m:defaultdict(dict) for m in MODES}
+    groups = {m:defaultdict(dict) for m in modes}
     names = Counter()
     for r in seg:
         cls,g = r["source"].split("@",1)
@@ -91,7 +91,7 @@ def summarize(rows):
             groups[m][g].setdefault(label,Counter()).update(c)
     require(names==dict.fromkeys(LABEL,20),"Satellite balance changed")
     result = {}
-    for m in MODES:
+    for m in modes:
         classes = {}
         for label in LABEL:
             vals = Counter()
@@ -117,11 +117,11 @@ def summarize(rows):
                          empty=sum(v>0 for v in fp),empty_fp=sum(fp),small_fp=totals["fp"],
                          empty_medium=sum(v*1000>=r["pixels"] for v,r in zip(fp,empty)),
                          empty_large=sum(v*100>=r["pixels"] for v,r in zip(fp,empty)))
-    effects = paired_masks(groups,FOCUS,names=MODES,contrasts=[("base",m) for m in MODES[1:]])
-    tp,fp,fn = np.array([[[r["metrics"][m][k] for k in ("tp","fp","fn")] for m in MODES]
+    effects = paired_masks(groups,FOCUS,names=modes,contrasts=[("base",m) for m in modes[1:]])
+    tp,fp,fn = np.array([[[r["metrics"][m][k] for k in ("tp","fp","fn")] for m in modes]
                          for r in small]).transpose(2,0,1)
     delta = paired_iou(tp,tp+fp+fn)
-    for j,m in enumerate(MODES[1:],1):
+    for j,m in enumerate(modes[1:],1):
         effects[m+" − base"]["small"] = [float(x[j]) for x in delta]
     stats = {}
     for name,subset in (("segment",seg),("change",cd)):
@@ -129,7 +129,7 @@ def summarize(rows):
         for r in subset:
             count.update(r["stats"])
         stats[name] = dict(count)
-    return dict(rows=result,effects=effects,stats=stats,protocol=PROTOCOL,routed=sum(r["route_ok"] for r in rows),
+    return dict(rows=result,effects=effects,stats=stats,protocol=protocol,routed=sum(r["route_ok"] for r in rows),
                 groups=len(groups["base"]))
 
 

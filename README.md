@@ -1,8 +1,10 @@
 # Qwen 遥感指令解译
 
-[12 月 24 日 · 4B 指令边界、多尺度解码和双时相对齐](docs/DETAIL.md) · [本机实时看板](http://127.0.0.1:17869/#detail) · [上轮结构实测](docs/ATLAS_EFFECTS.md) · [训练交接](docs/HANDOFF.md)
+[12 月 25 日 · 4B 与 SAM 3.1 同图对照](docs/SAM31.md) · [本机实时看板](http://127.0.0.1:17869/#sam) · [联合解码](docs/CASCADE.md) · [掩膜查询](docs/QUERY.md) · [扩量实验](docs/SCALE.md) · [训练交接](docs/HANDOFF.md)
 
-新一轮已开始联合训练。看板分别列出七类分割、边界 F1、小变化找回质量和空标注响应，按完成的验证阶段更新。默认权重保持不变。
+千问联合模型继续使用单份权重。看板按验证阶段更新七类分割、边界 F1、小变化找回质量和空标注响应。固定子集上的 SAM 3.1 辅助推理单独比较，默认推理保持不变。
+
+[12 月 24 日 · 4B 指令边界、多尺度解码和双时相对齐](docs/DETAIL.md) · [上轮结构实测](docs/ATLAS_EFFECTS.md)
 
 [4B 分割边界与小变化续训](docs/REFINE.md) · [实测对照](docs/REFINE_RESULTS.md) · [离线指标看板](docs/4B-refine.html) · [原工作区图像看板](http://127.0.0.1:17869/#refine)
 

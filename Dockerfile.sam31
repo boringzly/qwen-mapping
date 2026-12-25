@@ -1,0 +1,20 @@
+# Build with a minimal context containing only this file and the pinned Meta archive.
+ARG BASE=qwen-mapping:4b-20261216
+FROM ${BASE}
+USER root
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1
+RUN python -m pip install --no-cache-dir --no-build-isolation --no-deps \
+      timm==1.0.22 ftfy==6.1.1 iopath==0.1.10 portalocker==3.2.0 decord==0.6.0
+COPY sam31.tar.gz /tmp/sam31.tar.gz
+RUN echo "91f0211eb65cf8a8d50fff88acb008c8aff12d2333c0150dfa62c62f8fc966af  /tmp/sam31.tar.gz" | sha256sum -c - && \
+    mkdir /opt/sam31 && tar xzf /tmp/sam31.tar.gz -C /opt/sam31 --strip-components=1 \
+      sam3-8a0d491a3db545df8ef4a72893a01dbb5de8a33d/sam3 \
+      sam3-8a0d491a3db545df8ef4a72893a01dbb5de8a33d/LICENSE && \
+    sed -i 's/device="cuda"/device=("cuda" if torch.cuda.is_available() else "cpu")/g' \
+      /opt/sam31/sam3/model/position_encoding.py /opt/sam31/sam3/model/decoder.py
+RUN sed -i 's/scale = scale.pin_memory().to/scale = (scale.pin_memory() if boxes_xyxy.is_cuda else scale).to/;s/img_feats, boxes_xyxy.float()/img_feats if img_feats.is_cuda else img_feats.float(), boxes_xyxy.float()/' \
+      /opt/sam31/sam3/model/geometry_encoders.py
+ENV PYTHONPATH="/opt/sam31" HF_HUB_OFFLINE=1
+RUN python -c "from sam3.model.sam3_multiplex_detector import Sam3MultiplexDetector; from sam3.model.sam3_image_processor import Sam3Processor"
+LABEL org.opencontainers.image.source="https://github.com/facebookresearch/sam3" \
+      org.opencontainers.image.revision="8a0d491a3db545df8ef4a72893a01dbb5de8a33d"
