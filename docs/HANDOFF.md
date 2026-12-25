@@ -1,8 +1,14 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 25 日。先读[小变化漏检与误报](RESCUE.md)、[指令边界与对齐](DETAIL.md)、[多类辅助与解码器](ATLAS.md)、[掩膜对照](DECODER.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 26 日。先读[周末地图专家计划](MAP_WEEKEND.md)、[查询解码](QUERY.md)、[扩量计划](SCALE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**12 月 26 日 00:26（北京时间）。** [多尺度和边界监督](MAP_WEEKEND.md)已完成，核对了 1,000 条指令、预测图、训练特征、冻结权重和配对区间。多尺度加边界监督的七类边界 F1 为 19.97%，相对同结构提高 0.74 个百分点，七类 mIoU 为 49.35%。暂保留原 49.56% 编码地图专家。看板新增逐类比较、三种地图解码器的同图切换及下一组进度。
+
+- [4B 查询 B 批](QUERY.md)只核验了分割，semantic77 和 transport77 七类 mIoU 为 42.61% 和 41.68%。两卡正在评测变化，等 change 和 legacy 完成后复核全部结果。B 批对照是 tiles77 的 944 对小变化全漏。两个通道后续 scale、transfer 都在等前序，保持不动。
+- 新增原始千问 4B 视觉特征与 FLUX.2 VAE 的三组分割对照。缓存控制器 `tools/maps-1226-02/scripts/run_qwen_land_cache.sh` 已启动，约 1,516 / 9,100 张。训练控制器 `tools/maps-1226-03/scripts/run_land_fusion.sh` 等待缓存核验。均使用离线 CPU 容器。查看 `logs/maps-qwen-land*.log`、`logs/maps-land-fusion-03.log`，以及 `work/runs/maps-v1` 下的 `qwen-land-cache/checked.json`、`land-fusion/status.json`。完成后用 `bash tools/maps-1226-04/scripts/flux_container.sh python -m scripts.land_detail_audit --fusion` 核验训练特征、预测和同图统计。仅提交聚合结果，图库留在本机。
+- `registered` 约 592 / 1,000，`cd-encoding` 约 3,789 / 13,200。双时相专家控制器仍在等缓存，无需重启。两卡有软件温控降频，记录开始以来 63 次每分钟采样未见硬件温控降频。完整命令见下方记录。
 
 **12 月 25 日 23:24（北京时间）。** [地图专家与千问联合解译](MAP_WEEKEND.md)的 200 条生成地图、180 条同图复验及[544 对变化诊断](QUERY.md)均已结束并复核。原图加色表直接生成七类 mIoU 9.82%，增加示范为 6.02%。同批千问 42.24%，原联合规则 42.25%。不要将生成图用于训练。仍保留 49.56% 的独立对齐编码地图专家，完整联合评测尚在运行。看板已更新，图像仅供本机浏览。
 

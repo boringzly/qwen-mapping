@@ -33,14 +33,20 @@ def audit():
         p=out/'features'/f'{i}.npy'
         assert feat[str(i)]==checksum(p) and parse(p.with_suffix('.json'))==dict(keys=[key(r) for r in tr[i:i+2]],sha=feat[str(i)])
     print('checked features',len(feat),len(tr))
+    pairs=[('tiles','rgb'),('tiles','rgb_vae'),('rgb','rgb_vae')]
+    return compare_maps(out,base,val,controls,lambda tile:maps_for(tile,index),pairs)
+
+
+def compare_maps(out,base,val,controls,read_maps,pairs):
+    require(__debug__ and not torch.cuda.is_available(),"Use the CPU image without -O")
     ref,gpu,truth=reference()
-    names=['tiles',*m.ARMS]
+    names=['tiles',*controls]
     gs={'tiles':gpu}
     stats={}
-    for k in m.ARMS:
+    for k in controls:
         stats[k]=defaultdict(Counter)
         gs[k]=defaultdict(lambda:defaultdict(Counter))
-    mat={k:np.zeros((11,11),dtype=np.int64) for k in m.ARMS}
+    mat={k:np.zeros((11,11),dtype=np.int64) for k in controls}
     ids={g:str(i) for i,g in enumerate(sorted({r['group'] for r in val}))}
     obs=defaultdict(Counter)
     items=defaultdict(list)
@@ -50,7 +56,8 @@ def audit():
     for tile,rs in items.items():
         a,b=rs
         assert a['mask']==b['mask'] and a['group']==b['group'] and a['foreground']!=b['foreground']
-        pred=maps_for(tile,index)
+        pred=read_maps(tile)
+        assert set(pred)==set(controls)
         y=target(base,a)
         valid=y!=255
         for k,p in pred.items():
@@ -81,11 +88,11 @@ def audit():
         result[k]=dict(summary,counts={LABELS[i]:dict(c) for i,c in v.items()},matrix=dense.tolist(),dense=dense_iou.tolist())
         print(k,'seven/edge ten/edge',summary['seven'],summary['ten'],'dense7/10',dense_iou[1:8].mean(),dense_iou[1:].mean())
         print('dense',np.round(dense_iou*100,2))
-    pairs=[('tiles','rgb'),('tiles','rgb_vae'),('rgb','rgb_vae')]
     effects=paired_masks(gs,FOCUS,names=names,contrasts=pairs)
     print('effects',effects)
-    print('road',result['rgb_vae']['counts']['道路'])
-    print('class_deltas',[(n, round((result['rgb_vae']['classes'][n][0]-ref['classes'][n]['iou'])*100,2)) for n in LABELS[1:]])
+    for k in controls:
+        print(k,'road',result[k]['counts']['道路'])
+        print(k,'class_deltas',[(n, round((result[k]['classes'][n][0]-ref['classes'][n]['iou'])*100,2)) for n in LABELS[1:]])
     return dict(train=DIGEST,val=SAT_SHA,weights=checksum(out/'epoch.pt'),scores=checksum(out/'scores.json'),
          effects=effects,rows=result,seven=list(FOCUS),labels=list(LABELS),unique=len(items),groups=len(ids),n=len(val))
 

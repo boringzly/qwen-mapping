@@ -104,6 +104,88 @@ if($d.aligned.stage -eq 'complete' -and (Test-Path -LiteralPath $auditPath)){
        $pack['items'].Count -ne 10){throw 'Examples not aligned'}
     $d.alignedGallery=$pack['items']
 }
+$detailAuditPath=Join-Path $PSScriptRoot '../docs/LAND_DETAIL_AUDIT.json'
+if($d.landDetail.stage -eq 'complete' -and $d.alignedAudit -and (Test-Path -LiteralPath $detailAuditPath)){
+    $detailAudit=[IO.File]::ReadAllText($detailAuditPath)|ConvertFrom-Json -AsHashtable
+    if($detailAudit.scores -ne $d.landDetail.scores -or $detailAudit.reference -ne $d.aligned.scores -or
+       $detailAudit.val -ne $d.aligned.val -or $detailAudit.train -ne $d.train -or $detailAudit.n -ne 1000 -or
+       $detailAudit.unique -ne 500 -or $detailAudit.groups -ne 79 -or $detailAudit.effects.Count -ne 6 -or
+       $detailAudit.labels.Count -ne 11 -or $detailAudit.rows.Count -ne 3){throw 'Invalid land detail audit'}
+    $hash='9ab785e3a8bca2f65c0be72331a92f3946824c1bc0b092201397491a0889538e'
+    $dest=Join-Path $Dir 'private-land-detail.json'
+    if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $hash){
+        $tmp="$dest.$PID.tmp"
+        try{
+            & $Connect -Download work/runs/maps-v1/private-land-detail.json -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Changed land detail gallery'}
+            [IO.File]::Move($tmp,$dest,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $pack=[IO.File]::ReadAllText($dest)|ConvertFrom-Json -AsHashtable
+    if($pack.scores -ne $detailAudit.scores -or $pack.gallery -ne $d.flux.gallery -or
+       $pack['items'].Count -ne 10){throw 'Incomplete land detail gallery'}
+    foreach($i in 0..9){
+        $item=$pack['items'][$i]
+        if($item.prompt -ne $d.alignedGallery[$i].prompt -or $item.arms.context.Count -ne 3 -or
+           $item.arms.boundary.Count -ne 3){throw 'Different example or missing comparison'}
+    }
+    $d.detailAudit=$detailAudit
+    $d.detailGallery=$pack['items']
+}
+$fusion=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s land-fusion/plan.json; then
+    sha256sum land-fusion/plan.json qwen-land-cache/plan.json
+    find qwen-land-cache -maxdepth 1 -name '*.npy' -type f -printf . | wc -c
+    if test -s qwen-land-cache/checked.json; then
+        base64 -w0 qwen-land-cache/checked.json
+        printf '\n'
+        sha256sum qwen-land-cache/index.json
+        if test -s land-fusion/status.json; then
+            base64 -w0 land-fusion/status.json
+            printf '\n'
+            if test -s land-fusion/scores.json; then
+                sha256sum land-fusion/scores.json land-fusion/predictions.json land-fusion/epoch.pt
+                base64 -w0 land-fusion/scores.json
+                printf '\n'
+            fi
+        fi
+    fi
+fi
+'@) -join "`n"
+if($fusion){
+    $lines=$fusion -split '\r?\n' | Where-Object { $_ }
+    $plan='e168afb59198cb9df9c4ab3b7c05ede42d2348c38a460e878704d882c7419a22'
+    $qplan='bd9781437a8c087740d6935977806847cec3fd6ad8b328d30d0df1a674505f62'
+    if($lines[0] -ne "$plan  land-fusion/plan.json" -or $lines[1] -ne "$qplan  qwen-land-cache/plan.json" -or
+       $lines[2] -notmatch '^\d+$' -or [int]$lines[2] -gt 9100){throw 'Changed Qwen feature plan'}
+    $f=@{stage='encode';n=[int]$lines[2];total=9100}
+    if($lines.Count -ge 5){
+        $features=ConvertFrom-MapPanelPayload $lines[3]
+        if($features.n -ne 9100 -or $f.n -ne 9100 -or $features.plan -ne $qplan -or
+           $lines[4] -ne "$($features.index)  qwen-land-cache/index.json"){throw 'Incomplete Qwen features'}
+        $f.stage='ready'
+    }
+    if($lines.Count -ge 6){
+        $f=ConvertFrom-MapPanelPayload $lines[5]
+        $totals=@{train=9104;validation=500;complete=1000}
+        if($f.plan -ne $plan -or $f.val -ne $d.aligned.val -or $f.train -ne $d.train -or
+           $f.total -ne $totals[$f.stage] -or $f.n -lt 1 -or $f.n -gt $f.total){throw 'Unexpected fusion status'}
+        if($f.stage -eq 'complete' -or $f.rows){
+            if($lines.Count -ne 10 -or $f.stage -ne 'complete' -or $f.n -ne 1000 -or
+               $lines[6] -ne "$($f.scores)  land-fusion/scores.json"){throw 'Missing fusion metrics'}
+            $scores=ConvertFrom-MapPanelPayload $lines[9]
+            if($scores.n -ne 1000 -or $scores.unique -ne 500 -or $scores.plan -ne $plan -or
+               $lines[7] -ne "$($scores.index)  land-fusion/predictions.json" -or
+               $lines[8] -ne "$($scores.weights)  land-fusion/epoch.pt" -or $scores.rows.Count -ne 3 -or
+               !$scores.rows.vae -or !$scores.rows.qwen -or !$scores.rows.joint){throw 'Unmatched fusion report'}
+            $f.rows=$scores.rows
+        }
+    }
+    $d.landFusion=$f
+}
 $registered=(& $Connect -Command @'
 cd work/runs/maps-v1
 if test -s registered/plan.json; then

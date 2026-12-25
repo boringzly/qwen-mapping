@@ -53,11 +53,16 @@
 <div class="scroll" id="mpLandClass"></div>
 <p class="small" id="mpDetailStage"></p>
 <div class="scroll" id="mpDetailScores"></div>
+<p class="small" id="mpDetailEffect"></p>
+<div class="scroll" id="mpDetailClasses"></div>
+<p class="small" id="mpFusionStage"></p>
+<div class="scroll" id="mpFusionScores"></div>
 <p class="small" id="mpPairStage"></p>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
 <div id="mpAlignedPicker" hidden>
 <label>同图对照 <select id="mpAlignedImage"></select></label>
+<label id="mpDecoderLabel" hidden>地图解码器 <select id="mpDecoder"><option value="rgb_vae">原编码地图</option><option value="context">多尺度</option><option value="boundary">多尺度加边界监督</option></select></label>
 <p class="small">误差图中白色表示正确提取，橙色表示误报，蓝色表示漏分，灰色表示忽略区域。样例与下方生成试验共用十张预选影像。</p>
 <div class="mp-grid" id="mpAlignedGallery"></div>
 </div>
@@ -220,6 +225,20 @@ if(d.landDetail){
  $('DetailStage').textContent='多尺度解码与边界监督 · '+stage[t.stage]+' '+num(t.n)+' / '+num(t.total)+'。两组均保留 RGB 和冻结的 FLUX.2 编码器。';
  if(t.rows)grid('DetailScores',['高分辨率地图','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],['context','boundary'].map(k=>[k==='context'?'多尺度':'多尺度加边界监督',...t.rows[k].seven.map(pct),...t.rows[k].ten.map(pct)]));
 }
+if(d.detailAudit){
+ const a=d.detailAudit,e=a.effects['boundary − context'];
+ const ci=v=>(v[0]>0?'+':'')+v[0].toFixed(2)+' 个百分点（95% 区间 '+v[1].toFixed(2)+' 至 '+v[2].toFixed(2)+'）';
+ $('DetailEffect').textContent='79 个空间组配对比较。多尺度模型加边界监督后，边界 F1 变化 '+ci(e.edge)+'，七类 mIoU 变化 '+ci(e.macro)+'。下表按同一批指令统计，空标注误报以像素计。';
+ grid('DetailClasses',['地类','原编码地图 IoU','多尺度 IoU','加边界监督 IoU','多尺度边界 F1','加监督边界 F1','加监督召回率','加监督空标误报'],a.labels.slice(1).map(c=>{
+   const m=a.rows.context.classes[c],b=a.rows.boundary.classes[c],v=a.rows.boundary.counts[c];
+   return [c,pct(a.rows.rgb_vae.classes[c][0]),pct(m[0]),pct(b[0]),pct(m[1]),pct(b[1]),pct(v.tp/(v.tp+v.fn)),num(v.empty_fp)];
+ }));
+}
+if(d.landFusion){
+ const f=d.landFusion,stage={encode:'千问训练影像编码',ready:'千问编码已核验',train:'三组同步训练',validation:'整图验证',complete:'已验证指令'};
+ $('FusionStage').textContent='千问视觉特征与 FLUX.2 图像编码 · '+stage[f.stage]+' '+num(f.n)+' / '+num(f.total)+'。固定两种编码器，比较局部 RGB 加千问视觉、加 FLUX 编码和同时加入两者。仅训练地类解码器，未调用语言模型或扩散生成器。';
+ if(f.rows)grid('FusionScores',['附加特征','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],Object.entries({vae:'FLUX.2 编码',qwen:'千问视觉',joint:'两种特征融合'}).map(([k,label])=>[label,...f.rows[k].seven.map(pct),...f.rows[k].ten.map(pct)]));
+}
 if(d.changeExpert){
  const t=d.changeExpert,stage={encode:'训练影像编码',ready:'已核验编码',train:'同步训练',validation:'整图验证',complete:'验证完成'};
  $('PairStage').textContent='双时相变化专家 · '+stage[t.stage]+'。已编码 '+num(t.encoded)+' / 13,200 对，训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。两组均用 RGB，第二组增加冻结的 FLUX.2 图像编码特征。';
@@ -286,15 +305,18 @@ if(d.panels){
 if(!cases.length)return;
 if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt)){
  $('AlignedPicker').hidden=false;
+ $('DecoderLabel').hidden=!d.detailGallery;
  cases.forEach((c,i)=>$('AlignedImage').add(new Option(c.prompt,i)));
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
+  const k=$('Decoder').value,view=d.detailGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
+  const compare=view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('AlignedGallery').replaceChildren();
-  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],['局部 RGB 地图',a.maps.rgb],['加入 FLUX 编码的地图',a.maps.rgb_vae],['指令真值',c.truth],['千问原始掩膜',c.masks.base],['编码地图指令掩膜',a.masks.rgb_vae],['编码地图误差',a.errors]]){
+  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){
    const card=document.createElement('article'),img=new Image();img.src=src;img.alt=title;card.append(title,img);$('AlignedGallery').append(card);
   }
  }
- $('AlignedImage').onchange=drawExpert;drawExpert();
+ $('Decoder').onchange=$('AlignedImage').onchange=drawExpert;drawExpert();
 }
 if(f){
 const labels={base:'千问原始预测',sam:'千问与 SAM 修边',plain:'只给色表',example:'给一对示范',joint:'千问与两位专家'};
