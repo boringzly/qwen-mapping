@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 06:40（北京时间）。** [高分辨率融合三组](MAP_PYRAMID.md)已复核，edge 通过可选推理入口 `--experts pyramid` 接入。七类 mIoU 和边界 F1 为 54.35% 和 22.16%。这是外接专家，尚未回训到 4B。十张同图切换及指标已用浏览器核验。服务器 `tools/maps-1226-27` 含推理与只读复算 `scripts.pyramid_errors`，不要重新启动高分辨率三组。
+
+- [四组续训](MAP_WEEKEND.md)已在独立 CPU 镜像运行，查 `logs/maps-land-support-26.log` 和 `work/runs/maps-v1/land-support-v2`，已过 100 / 4,552 步。旧目录 `land-support` 无检查点，保留诊断，勿启动。新版本脚本 `tools/maps-1226-26/scripts/run_land_support.sh`。完成后核对 `audit.json`、四组权重、2,000 张输出、15 组配对比较和独立私有图库。以 resume 为续训对照，先查草地空标误报与道路召回，再看大类和边界。
+- GPU 0、1 的 expanded 和 uniform 处于训练阶段，06:39 报告为 4,215 和 4,740 / 6,792 步。两卡仍有软件温控，未见硬件温控及新增 Xid。transfer 在等待。SAM 3.1 整图修边约 340 / 500，变化专业模型约 8,800 / 13,200 步，双时相千问特征约 3,064 / 13,200 对。三组变化融合控制器等待特征核验。保留在途作业，以实时日志为准。
+
 **12 月 26 日 05:37（北京时间）。** [首两组扩量的完整三任务结果](SCALE_CHANGE.md)已通过逐对核验。adapt、adapt_query 在 3,964 对小变化中的全漏分别为 735、753 对，均低于 tiles 的 875 对且六项误报均下降。变化 IoU 分别为 36.64%、36.75%。同时注意较大变化像素召回率和检测 F1 均有损失。原 31 组共同漏掉的 707 对中有 616 对仍被两组全漏。两组已经完成，复算 `change-recovery/adapt*.json` 和 `scale-change-adapt.json` 已归档，无需再跑。
 
 - GPU 0 和 1 已自动接续 expanded 和 uniform。05:36 报告分别为 1,075 和 1,335 / 6,792 步。继续查看三阶段完成标记，全部完成后复算两组的 change_recovery 再运行 `scripts.scale_change_audit coverage`，同时对照 uniform 与 adapt。transfer 两个通道继续等待。两卡仍有软件温控，未见硬件温控。保留温度记录，继续核查 Xid。

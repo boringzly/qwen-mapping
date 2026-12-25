@@ -25,7 +25,7 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 def route(task,prompt,shape,mode):
     if task=="detect":
         return "boxes",None
-    fixed = mode in ("aligned","fusion","vote")
+    fixed = mode in ("aligned","fusion","vote","pyramid")
     if fixed and (task!="segment" or shape!=(512,512) or
                             any(s in prompt for s in ("非","除","不","以外","之外","反选","背景"))):
         return "unsupported",None
@@ -53,9 +53,12 @@ def experts(pred,inputs,prompt,folder,mode):
     info=dict(route=selected,selected="mask.png")
     if selected=="unsupported":
         return info
-    if selected in ("fusion","vote"):
+    if selected in ("fusion","vote","pyramid"):
         if len(images)!=1:
             return dict(route="unsupported",selected="mask.png")
+        if selected=="pyramid":
+            from scripts.pyramid_predict import predict
+            return predict(images[0],label,folder)
         from scripts.fusion_predict import predict
         return predict(images[0],label,folder,selected)
     if selected=="aligned":

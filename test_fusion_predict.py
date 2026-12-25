@@ -15,8 +15,32 @@ from scripts.map_data import LABELS, paint
 
 
 class InferenceTests(TestCase):
+    def test_pyramid(self):
+        from scripts import pyramid_predict as p
+        from scripts.expert_predict import experts
+        seq = np.arange(512*512,dtype=np.int32).reshape(512,512)
+        code = (seq%11).astype(np.uint8)
+        frames = dict(native=[torch.zeros(3,512,512,dtype=torch.uint8)])
+        with patch.object(p,"classify",return_value=code),tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            (path/"mask.png").write_bytes(b"keep")
+            r = experts(dict(task="segment"),frames,"提取道路",path,"pyramid")
+            self.assertEqual((r["label"],r["decoders"],r["decoder_checkpoint"]),(6,["edge"],p.WEIGHTS))
+            self.assertEqual((path/"mask.png").read_bytes(),b"keep")
+            for k,v in (("selected",(code==6)*255),("class_ids",code),("color_map",paint(code))):
+                with Image.open(path/r[k]) as img:
+                    np.testing.assert_array_equal(np.asarray(img),v)
+            both = dict(native=frames["native"]*2)
+            r = experts(dict(task="segment"),both,"提取道路",path,"pyramid")
+            self.assertEqual(r["selected"],"mask.png")
+        threads = torch.get_num_threads()
+        with patch.object(p,"load_model",side_effect=ValueError("wrong hash")):
+            with self.assertRaises(ValueError):
+                p.classify(np.zeros((512,512,3),np.uint8))
+        self.assertEqual(torch.get_num_threads(),threads)
+
     def test_only_supported_queries(self):
-        for k in ("fusion","vote"):
+        for k in ("fusion","vote","pyramid"):
             self.assertEqual(route("segment","提取水体",(512,512),k),(k,3))
             self.assertEqual(route("detect","道路",(512,512),k),("boxes",None))
             for q,s,t in (("提取道路和大棚",512,"segment"),("工厂",512,"segment"),

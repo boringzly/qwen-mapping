@@ -9,7 +9,7 @@ function ConvertFrom-MapPanelPayload([string]$Value) {
     $strict.GetString([Convert]::FromBase64String($Value)) | ConvertFrom-Json -AsHashtable
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -415,8 +415,11 @@ if($repair){
         Import-VerifiedMapGallery 'fusion-sam' $a.gallery $a.scores @('expand','mutual')
     }
 }
-$pyramid=(& $Connect -Command @'
-cd work/runs/maps-v1/land-pyramid-v2 2>/dev/null || exit 0
+function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
+                              [string[]]$Arms,[int]$Steps) {
+    if($Study -notin 'land-pyramid-v2','land-support-v2'){throw 'Invalid study directory'}
+    $command=@'
+cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
     sha256sum plan.json
     base64 -w0 status.json
@@ -427,34 +430,51 @@ if test -s status.json; then
         printf '\n'
         base64 -w0 audit.json
         printf '\n'
-        sha256sum private-gallery.json
+        sha256sum private-gallery.json audit.json
     fi
 fi
-'@) -join "`n"
-if($pyramid){
-    $lines=@($pyramid -split '\r?\n'|Where-Object { $_ })
-    $plan='5dae719d55aa6d2269f4049564cd26e0dd62f3d9e053a2770bc13b3bc5f37928'
+'@
+    $lines=@((& $Connect -Command $command.Replace('STUDY',$Study)) -split '\r?\n'|Where-Object { $_ })
+    if(!$lines.Count){return}
     $st=ConvertFrom-MapPanelPayload $lines[1]
-    $sizes=@{train=9104;validation=500;complete=1000}
-    if($lines[0] -ne "$plan  plan.json" -or $st.plan -ne $plan -or $st.train -ne $d.train -or $st.val -ne $d.aligned.val -or
-       $st.total -ne $sizes[$st.stage] -or $st.n -le 0 -or $st.n -gt $st.total -or $lines.Count -notin @(2,8)){
-        throw 'Unexpected pyramid study'
+    $sizes=@{train=$Steps;validation=500;complete=1000}
+    if($lines[0] -ne "$Plan  plan.json" -or $st.plan -ne $Plan -or $st.train -ne $d.train -or $st.val -ne $d.aligned.val -or
+       $st.total -ne $sizes[$st.stage] -or $st.n -le 0 -or $st.n -gt $st.total -or $lines.Count -notin @(2,9)){
+        throw "Unexpected study $Study"
     }
-    $d.pyramid=@{stage=$st.stage;n=$st.n;total=$st.total}
-    if($lines.Count -eq 8){
+    $d[$Key]=@{stage=$st.stage;n=$st.n;total=$st.total}
+    if($lines.Count -eq 9){
         $sc=ConvertFrom-MapPanelPayload $lines[5]
         $a=ConvertFrom-MapPanelPayload $lines[6]
-        if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $plan -or
+        $pairs=($Arms.Count+2)*($Arms.Count+1)/2
+        if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $Plan -or
            $lines[2] -ne "$($a.scores)  scores.json" -or $lines[3] -ne "$($sc.index)  predictions.json" -or
            $lines[4] -ne "$($a.weights)  epoch.pt" -or $a.weights -ne $sc.weights -or $a.val -ne $st.val -or
-           $a.reference -ne 'cdd489fecf2799a25599d9de4bab012345d8ced4a0acfdbf83425a5e2cb22493' -or
-           $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or
-           $a.effects.Count -ne 10 -or $a.rows.Count -ne 4 -or $sc.rows.Count -ne 3){throw 'Unverified pyramid results'}
-        $d.pyramid.audit=$a
-        if($lines[7] -cnotmatch '^([0-9a-f]{64})  private-gallery\.json$'){throw 'Missing pyramid gallery'}
-        Import-VerifiedMapGallery 'land-pyramid-v2' $Matches[1] $a.scores @('fine','edge','focal')
+           $a.reference -ne $Reference -or $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or
+           $a.groups -ne 79 -or $a.effects.Count -ne $pairs -or $a.rows.Count -ne ($Arms.Count+1) -or
+           $sc.rows.Count -ne $Arms.Count -or $lines[8] -cnotmatch '^([0-9a-f]{64})  audit\.json$'){
+            throw "Unverified results $Study"
+        }
+        $digest=$Matches[1]
+        if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
+           ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge))){
+            throw "Unexpected reference $Study"
+        }
+        foreach($arm in $Arms){
+            if(!$sc.rows[$arm] -or !$a.rows[$arm] -or $a.rows[$arm].counts.Count -ne 10){
+                throw "Missing decoder $arm"
+            }
+        }
+        $d[$Key].audit=$a
+        if($lines[7] -cnotmatch '^([0-9a-f]{64})  private-gallery\.json$'){throw 'Missing decoder gallery'}
+        Import-VerifiedMapGallery $Study $Matches[1] $a.scores $Arms
     }
 }
+$pyramidAudit='9c4e62f6d124999267b3eeccfc1f20a719bc7f319da3aee7645d184ceca8a667'
+Add-MapDecoderStudy 'land-pyramid-v2' 'pyramid' '5dae719d55aa6d2269f4049564cd26e0dd62f3d9e053a2770bc13b3bc5f37928' `
+    'cdd489fecf2799a25599d9de4bab012345d8ced4a0acfdbf83425a5e2cb22493' @('fine','edge','focal') 9104
+Add-MapDecoderStudy 'land-support-v2' 'support' '5a5779922e14d0b7a3890cd0a1b151ac26a3e4ffe31001856de93b3676cff01c' `
+    $pyramidAudit @('resume','absent','sparse','both') 4552
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
 if test -s status.json; then

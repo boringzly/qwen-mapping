@@ -14,6 +14,7 @@
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
 <div id="mpHighlights" hidden>
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
+<button id="mpSeeEdge" type="button" hidden>看高分辨率边界对照</button>
 <button id="mpSeeMasks" type="button">看投票掩膜与分歧区</button></div>
 <p id="mpConclusion"></p>
 <div class="scroll" id="mpBench"></div>
@@ -41,6 +42,8 @@
 <div class="scroll" id="mpSamRepairScores"></div>
 <p id="mpPyramidNote" class="small"></p>
 <div class="scroll" id="mpPyramidScores"></div>
+<p id="mpSupportNote" class="small"></p>
+<div class="scroll" id="mpSupportScores"></div>
 <p class="small" id="mpTransferNote"></p>
 <div class="scroll" id="mpTransferSupport"></div>
 <div class="flex"><b>4B 单模型 · 联合训练</b>
@@ -209,16 +212,30 @@ if(d.fusionSam){
   }));
  }
 }
+const emptyPixels=v=>Object.values(v.counts).reduce((s,c)=>s+c.empty_fp,0);
+const supportNames={resume:'原损失续训',absent:'抑制缺席类别',sparse:'逐图逐类 Dice',both:'两项联合'};
+function decoderScores(id,a,names){
+ grid(id,['融合地图','七类 mIoU','边界 F1','十类 mIoU','道路 IoU','道路召回','空标误报像素','其中草地'],Object.entries(names).map(([k,label])=>{
+  const v=a.rows[k],r=v.counts['道路'];
+  return [label,...v.seven.map(pct),pct(v.ten[0]),pct(v.classes['道路'][0]),pct(r.tp/(r.tp+r.fn)),num(emptyPixels(v)),num(v.counts['草地'].empty_fp)];
+ }));
+}
 if(d.pyramid){
  const p=d.pyramid;
  step('融合地图 · 高分辨率解码',p.n,p.total,{train:'三组同步训练步数',validation:'已验证独立影像',complete:p.audit?'已核验指令':'复核中'}[p.stage]);
- $('PyramidNote').textContent='新一轮在融合地图上加多尺度解码，将输出网格从 128×128 提至 256×256，再分别比较边界监督与难分像素的附加损失。';
+ $('PyramidNote').textContent='多尺度解码将输出网格从 128×128 提至 256×256。';
  if(p.audit){
-  const a=p.audit;
-  grid('PyramidScores',['融合地图','七类 mIoU','边界 F1','十类 mIoU','道路 IoU','草地空标误报'],Object.entries({joint:'原融合',fine:'高分辨率',edge:'增加边界监督',focal:'边界与难分像素'}).map(([k,label])=>{
-    const v=a.rows[k];return [label,...v.seven.map(pct),pct(v.ten[0]),pct(v.classes['道路'][0]),num(v.counts['草地'].empty_fp)];
-  }));
+  const a=p.audit,e=a.effects['edge − joint'];
+  const ci=v=>v[0].toFixed(2)+' 个百分点（95% 区间 '+v[1].toFixed(2)+' 至 '+v[2].toFixed(2)+'）';
+  $('PyramidNote').textContent+='与原融合专家比较，高分辨率加边界监督的七类 mIoU 提高 '+ci(e.macro)+'，边界 F1 提高 '+ci(e.edge)+'。空标误报中草地占 '+pct(a.rows.edge.counts['草地'].empty_fp/emptyPixels(a.rows.edge))+'。';
+  decoderScores('PyramidScores',a,{joint:'原融合',fine:'高分辨率',edge:'增加边界监督',focal:'边界与难分像素'});
  }
+}
+if(d.support){
+ const p=d.support;
+ step('融合地图 · 空标误报与窄地物',p.n,p.total,{train:'四组同步训练步数',validation:'已验证独立影像',complete:p.audit?'已核验指令':'复核中'}[p.stage]);
+ $('SupportNote').textContent='从同一份高分辨率边界权重继续训练四轮。比较按图抑制未出现的类别、按图计算各类 Dice，以及两项联合。原损失续训用于区分多训练四轮的影响。';
+ if(p.audit)decoderScores('SupportScores',p.audit,{edge:'续训前',...supportNames});
 }
 if(d.fusionTeacher){
  const t=d.fusionTeacher;
@@ -417,9 +434,13 @@ if(d.arbitration){
    const names={joint:'融合地图专家',vote:'千问路由后按类别投票',ask:'目标有分歧时用千问',ask_sam:'目标有分歧时用千问与 SAM'};
    $('Highlights').hidden=false;
    const joint=t.rows.joint.seven,vote=t.rows.vote.seven,interval=t.effects['vote − joint'].macro;
-   $('Conclusion').textContent='千问视觉与 FLUX 编码融合后，七类 mIoU 为 '+pct(joint[0])+'，边界 F1 为 '+pct(joint[1])+'。三图投票的 mIoU 为 '+pct(vote[0])+'，差值的 95% 区间为 '+interval[1].toFixed(2)+' 至 '+interval[2].toFixed(2)+' 个百分点。';
-   grid('Bench',['完整验证方案','七类 mIoU','七类边界 F1','十类 mIoU','空标误报','同图冲突'],
-     [['base','千问 4B · CPU'],['sam','千问加 SAM 修边'],['rgb_vae','原编码地图',d.registered],['qwen','仅加千问视觉的地图'],['joint','融合地图'],['vote','千问路由加三图投票']].map(([k,name,r=t])=>[name,...r.rows[k].seven.map(pct),pct(r.rows[k].ten[0]),num(r.edits[k].empty_fp),num(r.edits[k].conflict)]));
+   const high=d.pyramid?.audit?.rows.edge;
+   const baseline='三图投票的 mIoU 为 '+pct(vote[0])+'，相对原融合的差值 95% 区间为 '+interval[1].toFixed(2)+' 至 '+interval[2].toFixed(2)+' 个百分点。';
+   $('Conclusion').textContent=(high?'高分辨率融合专家的七类 mIoU 为 '+pct(high.seven[0])+'，边界 F1 为 '+pct(high.seven[1])+'。与原融合相比，200 条空标指令多报 '+num(emptyPixels(high)-emptyPixels(d.pyramid.audit.rows.joint))+' 个像素。':'千问视觉与 FLUX 编码融合后，七类 mIoU 为 '+pct(joint[0])+'，边界 F1 为 '+pct(joint[1])+'。')+baseline;
+   const bench=[['base','千问 4B · CPU'],['sam','千问加 SAM 修边'],['rgb_vae','原编码地图',d.registered],['qwen','仅加千问视觉的地图'],['joint','融合地图'],['vote','千问路由加三图投票']].map(([k,name,r=t])=>[name,...r.rows[k].seven.map(pct),pct(r.rows[k].ten[0]),num(r.edits[k].empty_fp),num(r.edits[k].conflict)]);
+   // The expert selects each query from one mutually exclusive class map.
+   if(high)bench.push(['高分辨率融合加边界监督',...high.seven.map(pct),pct(high.ten[0]),num(emptyPixels(high)),0]);
+   grid('Bench',['完整验证方案','七类 mIoU','七类边界 F1','十类 mIoU','空标误报','同图冲突'],bench);
    $('SeeMasks').hidden=!d.voteGallery;
    grid('VoteTable',['方案','七类 mIoU','边界 F1','十类 mIoU','改对','改错','空标误报','同图冲突','分歧区错误率'],Object.entries(names).map(([k,title])=>{
      const r=t.rows[k],e=t.edits[k];
@@ -488,18 +509,23 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
+ function showDecoder(k){
+  $('Decoder').value=k;
+  $('Decoder').onchange();
+  $('AlignedPicker').closest('details').open=true;
+  $('AlignedPicker').scrollIntoView({block:'start'});
+ }
  if(d.voteGallery){
   $('Decoder').add(new Option('三张地图投票','vote'));
-  $('SeeMasks').onclick=()=>{
-    $('Decoder').value='vote';
-    $('Decoder').onchange();
-    $('AlignedPicker').closest('details').open=true;
-    $('AlignedPicker').scrollIntoView({block:'start'});
-  };
+  $('SeeMasks').onclick=()=>showDecoder('vote');
+ }
+ if(d.pyramid?.audit&&$('Decoder').querySelector('option[value="edge"]')){
+  $('SeeEdge').hidden=false;
+  $('SeeEdge').onclick=()=>showDecoder('edge');
  }
  $('DecoderLabel').hidden=!d.detailGallery&&!d.fusionGallery;
  if(!d.detailGallery)for(const k of ['context','boundary'])$('Decoder').querySelector('option[value="'+k+'"]').remove();
@@ -507,11 +533,12 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
-  const parent=refinements[k]?d.fusionGallery[i].arms.joint:null;
-  const compare=parent?['原融合地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
+  const after=!!supportNames[k],prior=after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[after?'edge':'joint']:null;
+  const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
-  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],parent?['原融合掩膜',parent.mask]:['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){
+  for(const [title,src] of [['原图',c.image],['人工地图标签',c.label],compare,[name,view?.map??a.maps.rgb_vae],['指令真值',c.truth],parent?[prior+'掩膜',parent.mask]:['千问原始掩膜',c.masks.base],[name+'指令掩膜',view?.mask??a.masks.rgb_vae],[name+'误差',view?.errors??a.errors]]){
    const card=document.createElement('article'),img=new Image();img.src=src;img.alt=title;card.append(title,img);$('AlignedGallery').append(card);
   }
  }
