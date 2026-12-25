@@ -330,7 +330,12 @@ do {
               ($page.Contains('"masks":') -and (Test-Path -LiteralPath (Join-Path $dir 'private-land.json'))))) {break}
     } catch {
         if (-not $Watch) {throw}
-        Write-Warning 'Dashboard unavailable, retaining the previous snapshot.'
+        # Avoid logging the exception text. It can contain sample data or connection details.
+        $sourceFile=[IO.Path]::GetFileName($_.InvocationInfo.ScriptName)
+        $sourceLine=$_.InvocationInfo.ScriptLineNumber
+        $failureType=$_.Exception.GetType().Name
+        Write-Warning ("{0:s} Dashboard unavailable at {1} line {2} ({3}), retaining the previous snapshot." -f
+            [datetime]::Now,$sourceFile,$sourceLine,$failureType)
     } finally {
         if (Test-Path -LiteralPath $temp) {Remove-Item -LiteralPath $temp}
     }

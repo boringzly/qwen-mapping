@@ -2,30 +2,61 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Connect,[Parameter(Mandatory)][string]$Dir)
 $ErrorActionPreference='Stop'
-$raw=(& $Connect -Command "cat work/runs/maps-v1/progress.json") -join "`n"
-$d=$raw|ConvertFrom-Json -AsHashtable
+# Background pwsh can decode ssh output using a legacy console code page.
+# Transport the JSON as ASCII, including the class names and paired comparisons.
+function ConvertFrom-MapPanelPayload([string]$Value) {
+    $strict=[Text.UTF8Encoding]::new($false,$true)
+    $strict.GetString([Convert]::FromBase64String($Value)) | ConvertFrom-Json -AsHashtable
+}
+$d=ConvertFrom-MapPanelPayload ((& $Connect -Command "base64 -w0 work/runs/maps-v1/progress.json") -join '')
 if($d.train -ne '1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c' -or
     $d.joint.tiles.small_miss -ne 875 -or $d.settings.Count -ne 22){throw 'Invalid transfer study'}
-$guided=(& $Connect -Command @'
+$guideCommand=@'
 cd work/runs/maps-v1
-if test -s guided/progress.json; then
-    cat guided/progress.json
+if test -s STUDY/progress.json; then
+    base64 -w0 STUDY/progress.json
     printf '\n'
-    sha256sum guided/plan.json
-    if test -s guided/metrics.json; then sha256sum guided/metrics.json; fi
+    sha256sum STUDY/plan.json
+    if test -s STUDY/metrics.json; then sha256sum STUDY/metrics.json; fi
 fi
-'@) -join "`n"
-if($guided){
+'@
+foreach($trialName in 'guided','guide180'){
+    $guided=(& $Connect -Command ($guideCommand.Replace('STUDY',$trialName))) -join "`n"
+    if(!$guided){continue}
+    $trialSize=if($trialName -eq 'guided'){20}else{180}
+    $methodCount=if($trialName -eq 'guided'){3}else{5}
     $lines=$guided -split '\r?\n' | Where-Object { $_ }
-    $g=$lines[0]|ConvertFrom-Json -AsHashtable
+    $g=ConvertFrom-MapPanelPayload $lines[0]
     if($g.parent -ne $d.joint.tiles.sha256 -or $g.flux -ne 'e7b7dc27f91deacad38e78976d1f2b499d76a294' -or
-        $g.n -lt 1 -or $g.n -gt 20 -or $lines[1] -ne "$($g.plan)  guided/plan.json"){throw 'Invalid guided trial'}
-    if($g.rows -and ($g.n -ne 20 -or $g.rows.Count -ne 3 -or $lines[2] -ne "$($g.metrics)  guided/metrics.json")){
+        $g.n -lt 1 -or $g.n -gt $trialSize -or $lines[1] -ne "$($g.plan)  $trialName/plan.json"){throw 'Invalid guided trial'}
+    if($g.rows -and ($g.n -ne $trialSize -or $g.rows.Count -ne $methodCount -or $lines[2] -ne "$($g.metrics)  $trialName/metrics.json")){
         throw 'Incomplete guided metrics'
     }
-    $d.guided=$g
-    $raw=$d|ConvertTo-Json -Depth 30 -Compress
+    $d[$trialName]=$g
 }
+$aligned=(& $Connect -Command @'
+cd work/runs/maps-v1
+if test -s aligned/status.json; then
+    base64 -w0 aligned/status.json
+    printf '\n'
+    sha256sum aligned/plan.json
+    if test -s aligned/scores.json; then sha256sum aligned/scores.json; fi
+fi
+'@) -join "`n"
+if($aligned){
+    $lines=$aligned -split '\r?\n' | Where-Object { $_ }
+    $a=ConvertFrom-MapPanelPayload $lines[0]
+    $totals=@{encode=9100;train=9104;validation=500;complete=1000}
+    if($a.train -ne $d.train -or $a.val -ne 'f455395b6e430baeab576db476e8801ba4c9a4a92106e262c0c065ce73544f72' -or
+       $a.total -ne $totals[$a.stage] -or $a.n -lt 1 -or $a.n -gt $a.total -or
+       $lines[1] -ne "$($a.plan)  aligned/plan.json"){throw 'Changed aligned study'}
+    if($a.stage -eq 'complete' -or $a.rows){
+        if($a.stage -ne 'complete' -or $a.n -ne 1000 -or $a.rows.Count -ne 2 -or
+           $lines[2] -ne "$($a.scores)  aligned/scores.json"){throw 'Incomplete aligned metrics'}
+    }
+    $d.aligned=$a
+}
+$raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){
     if($d.flux.n -notin @(20,200) -or $d.flux.protocol.flux -ne 'e7b7dc27f91deacad38e78976d1f2b499d76a294' -or

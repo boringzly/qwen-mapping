@@ -20,14 +20,18 @@
 <details open><summary>专业模型 · 固定任务对照</summary>
 <div class="scroll" id="mpTeachers"></div>
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
+<p id="mpAligned" class="small"></p>
+<div class="scroll" id="mpPaired"></div>
 </details>
 <details id="mpFlux" open><summary>FLUX.2 · 遥感影像直接生成地图标签</summary>
 <p id="mpIntro" class="small"></p>
 <div class="scroll" id="mpScores"></div>
 <p id="mpGuide" class="small"></p>
 <div class="scroll" id="mpEdits"></div>
+<p id="mpFollow" class="small"></p>
+<div class="scroll" id="mpFollowScores"></div>
 <div id="mpPicker" hidden>
-<p class="small">注意示范复制。前 6 张不同影像生成的地图与同一幅示范标签有 94.85% 至 97.58% 的像素同类，6 次修改均被拒绝。这是与示范的相似度。此处显示原始联合实验，新版推理另加复制检查。</p>
+<p class="small">十张不同影像生成的示范版地图与同一幅训练示范标签有 94.85% 至 97.59% 的像素同类。这是与示范的相似度。此处显示原始联合实验，新版推理另加复制检查。</p>
 <label>样例 <select id="mpImage"></select></label>
 <label>生成方式 <select id="mpMethod"><option value="example">给一对训练示范</option><option value="plain">只给影像与色表</option></select></label>
 <div id="mpKey" class="mp-key small"></div>
@@ -89,17 +93,36 @@ grid('Teachers',['模型','阶段','训练步数','七类 mIoU','边界 F1','变
  const v=d.teachers[k];return [names[k],st(v.state),v.total?num(v.step)+' / '+num(v.total):'—',pct(v.seven?.[0]),pct(v.seven?.[1]),pct(v.cd),pct(v.small),num(v.small_miss)]
 }));
 const f=d.flux;
+if(d.aligned){
+ const a=d.aligned,stage={encode:'训练影像编码',train:'双组同步训练',validation:'验证影像判读',complete:'已验证指令'};
+ $('Aligned').textContent='像素对齐对照 · '+stage[a.stage]+' '+num(a.n)+' / '+num(a.total)+'。同一解码器、同一初始化与样本顺序，比较加入冻结的 FLUX.2 图像编码特征前后。两组均直接预测类别，使用人工标注监督。';
+ if(a.rows)grid('Paired',['像素对齐对照','七类 mIoU','边界 F1','十类 mIoU','十类边界 F1'],['rgb','rgb_vae'].map(k=>{
+    const v=a.rows[k];return [k==='rgb'?'局部 RGB':'局部 RGB + FLUX.2 编码器',...v.seven.map(pct),...v.ten.map(pct)]
+ }));
+}
 if(d.guided){
  const g=d.guided;
  $('Guide').textContent='同图掩膜引导 · '+g.n+' / 20。用千问对当前影像的预测替换外部示范，生成单类掩膜。改对与改错都相对千问原预测计数。小样仅检查流程。';
  if(g.rows){
    const labels={base:'千问原始掩膜',guided:'FLUX 全图修改',restricted:'仅改低置信且颜色明确的像素'};
-   grid('Edits',['同图引导','七类 mIoU','边界 F1','改对像素','改错像素'],Object.entries(labels).map(([k,name])=>{
-     const v=g.rows[k];return [name,...v.seven.map(pct),num(v.corrected),num(v.damaged)]
+   grid('Edits',['同图引导','七类 mIoU','边界 F1','改对像素','改错像素','净增加错误'],Object.entries(labels).map(([k,name])=>{
+     const v=g.rows[k];return [name,...v.seven.map(pct),num(v.corrected),num(v.damaged),num(v.damaged-v.corrected)]
+   }));
+   $('Guide').textContent+=' 受限修改的七类均值上升，但 20 张图中仅 3 张净错误减少，16 张增加，1 张持平。';
+ }
+}
+if(d.guide180){
+ const r=d.guide180;
+ $('Follow').textContent='其余指令复验 · '+r.n+' / 180。沿用同图掩膜和 0.75 阈值，另比较边界邻域投票与仅对千问掩膜做中值滤波。';
+ if(r.rows){
+   $('Follow').textContent+=' 涉及 '+r.unique+' 张不同影像，其中 '+r.reused+' 张也出现在前 20 条。';
+   const labels={base:'千问',guided:'FLUX 全图修改',restricted:'低置信区',boundary:'低置信边界和邻域投票',smooth:'千问边界中值滤波'};
+   grid('FollowScores',['同图复验','七类 mIoU','边界 F1','十类 mIoU','净增加错误','空标注误报像素','改善条数','退步条数'],Object.entries(labels).map(([k,name])=>{
+     const v=r.rows[k];return [name,...v.seven.map(pct),pct(v.ten[0]),num(v.damaged-v.corrected),num(v.empty_fp),num(v.better),num(v.worse)]
    }));
  }
 }
-$('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案采纳 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'小样只检查流程，部分地类可能没有正例。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
+$('Intro').textContent=f?'已核验 '+f.n+' 条指令，共 '+f.unique+' 张不同影像。联合方案通过一致性检查 '+f.accepted+' 条，修改 '+num(f.flips)+' 个像素。'+(f.n===20?'流程检查包含 16 条正例与 4 条空标注，每类仅 2 条，不能与完整验证直接比较。':''):'等待首批 20 条同图结果。按固定色表还原类别，偏离色表的像素仍计入评测。';
 const cases=JSON.parse($('Cases').textContent);
 if(!cases.length)return;
 if(f){
