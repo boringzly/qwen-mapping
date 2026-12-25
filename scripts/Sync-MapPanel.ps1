@@ -56,6 +56,19 @@ if($aligned){
     }
     $d.aligned=$a
 }
+$auditFile=Join-Path $PSScriptRoot '../docs/EMPTY_LAND.json'
+if(Test-Path -LiteralPath $auditFile){
+    $audit=[IO.File]::ReadAllText($auditFile)|ConvertFrom-Json -AsHashtable
+    if($audit.train -ne $d.train -or $audit.satellite -ne 'f455395b6e430baeab576db476e8801ba4c9a4a92106e262c0c065ce73544f72' -or
+       $audit.rows.tiles.weight -ne $d.joint.tiles.sha256){throw 'Different land comparison'}
+    foreach($modelName in 'tiles','semantic','transport'){
+        $a=$audit.rows[$modelName]
+        $b=$audit.rows[$modelName+'_alt']
+        if($a.weight -cnotmatch '^[a-f0-9]{64}$' -or $a.weight -ne $b.weight -or
+            $a.empty.Count -ne 10 -or $b.empty.Count -ne 10){throw 'Unmatched wording study'}
+    }
+    $d.audit=$audit
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){

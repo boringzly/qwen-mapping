@@ -17,6 +17,16 @@
 <label>查看 <select id="mpView"><option value="main">完整验证</option><option value="queue">训练队列</option><option value="fp">小变化与六项误报</option><option value="compare">与同结构基准配对</option></select></label></div>
 <div class="scroll" id="mpResults"></div>
 <p class="small" id="mpNote"></p>
+<details id="mpAbsent" hidden open><summary>4B 地类混淆 · 两种指令对同一批影像的影响</summary>
+<div class="flex">
+<label>请求提取 <select id="mpClass"></select></label>
+<label>对照真值地类 <select id="mpContext"></select></label>
+</div>
+<p id="mpWording" class="small"></p>
+<div class="scroll" id="mpConfusion"></div>
+<p id="mpLimits" class="small"></p>
+<p id="mpSupport" class="small"></p>
+</details>
 <details open><summary>专业模型 · 固定任务对照</summary>
 <div class="scroll" id="mpTeachers"></div>
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
@@ -89,6 +99,35 @@ function draw(){
  grid('Results',head,rows);$('Note').textContent=note;
 }
 $('View').onchange=draw;draw();
+if(d.audit){
+ const a=d.audit;
+ $('Absent').hidden=false;
+ Object.keys(a.support.original).forEach(c=>$('Class').add(new Option(c,c)));
+ $('Class').value='草地';
+ function drawEmpty(){
+   const c=$('Class').value,t=$('Context').value,rows=[];
+   const models={tiles:'原对照',semantic:'查询和地类',transport:'再加流匹配'};
+   $('Wording').textContent='原句「请勾出这张影像中的'+c+'范围」　改写「把属于'+c+'的像素标出来。」每种问法均为 80 条正例与 20 条空标注。';
+   for(const [k,label] of Object.entries(models)){
+     for(const suffix of ['','_alt']){
+       const v=a.rows[k+suffix].empty[c],b=v.bounds[t],p=v.tp+v.fn;
+       const overlap=v.fp?pct(b[0]/v.fp)+' 至 '+pct(b[1]/v.fp):'—';
+       rows.push([label,suffix?'改写':'原句',pct(v.tp/(p+v.fp+v.positive_fp)),pct(v.tp/p),num(v.fp),pct(v.fp/v.pixels),overlap]);
+     }
+   }
+   grid('Confusion',['模型','指令','该类 IoU','召回率','空标注误报像素','空标注误报面积占比','其中落在'+t+'的比例范围'],rows);
+   $('Limits').textContent='最后一列按 '+a.rows.tiles.empty[c].groups+' 个空间组分别计算。根据组内误报面积与真值地类面积求交集的最小值和最大值，再汇总。范围只描述可能的重合率，无统计置信含义。';
+   const support=k=>{const v=a.support[k][c];return (v['negative_'+t]||0)+' / '+(v['available_'+t]||0)};
+   $('Support').textContent='训练集中无'+c+'、且'+t+'占有效面积至少一半的切片，已配该类负指令数 / 可用切片数为原批 '+support('original')+'，扩量批 '+support('expanded')+'。同一切片仍可能参与其他地类监督。';
+ }
+ function context(){
+   const c=$('Class').value,v=a.rows.semantic.empty[c];
+   $('Context').replaceChildren();
+   const ranked=Object.keys(v.bounds).filter(t=>t!==c).sort((p,q)=>v.bounds[q][0]-v.bounds[p][0]||v.bounds[q][1]-v.bounds[p][1]);
+   ranked.forEach(t=>$('Context').add(new Option(t,t)));drawEmpty();
+ }
+ $('Class').onchange=context;$('Context').onchange=drawEmpty;context();
+}
 grid('Teachers',['模型','阶段','训练步数','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','小变化全漏'],['land','change'].map(k=>{
  const v=d.teachers[k];return [names[k],st(v.state),v.total?num(v.step)+' / '+num(v.total):'—',pct(v.seven?.[0]),pct(v.seven?.[1]),pct(v.cd),pct(v.small),num(v.small_miss)]
 }));
