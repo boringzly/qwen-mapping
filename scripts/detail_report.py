@@ -122,6 +122,22 @@ def publish(cache, study=detail):
     require("data:image/" not in html and 'id="private-review"' not in html, "Private dashboard")
     base = json.loads(html.split('<script id="data" type="application/json">')[1].split("</script>")[0])
     data = base[tag] = snapshot(base, cache, study)
+    if tag == "query":
+        # The new A runs are checked only once their whole study is complete.
+        # Never use unfinished rows, B replicates or a previous report under a new name.
+        from scripts import balance, cascade
+        from scripts.shared_errors import report
+        cohort = study if data["done"] else (cascade if base["cascade"]["done"] else balance)
+        key = ("shared",cohort.ROOT.name)
+        if key not in cache:
+            try:
+                cache[key] = report(cohort)
+            except Exception:
+                # An archived cohort can be unavailable. Never block live scores
+                # or substitute a partial cohort when its checks fail.
+                traceback.print_exc()
+                cache[key] = None
+        data["shared"] = cache[key]
     now = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
     data["updated"] = base["updated"] = now
     atomic(study.ROOT/"summary.json", json.dumps(data,ensure_ascii=False,allow_nan=False))

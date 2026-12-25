@@ -42,5 +42,5 @@
 
 - 服务器代码副本为 `tools/query-1225-03`，使用已有 Docker 镜像。各卡先等本卡 cascade-v1 的三组训练与验证完成，检查完成状态、暂停标记、显存、磁盘、锁，再各自接续。查看 `logs/query-lane{0,1}.log`、`work/runs/query-v1/*.state`、`logs/query-report.log`。等待期间以 lane.state 为准，队列日志可为空。
 - 仅在进程已退出、查明中断原因且可以安全恢复时，才从项目根目录使用 `bash tools/query-1225-03/scripts/run_detail.sh 0 query` 或将 0 换成 1。不要清除已有锁和暂停文件。prepare 已完成，禁止重复初始化。
-- 保留 cascade 的报告进程。后续看板依赖其最新输出，服务器用 `bash tools/query-1225-03/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -u -m scripts.detail_report --query --watch` 发布。Windows 工作区使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughQuery -Watch`，覆盖两轮及历史。已有进程保持运行。
+- 保留 cascade 的报告进程。后续看板依赖其最新输出。12:18 起仅报告副本升至 05，增加[共同错误](SHARED_ERRORS.md)分析。服务器用 `bash tools/query-1225-05/scripts/atlas_container.sh env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 python -u -m scripts.detail_report --query --watch` 发布。Windows 工作区使用 `& .\scripts\Sync-Dashboard.ps1 -ThroughQuery -Watch`，覆盖两轮及历史。已有进程保持运行。
 - 最终确认 `summary.json` 的 done、decoder.errors、全部阶段标记和 `RESULTS.md` 后再汇总。每组 66 个固定样例只进本地看板，Git 仅提交代码、设计和核验后的聚合结果。默认模型保持不变。

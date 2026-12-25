@@ -100,6 +100,14 @@ details p{margin:.6em 0}
 </select></label></div>
 <div class="scroll" id="qmTable"></div>
 <p class="small" id="qmNote"></p>
+<details id="shared-errors" hidden>
+<summary id="sharedTitle">共同错误</summary>
+<p class="small">同一父权重、A 批训练清单和验证集。下表只数所有模型都没有达到相应标准的样本。不同阈值的计数有重叠。共同错误不能直接判为错标。</p>
+<div id="sharedChanges" class="scroll"></div>
+<p class="small" id="sharedBackground"></p>
+<div id="sharedClasses" class="scroll"></div>
+<p class="small">分割按地类和空间组汇总像素，只统计有该类标注的组。末列将这些低分组的该类真值像素数除以全部该类真值像素数。</p>
+</details>
 <details><summary>这次改了哪些结构</summary>
 <p><b>共享特征</b>　Qwen 第 6、12、18、24 层视觉特征 → 融合原图细节 → 指令控制的前景和背景查询 → 直接预测像素掩膜并与原输出融合。</p>
 <p><b>变化检测</b>　保留前后两期各自的特征 → 可选地类分布 → 每期 12 个区域向量跨期交互 → 比较两期 → 变化掩膜。</p>
@@ -813,6 +821,24 @@ if(d.refine){
              }
              $('qmView').onchange=drawQueries;
              drawQueries();
+             if(qm.shared){
+               const {n,change,segmentation}=qm.shared, empty=change.empty;
+               $('shared-errors').hidden=false;
+               $('sharedTitle').textContent=n+' 个同批模型的共同错误 · '+
+                 ({23:'截至小变化专项和监督权重对照',27:'已含粗定位与精分割',31:'已含四层查询与掩膜生成'}[n]||'变化与七类分割');
+               $('sharedChanges').innerHTML=table(['变化面积','图对数','全部全漏','其中全部无输出','均低于 10% IoU','均低于 25% IoU','均低于 50% IoU'],
+                 [['小变化合计 ≤1%','small'],['其中 ≤0.1%','tiny'],['其中 >0.1% 至 1%','mid'],['较大变化 >1%','large']].map(([label,k])=>{
+                   const v=change[k];
+                   return cells([label,v.n,v.missed,v.no_output,v.below_10,v.below_25,v.below_50]);
+                 }));
+               $('sharedBackground').textContent=num(empty.n)+' 对空标注中，所有模型均有响应的有 '+num(empty.any_response)+
+                 ' 对，其中所有模型预测面积均达到图幅 1% 的有 '+num(empty.over_or_at_1pct)+' 对。响应的位置可能不同。';
+               $('sharedClasses').innerHTML=table(['地类','有标注的组','均低于 25% IoU','均低于 50% IoU','低于 25% 的组占该类真值像素比例'],
+                 focusLabels.map(label=>{
+                   const v=segmentation[label];
+                   return cells([label,v.positive_groups,v.below_25,v.below_50,pct(v.truth_share_below_25)]);
+                 }));
+             }
            }
          }
        }

@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 25 日中午（北京时间）。** 首批分割与变化验证结果见[实验记录](EXPERIMENTS.md)。12:18 仅将 query 报告进程升级到 `tools/query-1225-05`，旧日志中的 KeyboardInterrupt 对应此次切换。新增[共同错误分析](SHARED_ERRORS.md)，若该项缺失请检查查询组报告日志。训练副本仍为 cascade-1225-02、query-1225-03，四个队列进程和 cascade 报告进程不变。不要重启在运行的任务。
+
+## 12 月 25 日第二轮排队
+
 **12 月 25 日 10:32（北京时间）。** 两轮各 6 组已经排好。第一轮 cascade-v1 两卡正在运行，combined 和 verified 分别到 2,070、2,195 步。第二轮 [query-v1](QUERY.md) 已核对两批数据、父权重和 3,400 个地类训练单元，两卡均为 waiting，等待本卡 cascade-v1 三组全部验证结束后自动接续。不要另开训练。
 
 - [看板](http://127.0.0.1:17869/#query)已切到 `-ThroughQuery -Watch`，包含两轮进度和历史结果。保留服务器两个报告进程，本机只需要一个最新同步进程。查看 `logs/{cascade,query}-report.log`、两轮各自的 lane 日志和 `work/runs/{cascade,query}-v1/*.state`。训练和评测使用现有 Docker 镜像。
