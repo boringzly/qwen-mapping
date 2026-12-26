@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-latent','land-code-loss'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -836,10 +836,15 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -in 'mixer','cross' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross','groupOffsets' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
            ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -eq 'cross' -and (!$d.mixer.audit -or !$d.registration.audit -or $a.offsets -ne $offsetAudit -or
+           ($Key -eq 'groupOffsets' -and (!$d.registration.audit -or $a.offsets -ne $offsetAudit -or
+            $a.peers -ne $peerDigest -or $a.plan -ne $Plan -or !$a.rows.to_center -or
+            $a.rows.to_center.seven[0] -ne $d.registration.audit.rows.to_center.seven[0] -or
+            $a.rows.to_center.seven[1] -ne $d.registration.audit.rows.to_center.seven[1] -or
+            $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
+         ($Key -eq 'cross' -and (!$d.mixer.audit -or !$d.registration.audit -or $a.offsets -ne $offsetAudit -or
               !$a.rows.same_area -or !$a.rows.to_center -or $a.plan -ne $Plan -or
               $a.mixer -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
@@ -955,7 +960,14 @@ if((Get-FileHash -LiteralPath $holdoutPath).Hash -ne 'b148662bfa8d50eea4b553d996
 $holdout=[IO.File]::ReadAllText($holdoutPath)|ConvertFrom-Json -AsHashtable
 if($holdout.source -ne $offsetAudit -or $holdout.train -ne $d.train -or $holdout.groups -ne 414 -or
    $holdout.n -ne 9100 -or $holdout.classes.Count -ne 11){throw 'Offset comparison does not match training'}
-$d.offsets=@{audit=$offsetSummary;items=$offsetPack['items'];holdout=$holdout}
+$peerDigest='c80b4571c6f2934e1760269d3110b792012629f789b1af53278bfb7b218a32bc'
+$peerPath=Join-Path $PSScriptRoot '../docs/LAND_PEERS_AUDIT.json'
+if((Get-FileHash -LiteralPath $peerPath).Hash -ne $peerDigest){throw 'Changed training peer statistics'}
+$peerStudy=[IO.File]::ReadAllText($peerPath)|ConvertFrom-Json -AsHashtable
+if($peerStudy.source -ne $offsetAudit -or $peerStudy.train -ne $d.train -or $peerStudy.groups -ne 414 -or
+   $peerStudy.n -ne 9100 -or $peerStudy.with_peers -ne 7031 -or $peerStudy.strata.weak.moved -ne 3318 -or
+   $peerStudy.strata.weak_tight.moved -ne 2240){throw 'Unexpected peer cohort'}
+$d.offsets=@{audit=$offsetSummary;items=$offsetPack['items'];holdout=$holdout;peers=$peerStudy}
 Add-MapDecoderStudy 'land-registration' 'registration' '8a263250865aa3dff9c3e47bba3415a37e1303819b4edcdb221c7baf827f10c7' `
     $denseAudit @('same_area','to_rgb','to_center') 4552
 if($d.registration.audit){
@@ -978,6 +990,8 @@ Add-MapDecoderStudy 'land-mixer' 'mixer' '92080cfca02d9203a23b38ac0bebe8c9633c24
     $denseAudit @('mix_fixed','mix_tile','mix_local') 4552
 Add-MapDecoderStudy 'land-cross' 'cross' 'bc305e436aa400da23ac612ebafd635b878ca10ed95026284a12f119c9f1d329' `
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('raw_fixed','raw_local','center_fixed','center_local') 4552
+Add-MapDecoderStudy 'land-group' 'groupOffsets' 'de9a7b877738a5c337310ce9e136fbb442ae4f4fbb326a7687ef38f61d0ac3f8' `
+    '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('own_only','peer_tight','peer_all') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then

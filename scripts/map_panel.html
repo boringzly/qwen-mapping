@@ -91,6 +91,15 @@
 <details id="mpOffsets" hidden>
 <summary>训练数据核对 · 地类边界是否与卫星图相符</summary>
 <p id="mpOffsetFinding"></p>
+<section id="mpPeers" hidden>
+<b>用同一空间组的其他切片估计位置</b>
+<p id="mpPeerNote"></p>
+<div class="scroll" id="mpPeerStats"></div>
+<p class="small">表内比例为人工边界落在强亮度梯度处的占比，按边界数量汇总。最后一列为每组先求差再取平均，区间按空间组重采样。这些是训练图的位置检查，不能当作模型 IoU。</p>
+<p id="mpPeerStage"></p>
+<div class="scroll" id="mpPeerScores"></div>
+<div class="scroll" id="mpPeerEffects"></div>
+</section>
 <p class="small">只看训练图。每张图用两个不重叠区域分别估计位移，再互换检查。黄色线表示人工标注的类别边界。相同影像并排显示，拖动滑块可隐藏边线。边缘相符仅提供位置线索，不能证明标签有误。</p>
 <div class="flex"><label>训练样例 <select id="mpOffsetPick"></select></label>
 <label>边线不透明度 <input type="range" id="mpOffsetAlpha" min="0" max="100" value="88"></label>
@@ -730,6 +739,7 @@ const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edg
 const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
 const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const peerNames={own_only:'仅用单图估计 · 同有效区',peer_tight:'增加一致性较高的同组估计',peer_all:'增加全部符合条件的同组估计'};
 const crossNames={raw_fixed:'原位标注 · 固定网格',raw_local:'原位标注 · 局部偏移',center_fixed:'相对校正 · 固定网格',center_local:'相对校正 · 局部偏移'};
 function samplingEffects(id,a,pairs){
  const fmt=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
@@ -836,7 +846,7 @@ if(d.offsets){
   $('OffsetA').src=$('OffsetB').src=item.image;
   $('OffsetOriginal').src=item.original;$('OffsetCandidate').src=item.candidate;
   $('OffsetCaption').textContent='候选位置 · '+direction(item.offset)+(item.offset.some(Boolean)?' 像素':'');
-  $('OffsetNote').textContent=(item.accepted?'纳入对齐对照。':'三组训练均不移动此图标注。')+'两区分别估计为 '+direction(item.first)+' 和 '+direction(item.second)+'（像素）。';
+  $('OffsetNote').textContent=(item.accepted?'纳入对齐对照。':'首轮位置对照保留此图原标注。')+'两区分别估计为 '+direction(item.first)+' 和 '+direction(item.second)+'（像素）。';
  }
  let previous=88;
  function opacity(){
@@ -905,8 +915,26 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
+ }
+}
+if(d.offsets?.peers){
+ const p=d.offsets.peers,w=p.strata.weak,t=p.strata.weak_tight,c=d.groupOffsets;
+ $('Peers').hidden=false;
+ $('PeerNote').textContent='排除当前切片后，'+num(p.with_peers)+' 张训练图仍有至少三张同组切片可用于估计偏移。其中 '+num(w.n)+' 张有足够边界但未通过单图筛选。改用同组估计，'+num(w.better)+' / '+num(w.informative)+' 个空间组的边缘匹配改善。';
+ const fmt=x=>(x>0?'+':'')+(100*x).toFixed(2);
+ grid('PeerStats',['训练数据','切片','原位','其他组估计','同组估计','同组减其他组，百分点 [95% 区间]'],Object.entries({accepted:'通过单图筛选',weak:'未通过但边界充足',sparse:'边界不足'}).map(([k,label])=>{
+  const a=p.strata[k];return [label,num(a.n),...a.edges.slice(1).map(n=>pct(n/a.edges[0])),fmt(a.gain)+' ['+a.interval.map(fmt).join(', ')+']'];
+ }));
+ if(c){
+  const stage={train:'三组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待复算'}[c.stage];
+  step('同组切片相对偏移对照',c.n,c.total,stage);
+  $('PeerStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。三组在同一有效区，分别额外调整 0、'+num(t.moved)+'、'+num(w.moved)+' 张训练标注副本。验证图与标签保留原位。';
+  if(c.audit){
+   decoderScores('PeerScores',c.audit,{to_center:'原相对校正',...peerNames});
+   samplingEffects('PeerEffects',c.audit,[['仅改变有效区','own_only − to_center'],['增加高一致性同组估计','peer_tight − own_only'],['增加全部符合条件的同组估计','peer_all − own_only'],['扩展到其余同组估计','peer_all − peer_tight']]);
+  }
  }
 }
 if(d.cross){
@@ -1447,7 +1475,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -1500,8 +1528,9 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
-  const prior=cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const peer=!!peerNames[k],control=k==='own_only';
+  const prior=peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
