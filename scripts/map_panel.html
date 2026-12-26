@@ -191,6 +191,11 @@
 <p id="mpAlignmentNote" class="small"></p>
 <p id="mpAlignmentFinding"></p>
 <p id="mpGuidanceStage" class="small"></p>
+<details id="mpLatentStudy" hidden open><summary>千问视觉与 FLUX.2 编解码器 · 从影像生成分类地图</summary>
+<p id="mpLatentProgress"></p>
+<p class="small">用训练集人工标注学习每个位置的颜色与地块轮廓。推理只读 RGB 影像。固定验证 500 张影像、1,000 条指令，和上方 178 张生成试验分开统计。</p>
+<div id="mpLatentArms" class="scroll"></div>
+</details>
 <div id="mpAlignmentRows" class="scroll"></div>
 <details id="mpAreaAudit" hidden>
 <summary>按地类检查生成图的误分和面积偏差</summary>
@@ -815,6 +820,20 @@ if(d.guidance){
  const caption=v.verified?'服务器复算完成，等待归档':stages[v.arm];
  step('FLUX.2 · 初稿与去噪对照',v.n,v.total,caption);
  $('GuidanceStage').textContent='下一组逐图比较交换输入顺序、去噪时加入初稿信息及只做编码解码。每组均用相同的 178 张影像。当前为'+caption+'，'+num(v.n)+' / '+num(v.total)+' 张。';
+}
+if(d.latent){
+ const v=d.latent,stage={encode:'训练标注编码',checked:'训练标注已核验',train:'分割与地图联合训练',validation:'生成验证影像的地图',complete:'验证指令计分'}[v.stage];
+ const unit={encode:'张',checked:'张',train:'步',validation:'张',complete:'条'}[v.stage];
+ $('LatentStudy').hidden=false;
+ step('监督生成分类地图',v.n,v.total,stage);
+ $('LatentProgress').textContent=stage+' · '+num(v.n)+' / '+num(v.total)+' '+unit+'。'+(v.verified?'服务器复算完成，等待归档。':'进度仅代表当前阶段，待完整复算后报告精度。');
+ grid('LatentArms',['对照','输出方式','检验的问题'],[
+  ['既有分割专家','相同起点和训练步数的分类结果','原来的分割水平'],
+  ['联合训练的分类结果','直接取最高分地类','地图监督能否改善分割'],
+  ['仅使用色表','按类别概率组合 11 个固定颜色编码','颜色混合和解码造成多少误差'],
+  ['局部修正','结合千问视觉和影像编码调整各处的地图编码','能否改善边界和地类混淆'],
+  ['旋转对照','只将修正量旋转 180°','收益是否来自正确的空间位置']
+ ]);
 }
 const cases=JSON.parse($('Cases').textContent);
 if(d.fluxDraft?.gallery){

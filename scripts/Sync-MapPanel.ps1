@@ -989,6 +989,59 @@ fi
         }
     }
 }
+$latentLines=@((& $Connect -Command @'
+cd work/runs/maps-v1 || exit 0
+if test -s land-latent/smoke.json && test -s label-latents/progress.json; then
+    sha256sum label-latents/{plan,pilot}.json land-latent/{plan,smoke}.json
+    for p in label-latents/progress.json label-latents/checked.json land-latent/status.json;do
+        if test -s "$p";then base64 -w0 "$p";else printf waiting;fi
+        printf '\n'
+    done
+    if test -s land-latent/verified.sha256;then
+        cd land-latent
+        sha256sum --check --status verified.sha256 || exit 1
+        sha256sum audit.json
+    fi
+fi
+'@) -split '\r?\n' |Where-Object {$_})
+if($latentLines.Count){
+    $targetPlan='d4489c8354d95bd1e8c5c537b04183fd2d4fbfb1d159b0941b747441c87e0ef7'
+    $targetTest='01f59d6609b430fc886c0f270f17f8766407a5ace582786bc5c6582755d46b60'
+    $latentPlan='0582a6f2a7badc8dd74f6c5cbd5810a64cf0d0fac3aedb5a5d0e84e19a09f01d'
+    if($latentLines.Count -notin 7,8 -or $latentLines[0] -ne "$targetPlan  label-latents/plan.json" -or
+        $latentLines[1] -ne "$targetTest  label-latents/pilot.json" -or
+        $latentLines[2] -ne "$latentPlan  land-latent/plan.json" -or
+        $latentLines[3] -ne 'c9cf5e88b5761522c05bc2e77760f0bf3313994aa03fc37ca00dd013e88d671d  land-latent/smoke.json'){
+        throw 'Unexpected supervised latent generation study'
+    }
+    $encoded=ConvertFrom-MapPanelPayload $latentLines[4]
+    if($encoded.plan -ne $targetPlan -or $encoded.total -ne 9100 -or $encoded.n -lt 2 -or
+        $encoded.n -gt 9100 -or $encoded.n%2){throw 'Invalid label count'}
+    $d.latent=@{stage='encode';n=$encoded.n;total=9100;verified=$false}
+    if($latentLines[5] -ne 'waiting'){
+        $binding=ConvertFrom-MapPanelPayload $latentLines[5]
+        if($binding.plan -ne $targetPlan -or $binding.pilot -ne $targetTest -or
+            $binding.index -cnotmatch '^[a-f0-9]{64}$' -or $binding.n -ne 9100 -or $encoded.n -ne 9100){
+            throw 'Incomplete training label index'
+        }
+        $d.latent.stage='checked'
+    }
+    if($latentLines[6] -ne 'waiting'){
+        $synth=ConvertFrom-MapPanelPayload $latentLines[6]
+        $totals=@{train=4552;validation=500;complete=1000}
+        if($d.latent.stage -ne 'checked' -or $synth.plan -ne $latentPlan -or $synth.train -ne $d.train -or
+            $synth.val -ne $d.scaleSegment.val -or !$totals.ContainsKey($synth.stage) -or
+            $synth.total -ne $totals[$synth.stage] -or $synth.n -lt 1 -or $synth.n -gt $synth.total){
+            throw 'Invalid supervised map progress'
+        }
+        $d.latent=@{stage=$synth.stage;n=$synth.n;total=$synth.total;verified=$false}
+    }
+    if($latentLines.Count -eq 8){
+        if($d.latent.stage -ne 'complete' -or $d.latent.n -ne 1000 -or
+           $latentLines[7] -cnotmatch '^([0-9a-f]{64})  audit\.json$'){throw 'Incomplete latent map audit'}
+        $d.latent.verified=$true
+    }
+}
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
 if test -s status.json; then
