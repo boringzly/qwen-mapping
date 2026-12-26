@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -821,6 +821,8 @@ fi
            ($Key -eq 'points' -and ($digest -ne '976cf50986ee13f0596bbba7eb42923e09b6e0e68a1dab711a5d91e67f481d89' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_POINTS_AUDIT.json')).Hash -ne $digest)) -or
            ($Key -eq 'codeLoss' -and (!$d.latentDecoded.audit -or !$a.rows.semantic -or !$a.rows.generated -or
+              $digest -ne 'bf75b1d9072157df5028d2b82008309b6c3621cec7b8a2a26089696766ce723b' -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_CODE_LOSS_AUDIT.json')).Hash -ne $digest -or
               $a.plan -ne $Plan -or $a.cache.index -ne $binding.index -or $a.cache.n -ne 9100 -or
               $a.cache.plan -ne $targetPlan -or $a.edits.Count -ne 4 -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
@@ -1313,6 +1315,76 @@ fi
             $d.latentDecoded.projection=$review
         }
     }
+}
+$checkedFile=Join-Path $PSScriptRoot '../docs/LAND_CODE_CHECK_AUDIT.json'
+if($d.codeLoss.audit -and $d.latentDecoded.projection -and (Test-Path -LiteralPath $checkedFile)){
+    $command='cd work/runs/maps-v1/land-code-check && test "$(wc -l < verified.sha256)" -eq 6 && sha256sum -c --status verified.sha256 && sha256sum plan.json index.json scores.json audit.json private-gallery.json private-raw.json'
+    $proof=@((& $Connect -Command $command) -split '\r?\n' | Where-Object { $_ })
+    $a=[IO.File]::ReadAllText($checkedFile)|ConvertFrom-Json -AsHashtable
+    if($proof.Count -ne 6 -or $a.plan -ne 'ecfc2c2a02f7e552a10a5186f2dd58218a2949edf7f855dc4d6914483b301d75' -or
+       $a.source -ne 'bf75b1d9072157df5028d2b82008309b6c3621cec7b8a2a26089696766ce723b' -or
+       $a.projection -ne '65c6bb29b2be250df3ceec9a4c8c25405cafb58ce478dc7474f6bd5af8a5448e' -or
+       $a.source_scores -ne $d.codeLoss.audit.scores -or $a.weights -ne $d.codeLoss.audit.weights -or
+       $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or $a.n -ne 1000 -or $a.unique -ne 500 -or
+       $a.groups -ne 79 -or $a.rows.Count -ne 6 -or $a.effects.Count -ne 7 -or $a.edits.Count -ne 2 -or
+       $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$($a.index)  index.json" -or
+       $proof[2] -ne "$($a.scores)  scores.json" -or
+       $proof[3] -ne "$((Get-FileHash -LiteralPath $checkedFile).Hash)  audit.json" -or
+       $proof[4] -ne "$($a.gallery)  private-gallery.json" -or $proof[5] -ne "$($a.raw)  private-raw.json"){
+        throw 'Unverified paired color checks'
+    }
+    foreach($name in 'semantic','strict','code_plain','code_boundary'){
+        $ref=if($name -eq 'strict'){$d.latentDecoded.projection.rows.strict}else{$d.codeLoss.audit.rows[$name]}
+        foreach($j in 0,1){
+            if($a.rows[$name].seven[$j] -ne $ref.seven[$j]){throw 'Mismatched generation baseline'}
+        }
+    }
+    Import-VerifiedMapGallery 'land-code-check' $a.gallery $a.scores @('checked_plain','checked_boundary')
+    $rawFile=Join-Path $Dir 'private-code-loss-raw.json'
+    if(!(Test-Path -LiteralPath $rawFile) -or (Get-FileHash -LiteralPath $rawFile).Hash -ne $a.raw){
+        $tmp="$rawFile.$PID.tmp"
+        try{
+            & $Connect -Download 'work/runs/maps-v1/land-code-check/private-raw.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $a.raw){throw 'Unverified generated color previews'}
+            [IO.File]::Move($tmp,$rawFile,$true)
+        }finally{
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $rawBundle=[IO.File]::ReadAllText($rawFile)|ConvertFrom-Json -AsHashtable
+    if($rawBundle.source -ne $a.source -or $rawBundle['items'].Count -ne 10){throw 'Wrong preview source'}
+    foreach($i in 0..9){
+        foreach($arm in 'code_plain','code_boundary','code_class','code_joint'){
+            $image=$rawBundle['items'][$i][$arm]
+            if($image -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid map preview'}
+            $d.latentDecoded.raw[$i][$arm]=$image
+        }
+    }
+    $d.codeCheck=$a
+}
+$joinedFile=Join-Path $PSScriptRoot '../docs/SAM_CODE_CHECK_AUDIT.json'
+if($d.codeCheck -and $d.registration.audit -and $d.mixer.audit -and (Test-Path -LiteralPath $joinedFile)){
+    $command='cd work/runs/maps-v1/sam-code-check && test "$(wc -l < verified.sha256)" -eq 5 && sha256sum -c --status verified.sha256 && sha256sum plan.json index.json scores.json audit.json private-gallery.json'
+    $verified=@((& $Connect -Command $command) -split '\r?\n' | Where-Object { $_ })
+    $a=[IO.File]::ReadAllText($joinedFile)|ConvertFrom-Json -AsHashtable
+    if($verified.Count -ne 5 -or $a.plan -ne '0d65bcea6cb42e7539a1849fb40f2468e928c26f0ae52edf0a6d1bae5fe3836b' -or
+       $a.reference -ne (Get-FileHash -LiteralPath $checkedFile).Hash -or
+       $a.val -ne $d.aligned.val -or $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or
+       $a.groups -ne 79 -or $a.rows.Count -ne 7 -or $a.effects.Count -ne 8 -or $a.edits.Count -ne 4 -or
+       $a.weights -ne $d.codeLoss.audit.weights -or $a.sam_weights.to_center -ne $d.registration.audit.weights -or
+       $a.sam_weights.mix_local -ne $d.mixer.audit.weights -or $verified[0] -ne "$($a.plan)  plan.json" -or
+       $verified[1] -ne "$($a.index)  index.json" -or $verified[2] -ne "$($a.scores)  scores.json" -or
+       $verified[3] -ne "$((Get-FileHash -LiteralPath $joinedFile).Hash)  audit.json" -or
+       $verified[4] -ne "$($a.gallery)  private-gallery.json"){throw 'Unverified SAM map check'}
+    $refs=@{mix_local=$d.mixer.audit.rows.mix_local;to_center=$d.registration.audit.rows.to_center;
+            checked_boundary=$d.codeCheck.rows.checked_boundary}
+    foreach($arm in $refs.Keys){
+        foreach($j in 0,1){
+            if($a.rows[$arm].seven[$j] -ne $refs[$arm].seven[$j]){throw 'Different SAM comparison control'}
+        }
+    }
+    Import-VerifiedMapGallery 'sam-code-check' $a.gallery $a.scores @('to_center_plain','to_center_boundary','mix_local_plain','mix_local_boundary')
+    $d.samCodeCheck=$a
 }
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0

@@ -316,9 +316,29 @@
 <p id="mpCodeLossState"></p>
 <p class="small">冻结原分类分支，四组从同一生成权重出发。比较普通续训、强调跨地类单元、增加单元内类别监督和两者合用。推理均由 FLUX.2 VAE 解码，按固定图例取最近颜色，偏色像素全部计分。</p>
 <div id="mpCodeLossCompared" hidden>
+<p id="mpCodeLossFinding"></p>
+<div class="flex"><label>按地类分析 <select id="mpCodePick"></select></label>
+<button type="button" id="mpCodeExample">查看本类的边界监督结果</button></div>
+<div class="scroll" id="mpCodeClasses"></div>
+<p class="small">IoU、边界、精确率、召回率和空标误报按该地类的 100 条指令统计。最后两列按 500 张地图中该类全部有效真值像素统计，列出最常被错分到的地类及其占比。</p>
 <div class="scroll" id="mpCodeLossScores"></div>
 <p class="small">改对、改错均相对原始生成图统计。边界带为有多类标注且有效的邻域，错分率与边界 F1 单独计算。可在下方选择四种生成结果，逐图检查对应掩膜。</p>
 <div class="scroll" id="mpCodeLossEdits"></div>
+<details id="mpColorCheck" hidden open><summary>同一张图再按邻域和色距校核</summary>
+<p class="small">生成标签与图例的色距不超过 48，并且分类分支在周边 9 × 9 像素内也预测了该类，才采用生成结果。其他位置保留分类结果。各组沿用同一规则。</p>
+<p id="mpColorFinding"></p>
+<div class="scroll" id="mpColorScores"></div>
+<div class="scroll" id="mpColorPairs"></div>
+<button type="button" id="mpColorExample">查看校核前后的地图与掩膜</button>
+<div id="mpSamColor" hidden>
+<h4>换用独立的千问与 SAM 分类分支</h4>
+<p class="small">固定生成图和校核规则，分别与使用训练标注相对校正、局部特征偏移的两个地图专家组合。按同一专家校核前后的差值判断收益。</p>
+<div class="scroll" id="mpSamColorScores"></div>
+<div class="scroll" id="mpSamColorDiff"></div>
+<div class="flex"><label>比较 <select id="mpSamColorPick"></select></label>
+<button type="button" id="mpSamColorExample">查看当前地类的校核前后掩膜</button></div>
+</div>
+</details>
 <details><summary>按 79 个空间组配对的差值与 95% 区间（百分点）</summary><div class="scroll" id="mpCodeLossPairs"></div></details>
 </div>
 </details>
@@ -707,6 +727,8 @@ function jumpTo(id,button){
 const signedPP=x=>(x>=0?'+':'')+x.toFixed(3);
 const rangePP=x=>signedPP(x[0])+' ['+signedPP(x[1])+', '+signedPP(x[2])+']';
 const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edge)+'。差值按百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
+const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
+const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
 const crossNames={raw_fixed:'原位标注 · 固定网格',raw_local:'原位标注 · 局部偏移',center_fixed:'相对校正 · 固定网格',center_local:'相对校正 · 局部偏移'};
 function samplingEffects(id,a,pairs){
@@ -1248,6 +1270,39 @@ if(d.codeLoss){
  if(p.audit){
   const a=p.audit,labels={generated:'原始生成图',semantic:'冻结分类分支',...codeNames};
   decoderScores('CodeLossScores',a,labels);
+  const base=a.rows.generated,best=a.rows.code_boundary,picker=$('CodePick');
+  $('CodeLossFinding').textContent='加强边界后，生成图的七类 mIoU 从 '+pct(base.seven[0])+' 提至 '+pct(best.seven[0])+'，边界 F1 从 '+pct(base.seven[1])+' 提至 '+pct(best.seven[1])+'。道路召回上升，精确率下降。加入单元内地类监督后，居民地和大棚错分增多。';
+  a.labels.slice(1).forEach((c,i)=>picker.add(new Option(c,i)));
+  picker.value=String(a.labels.indexOf('道路')-1);
+  picker.onchange=()=>{
+   const c=a.labels[+picker.value+1];
+   grid('CodeClasses',[c+' · 同一批指令','IoU','边界 F1','精确率','召回率','空标误报像素','最常错分为','占该类真值'],Object.entries(labels).map(([k,label])=>{
+    const row=a.rows[k],v=row.counts[c],j=a.labels.indexOf(c),truth=row.matrix[j],total=truth.reduce((x,y)=>x+y,0);
+    const wrong=truth.map((x,i)=>i===j?-1:x),peak=Math.max(...wrong);
+    return [label,...row.classes[c].map(pct),v.tp+v.fp?pct(v.tp/(v.tp+v.fp)):'—',pct(v.tp/(v.tp+v.fn)),num(v.empty_fp),peak?a.labels[wrong.indexOf(peak)]:'—',pct(peak/total)];
+   }));
+  };
+  picker.onchange();
+  if(d.codeCheck){
+   const t=d.codeCheck,cols={semantic:labels.semantic,strict:'原始生成图加校核',code_plain:labels.code_plain,code_boundary:labels.code_boundary,...guardedNames};
+   $('ColorCheck').hidden=false;
+   if(d.samCodeCheck){
+    const ext=d.samCodeCheck,methods={checked_boundary:guardedNames.checked_boundary,to_center:'相对校正',mix_local:'局部偏移',...otherChecks};
+    $('SamColor').hidden=false;
+    decoderScores('SamColorScores',ext,methods);
+    grid('SamColorDiff',['组合','参照','七类 mIoU 差值（百分点）','边界 F1 差值（百分点）'],Object.entries(ext.effects).map(([key,e])=>{
+     const [m,n]=key.split(' − ');return [methods[m],methods[n],rangePP(e.macro),rangePP(e.edge)];
+    }));
+    for(const [k,label] of Object.entries(otherChecks))$('SamColorPick').add(new Option(label,k));
+    $('SamColorPick').value='mix_local_boundary';
+   }
+   decoderScores('ColorScores',t,cols);
+   const x=t.rows.checked_boundary,chg=t.edits.checked_boundary;
+   $('ColorFinding').textContent='加强边界再校核后，七类 mIoU 为 '+pct(x.seven[0])+'，边界 F1 为 '+pct(x.seven[1])+'。相比冻结分类分支，改对 '+num(chg.corrected)+' 像素，改错 '+num(chg.damaged)+' 像素。'+comparePP(t.effects['checked_boundary − semantic']);
+   grid('ColorPairs',['本组','参照','七类 mIoU 差值（百分点）','边界 F1 差值（百分点）'],Object.entries(t.effects).map(([key,e])=>{
+    const [m,n]=key.split(' − ');return [cols[m],cols[n],rangePP(e.macro),rangePP(e.edge)];
+   }));
+  }
   grid('CodeLossEdits',['对照组','接近图例颜色','边界带错分率','原图边界带错分率','改对像素','改错像素','净增错误像素'],Object.entries(codeNames).map(([k,name])=>{
    const v=a.edits[k];
    return [name,pct(v.near/v.valid),pct(v.band_wrong/v.band),pct(v.band_before/v.band),num(v.corrected),num(v.damaged),num(v.damaged-v.corrected)];
@@ -1279,7 +1334,7 @@ if(d.latentDecoded?.audit){
  const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
  const more={supported:'拒绝邻域外类别',projected:'邻域内最近色',strict:'邻域和色距双重检查',rotated_strict:'旋转后双重检查'};
  const learned=d.codeLoss?.audit;
- const labels={...names,...(p?more:{}),...(learned?codeNames:{})},sel=$('LatentMode'),example=$('LatentExample');
+ const labels={...names,...(p?more:{}),...(learned?codeNames:{}),...(d.codeCheck?guardedNames:{}),...(d.samCodeCheck?otherChecks:{})},sel=$('LatentMode'),example=$('LatentExample');
  $('LatentReview').hidden=false;jumpTo('LatentStudy','SeeLatent');
  const b=a.rows.both,c=a.rows.semantic,g=a.rows.generated;
  $('LatentFinding').textContent='七类 mIoU 依次为既有分割专家 '+pct(b.seven[0])+'、联合训练的分类分支 '+pct(c.seven[0])+'、局部修正生成图 '+pct(g.seven[0])+'。生成图相对只旋转修正量，'+comparePP(a.effects['generated − rotated']);
@@ -1294,13 +1349,15 @@ if(d.latentDecoded?.audit){
  for(const [k,label] of Object.entries(labels))sel.add(new Option(label,k));
  d.fusionGallery.forEach((v,i)=>example.add(new Option(v.prompt,i)));
  function showLatent(){
-  const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i],aligned=codeNames[k]?'generated':k==='semantic'?'both':'semantic';
-  const compare=v.arms[aligned],effect=(codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
-  const reference=aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支';
+  const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i];
+  const aligned=otherChecks[k]?k.slice(0,k.lastIndexOf('_')):guardedNames[k]?k.replace('checked_','code_'):codeNames[k]?'generated':k==='semantic'?'both':'semantic';
+  const compare=v.arms[aligned],effect=(otherChecks[k]?d.samCodeCheck:guardedNames[k]?d.codeCheck:codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
+  const reference=codeNames[aligned]||({to_center:'相对校正',mix_local:'局部偏移'})[aligned]||(aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支');
   const panels=[['遥感原图',row.image],['人工地图标签',row.label],[reference+'地图',compare.map],[labels[k],out.map],
     ['指令真值',row.truth],[reference+'掩膜',compare.mask],['本组掩膜',out.mask],['本组误差',out.errors]];
-  const raw=data.raw?.[i]?.[k];
-  if(raw)panels.push(['按色表转换前的原图',raw]);
+  const rawKey=otherChecks[k]?'code_'+k.split('_').pop():guardedNames[k]?aligned:k;
+  const raw=data.raw?.[i]?.[rawKey];
+  if(raw)panels.push(['生成模型输出的原始颜色',raw]);
   $('LatentCI').textContent=effect?'相对'+reference+'，'+comparePP(effect):'此组为旋转对照。主要配对结果见上表。';
   if(k==='generated')$('LatentCI').textContent+=' 道路召回率由 '+pct(c.counts['道路'].tp/(c.counts['道路'].tp+c.counts['道路'].fn))+' 降至 '+pct(g.counts['道路'].tp/(g.counts['道路'].tp+g.counts['道路'].fn))+'。';
   const box=$('LatentGallery');box.replaceChildren();
@@ -1318,6 +1375,13 @@ if(d.latentDecoded?.audit){
   }
  }
  $('DraftClose').onclick=()=>$('DraftZoom').close();
+ const openTrial=k=>{
+  sel.value=k;example.value=$('CodePick').value;showLatent();
+  $('LatentGallery').scrollIntoView({block:'center'});
+ };
+ if(learned)$('CodeExample').onclick=()=>openTrial('code_boundary');
+ if(d.codeCheck)$('ColorExample').onclick=()=>openTrial('checked_boundary');
+ if(d.samCodeCheck)$('SamColorExample').onclick=()=>openTrial($('SamColorPick').value);
  sel.value='generated';sel.onchange=example.onchange=showLatent;showLatent();
 }
 if(d.fluxDraft?.gallery){
