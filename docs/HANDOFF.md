@@ -4,6 +4,16 @@
 
 ## 当前实验
 
+**12 月 27 日 01:54（北京时间）。** [4B 边界监督](TRANSFER.md)的 p_sam、q_sam 已通过 68 版两次复算。两组边界 F1 均提升，q_sam 全漏 734 对、误报三项增加。01:49 自动转到 p_all、q_all，01:53 分别 160、155 / 6,792 步。完整验证后用 68 版 `scripts.transfer_audit p_all q_all` 及 `--check`。当前 `transfer_agreement` 仅适用于 change 和 both。59 版后备等待，不需重启。20 次采样两卡温度峰值 87、89°C，软件温控 19、13 次，未见硬件温控或近期 Xid。磁盘可用 638 GB，未改 GPU 配置。
+
+- [69 版特征采样](LAND_MIXER.md)六个摘要与独立复算一致，已归档。局部偏移七类 mIoU 为 55.39%，边界 F1 为 25.12%。本机已核查 3 种采样、10 张同图样例的 240 个图像位置和 8 组 4B 结果切换。
+- [74 版训练标注与特征采样](LAND_MIXER.md)预检通过，01:48 启动。查 `logs/maps-land-cross-74.log`，01:53 约 150 / 4,552 步。独立锁 `work/runs/maps-v1/land-cross/run.lock`，勿重启。完成后先按文档用原镜像复算并归档。
+- [72 版生成地图监督](LAND_CODE_LOSS.md)验证 400 / 500。确认七个摘要并执行独立复核后，核查新生成图和看板再归档。22 版双时相六分片合计 8,736 / 22,248，73 版继续等候。
+
+74 版的计划绑定源文件字节。接续复算直接使用服务器原目录。另机重建部署包时，原 Windows 工作区用 `git -c core.autocrlf=true archive`，Python 脚本为 CRLF，Shell 脚本按 .gitattributes 保持 LF。实测部署包内 `scripts/land_cross.py` 的 SHA256 为 `1ea7a2a8a6326e5e10fe4de2d48e53e7605efb186bee3d2c41b04fcb5bdf3da2`，规范化行尾后与 Git 内容一致。别覆盖在途作业的目录。
+
+## 12 月 27 日早前进展
+
 **12 月 27 日 00:56（北京时间）。** 两卡的 p_sam、q_sam 都已完成训练和分割，正在验证变化，检测尚未完成。等待四个标记、状态 complete 和报告更新后再用 `scripts.transfer_audit` 复算。69 版、72 版已转入验证，分别完成 240、160 / 500 张。两组结束后先按各自文档复核，再更新成绩和图例。
 
 [双时相对照](TEMPORAL_FUSION.md)已训练完毕，六分片合计 7,184 / 22,248 对。73 版复核程序已在等原 22 版结束，日志为 `logs/maps-temporal-review-73.log`。两者各有独立锁，勿重复启动。73 版的拒收测试日志 `maps-temporal-refuse-incomplete-73.log` 中缺少完整结果的报错符合预期。正式复核结束后检查四行摘要，按文档再复算一次才归档。两条 GPU 队列、59 版后备队列及默认调度均未改动。

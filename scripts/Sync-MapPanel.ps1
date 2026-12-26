@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','land-code-loss','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','land-code-loss'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-latent','land-code-loss'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -805,6 +805,7 @@ fi
         $a=ConvertFrom-MapPanelPayload $lines[6]
         $pairs=($Arms.Count+2)*($Arms.Count+1)/2
         $expectedRows=$Arms.Count+1
+        if($Study -eq 'land-cross'){$pairs=21;$expectedRows=6}
         if($Study -eq 'land-latent'){$pairs=7}
         if($Study -eq 'land-code-loss'){$pairs=13;$expectedRows=$Arms.Count+2}
         if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $Plan -or
@@ -833,7 +834,13 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -eq 'mixer' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
+           ($Key -eq 'cross' -and (!$d.mixer.audit -or !$d.registration.audit -or $a.offsets -ne $offsetAudit -or
+              !$a.rows.same_area -or !$a.rows.to_center -or $a.plan -ne $Plan -or
+              $a.mixer -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
+              $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -in 'points','registration','mixer' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'samFeatures' -and (!$d.support.audit -or !$a.rows.both -or !$d.samLand.ready -or
@@ -967,6 +974,8 @@ if($d.registration.audit){
 }
 Add-MapDecoderStudy 'land-mixer' 'mixer' '92080cfca02d9203a23b38ac0bebe8c9633c246aebe6df98334ea71b2f6b1e83' `
     $denseAudit @('mix_fixed','mix_tile','mix_local') 4552
+Add-MapDecoderStudy 'land-cross' 'cross' 'bc305e436aa400da23ac612ebafd635b878ca10ed95026284a12f119c9f1d329' `
+    '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('raw_fixed','raw_local','center_fixed','center_local') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then

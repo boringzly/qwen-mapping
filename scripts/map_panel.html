@@ -18,6 +18,7 @@
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
 <div id="mpHighlights" hidden>
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
+<button id="mpSeeSampling" type="button" hidden>看局部偏移掩膜</button>
 <button id="mpSeeSupport" type="button" hidden>看联合监督前后</button>
 <button id="mpSeeOffsets" type="button" hidden>核对训练图的标注位置</button>
 <button id="mpSeeRegistration" type="button" hidden>看标注校正后的分割边界</button>
@@ -123,6 +124,15 @@
 </details>
 <p id="mpMixNote" class="small" hidden></p>
 <div class="scroll" id="mpMixScores"></div>
+<div id="mpMixResult" hidden>
+<p id="mpMixFinding"></p>
+<div class="scroll" id="mpMixEffects"></div>
+<div class="flex"><label>查看同图结果 <select id="mpMixSelect"></select></label>
+<button id="mpSeeMix" type="button">对照原图、真值和掩膜</button></div>
+</div>
+<details id="mpCross" hidden><summary>相对偏移校正与局部采样能否共同改善边界</summary>
+<p id="mpCrossStage"></p><div class="scroll" id="mpCrossScores"></div>
+<div class="scroll" id="mpCrossEffects"></div></details>
 <p class="small" id="mpTransferNote"></p>
 <div class="scroll" id="mpTransferSupport"></div>
 <div class="flex"><b>4B 单模型 · 联合训练</b>
@@ -132,7 +142,7 @@
 <p class="small" id="mpReserve" hidden></p>
 <details id="mpTransferReview" hidden open><summary>专家监督后的 4B · 分割与变化同组对比</summary>
 <div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
-<details id="mpTransferSet" hidden open><summary>同一解码器下，联合监督能否兼顾召回和定位</summary>
+<details id="mpTransferSet" hidden open><summary>同一解码器下，额外监督对召回和定位的影响</summary>
 <p id="mpTransferMatchedNote"></p>
 <div class="scroll" id="mpTransferMatched"></div>
 <p class="small">小变化共 3,964 对，空图共 12,603 对。误报增加项按同结构基准逐项比较。以下两行单独对比所选训练方案与基准。</p>
@@ -456,20 +466,19 @@ if(d.scaleChange){
   pick.value=checked.includes('q_land')?'q_land':checked.includes('q_change')?'q_change':checked[0];
   pick.onchange=()=>{
    const k=pick.value,t=d.transfers[k],b=t.rows[t.base],v=t.rows[k],e=t.effects;
-   const group=['land','change','both'].map(s=>k[0]+'_'+s);
-   const ready=group.every(s=>d.transfers[s]?.base===t.base);
+   const group=checked.filter(s=>d.transfers[s].base===t.base);
+   const ready=group.length>1;
    $('TransferSet').hidden=!ready;
    if(ready){
-    const [land,change,both]=group.map(s=>d.transfers[s].rows[s]);
-    const combo=[['基准',b],['分割',land],['变化',change],['分割和变化',both]];
+    const combo=[['基准',b],...group.map(s=>[(s===k?'所选 · ':'')+title(s).split(' · ').slice(1).join(' · '),d.transfers[s].rows[s]])];
     grid('TransferMatched',['训练时的额外监督','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','IoU ≥50% / 对','空图误报 / 对','误报增加项','检测 F1@50'],
      combo.map(([label,x])=>{
       const m=x.change;
       return [label,...x.satellite.seven.map(pct),pct(m.cd),pct(m.small),num(m.small_miss),num(m.areas.small.half),num(m.any_empty),x===b?'—':fields.filter(f=>m[f]>b.change[f]).length+' / 6',pct(x.detector.f1)];
      }));
     const delta=n=>n===0?'不变':(n<0?'减少 ':'增加 ')+num(Math.abs(n))+' 对';
-    const m=both.change,h=b.change;
-    $('TransferMatchedNote').textContent=(k[0]==='q'?'查询':'常规')+'解码，同一验证集。联合监督后，相对基准，小变化全漏'+delta(m.small_miss-h.small_miss)+'，其中统计的是零重叠。全体小变化中，IoU 达到 50% 的样本'+delta(m.areas.small.half-h.areas.small.half)+'。空图误报'+delta(m.any_empty-h.any_empty)+'。';
+    const m=v.change,h=b.change;
+    $('TransferMatchedNote').textContent=title(k)+'。相对同结构基准，小变化全漏'+delta(m.small_miss-h.small_miss)+'，其中统计的是零重叠。全体小变化中，IoU 达到 50% 的样本'+delta(m.areas.small.half-h.areas.small.half)+'。空图误报'+delta(m.any_empty-h.any_empty)+'。';
    }
    const pair=[['同结构基准',b],['本次 4B',v]],transition=e.change.transition;
    $('TransferSummary').textContent='与 '+t.base+' 同结构、同清单，各 '+num(t.steps)+' 步。七类按每类 100 条卫星指令平均，变化检测 22,248 对，目标检测 2,784 张。两行均为千问单模型推理。';
@@ -699,6 +708,13 @@ const signedPP=x=>(x>=0?'+':'')+x.toFixed(3);
 const rangePP=x=>signedPP(x[0])+' ['+signedPP(x[1])+', '+signedPP(x[2])+']';
 const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edge)+'。差值按百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const crossNames={raw_fixed:'原位标注 · 固定网格',raw_local:'原位标注 · 局部偏移',center_fixed:'相对校正 · 固定网格',center_local:'相对校正 · 局部偏移'};
+function samplingEffects(id,a,pairs){
+ const fmt=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
+ grid(id,['相对变化，单位为百分点','七类 mIoU [95% 区间]','边界 F1 [95% 区间]'],pairs.map(([label,key])=>{
+  const x=a.effects[key];return [label,fmt(x.macro),fmt(x.edge)];
+ }));
+}
 const mixNames={mix_fixed:'混合特征 · 固定网格',mix_tile:'混合特征 · 整图偏移',mix_local:'混合特征 · 局部偏移'};
 const registrationNames={same_area:'原位标注 · 同一有效区',to_rgb:'按影像边缘对齐',to_center:'仅校正相对偏差'};
 function decoderScores(id,a,names){
@@ -862,7 +878,24 @@ if(d.mixer){
  step('千问与 SAM · 自适应特征采样',m.n,m.total,stage);
  $('MixNote').hidden=false;
  $('MixNote').textContent='不移动训练标注，比较固定网格、每图统一偏移和逐位置偏移。只调整千问与 SAM 语义特征的采样位置，保留 RGB 和 FLUX.2 特征原始网格。'+stage+' '+num(m.n)+' / '+num(m.total)+'。';
- if(m.audit)decoderScores('MixScores',m.audit,{dual:'原双分支',...mixNames});
+ if(m.audit){
+  decoderScores('MixScores',m.audit,{dual:'原双分支',...mixNames});
+  $('MixResult').hidden=false;
+  $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
+  samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{})}))$('MixSelect').add(new Option(v,k));
+  $('MixSelect').value='mix_local';
+ }
+}
+if(d.cross){
+ const c=d.cross,stage={train:'四组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待复算'}[c.stage];
+ step('训练标注与特征采样的交叉对照',c.n,c.total,stage);
+ $('Cross').hidden=false;
+ $('CrossStage').textContent='四组使用相同有效区，分别保留原位或校正训练标注，采用固定网格或局部偏移。验证图与标签始终保留原位。'+stage+' '+num(c.n)+' / '+num(c.total)+'。';
+ if(c.audit){
+  decoderScores('CrossScores',c.audit,{same_area:'原双分支 · 原位',to_center:'原双分支 · 相对校正',...crossNames});
+  samplingEffects('CrossEffects',c.audit,[['原位标注下增加局部偏移','raw_local − raw_fixed'],['校正后增加局部偏移','center_local − center_fixed'],['局部偏移下校正标注','center_local − raw_local'],['校正并局部偏移与原双分支校正','center_local − to_center']]);
+ }
 }
 if(d.fusionTeacher){
  const t=d.fusionTeacher;
@@ -1068,6 +1101,12 @@ if(d.arbitration){
    // The expert selects each query from one mutually exclusive class map.
    if(high)bench.push(['高分辨率融合加边界监督',...high.seven.map(pct),pct(high.ten[0]),num(emptyPixels(high)),0]);
    if(both)bench.push(['高分辨率融合加联合监督',...both.seven.map(pct),pct(both.ten[0]),num(emptyPixels(both)),0]);
+   const recent=[['千问和 SAM 双分支',d.samFeatures?.audit?.rows.dual],['双分支加训练标注相对校正',d.registration?.audit?.rows.to_center],['双分支加局部特征偏移',d.mixer?.audit?.rows.mix_local],['相对校正加局部偏移',d.cross?.audit?.rows.center_local]];
+   for(const [label,r] of recent)if(r)bench.push([label,...r.seven.map(pct),pct(r.ten[0]),num(emptyPixels(r)),0]);
+   if(d.mixer?.audit&&d.registration?.audit){
+    const local=d.mixer.audit.rows.mix_local,center=d.registration.audit.rows.to_center;
+    $('Conclusion').textContent='给定地类时，局部特征偏移的七类 mIoU 为 '+pct(local.seven[0])+'，边界 F1 为 '+pct(local.seven[1])+'。单独校正训练标注的相对偏差，边界 F1 为 '+pct(center.seven[1])+'。两组训练有效区不同，交叉对照见下方。';
+   }
    grid('Bench',['完整验证方案','七类 mIoU','七类边界 F1','十类 mIoU','空标误报','同图冲突'],bench);
    $('SeeMasks').hidden=!d.voteGallery;
    grid('VoteTable',['方案','七类 mIoU','边界 F1','十类 mIoU','改对','改错','空标误报','同图冲突','分歧区错误率'],Object.entries(names).map(([k,title])=>{
@@ -1344,9 +1383,14 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
+ }
+ if(d.mixer?.audit){
+  $('SeeMix').onclick=()=>showDecoder($('MixSelect').value);
+  $('SeeSampling').hidden=false;
+  $('SeeSampling').onclick=()=>showDecoder('mix_local');
  }
  function showDecoder(k){
   $('Decoder').value=k;
@@ -1391,8 +1435,9 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
-  const prior=matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
+  const prior=cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
