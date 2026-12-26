@@ -166,6 +166,20 @@
 <p class="small">原约束要求小变化全漏少于 875 对，且下表六项均不超过历史上限。另列与同结构基准相比有几项误报增加。</p>
 <div class="scroll" id="mpTransferErrors"></div>
 </details>
+<details id="mpControls" hidden>
+<summary>单独看每项训练改动 · 小变化从漏检到精确定位</summary>
+<div class="flex"><label>同一解码器下的对照 <select id="mpControlsPick"></select></label></div>
+<p id="mpControlsNote"></p>
+<div class="scroll" id="mpControlsScores"></div>
+<p class="small">精度差值以百分点计。95% 区间分别按 79 个卫星空间组、22,248 对影像中的对应样本配对重采样。检测只报告差值。下表统计 3,964 对小变化，行是调整前的 IoU，列是调整后，单位为对。</p>
+<div class="scroll" id="mpControlsMatrix"></div>
+<p id="mpControlsQuality"></p>
+<div class="scroll" id="mpControlsFp"></div>
+<details id="mpTeacherSupport" hidden><summary>训练时哪些像素收到了变化专家的额外监督</summary>
+<p id="mpTeacherDetail"></p><div class="scroll" id="mpTeacherWeights"></div>
+<p class="small">只统计 13,200 对主库训练样本，极小变化包含在小变化中。专家与人工标签一致且置信度达到 0.55 才提供额外监督。前景与背景分别取平均，单像素系数比等于同图入选背景数除以前景数。仅在两者都入选的图上取中位数，不代表实际梯度比。全部人工监督仍然保留。</p>
+</details>
+</details>
 <details id="mpChange" hidden open><summary>4B 查询解码 · 小变化漏在哪里，误报多在哪里</summary>
 <p class="small">同批验证 22,248 对。小变化为标注面积不超过 1% 的 3,964 对正样本。全漏包括整图未响应和有响应但与标注完全错开两种情况。</p>
 <div class="scroll" id="mpMisses"></div>
@@ -531,6 +545,43 @@ if(d.scaleChange){
   };
   pick.onchange();
  }
+ if(d.transferControls){
+  const panel=$('Controls'),pick=$('ControlsPick'),pairs=[];
+  for(const k of order){
+   const sources=d.transferControls[k];
+   if(!sources)continue;
+   for(const source of Object.keys(sources)){
+    const i=pairs.push([source,k])-1;
+    pick.add(new Option(title(source)+' → '+title(k),i));
+   }
+  }
+  panel.hidden=!pairs.length;
+  pick.onchange=()=>{
+   const [src,dst]=pairs[+pick.value],a=d.transfers[src].rows[src],b=d.transfers[dst].rows[dst];
+   const t=d.transferControls[dst][src],e=t.effects,c=e.change,l=t.localization;
+   const signed=n=>(n>0?'+':'')+num(n),diff=n=>(n>0?'+':'')+n.toFixed(3);
+   const delta=(v,u)=>signed(v-u),inc=fields.filter(f=>c.fp_delta[f]>0).length;
+   const caption={mode:'训练监督',weight:'监督权重',vision_lr:'视觉学习率'}[t.field];
+   $('ControlsNote').textContent=src+' → '+dst+'。仅调整'+caption+'。小变化全漏 '+num(a.change.small_miss)+' → '+num(b.change.small_miss)+' 对，IoU ≥50% 的小变化 '+num(a.change.areas.small.half)+' → '+num(b.change.areas.small.half)+' 对。六项误报中有 '+inc+' 项增加。';
+   grid('ControlsScores',['变化量','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','较大变化 IoU','检测 F1@50'],
+      [['后者减前者',...[e.satellite.macro,e.satellite.edge,c.all,c.small,c.large].map(ci),diff(e.detector)]]);
+   const bins=['全漏','(0, 10%)','[10%, 50%)','≥50%'];
+   grid('ControlsMatrix',['调整前 ↓  调整后 →',...bins,'调整前合计'],l.matrix.map((row,i)=>[bins[i],...row.map(num),num(row.reduce((s,x)=>s+x,0))])
+     .concat([['调整后合计',...bins.map((_,j)=>num(l.matrix.reduce((s,r)=>s+r[j],0))),num(a.change.areas.small.n)]]));
+   $('ControlsQuality').textContent='新命中 '+num(c.transition.gain[0])+' 对，其中 '+num(c.transition.gain[3])+' 对直接达到 50% IoU。所有小变化中，新增 '+num(l.gained_half)+' 对达到 50%，另有 '+num(l.lost_half)+' 对跌破 50%。';
+   grid('ControlsFp',['误报变化','有误报空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],[['后者减前者',...fields.map(f=>delta(b.change[f],a.change[f]))]]);
+  };
+  if(pairs.length)pick.onchange();
+  if(d.changeSupport){
+   const h=d.changeSupport;
+   $('TeacherSupport').hidden=false;
+   $('TeacherDetail').textContent='小变化训练集有 '+num(h.small.n)+' 对，其中 '+num(h.small.no_pos)+' 对没有前景像素通过专家筛选。其余 '+num(h.small.both)+' 对中，每个入选前景像素的损失系数中位数为背景像素的 '+num(Math.round(h.small.ratio_q10_q50_q90[1]))+' 倍。';
+   grid('TeacherWeights',['主库训练子集','影像对','无前景通过筛选','前景入选率','背景入选率','单像素系数比中位数'],Object.entries({empty:'无变化',small:'小变化 ≤1%',tiny:'其中极小 ≤0.1%',large:'较大变化 >1%'}).map(([k,label])=>{
+    const r=h[k];
+    return [label,num(r.n),r.area?num(r.no_pos):'—',r.area?pct(r.pos/r.area):'—',pct(r.neg/r.background),r.both?num(Math.round(r.ratio_q10_q50_q90[1])):'—'];
+   }));
+  }
+ }
  if(d.changeExpert?.audit){
   const v=d.changeExpert.audit, c=v.paired, x=v.rows.rgb_vae, a=v.rows.rgb;
   const names={adapt_query:'查询解码基准',q_land:'查询解码加分割监督',p_change:'常规解码加变化监督',q_change:'查询解码加变化监督'};
@@ -744,7 +795,11 @@ const crossNames={raw_fixed:'原位标注 · 固定网格',raw_local:'原位标�
 function samplingEffects(id,a,pairs){
  const fmt=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
  grid(id,['相对变化，单位为百分点','七类 mIoU [95% 区间]','边界 F1 [95% 区间]'],pairs.map(([label,key])=>{
-  const x=a.effects[key];return [label,fmt(x.macro),fmt(x.edge)];
+  // The archived audit can contain the opposite ordering. Negating a paired
+  // contrast exchanges its lower and upper bounds as well as changing both signs.
+  const direct=a.effects[key],x=direct||a.effects[key.split(' − ').reverse().join(' − ')];
+  const oriented=v=>direct?v:[-v[0],-v[2],-v[1]];
+  return [label,fmt(oriented(x.macro)),fmt(oriented(x.edge))];
  }));
 }
 const mixNames={mix_fixed:'混合特征 · 固定网格',mix_tile:'混合特征 · 整图偏移',mix_local:'混合特征 · 局部偏移'};
@@ -943,8 +998,10 @@ if(d.cross){
  $('Cross').hidden=false;
  $('CrossStage').textContent='四组使用相同有效区，分别保留原位或校正训练标注，采用固定网格或局部偏移。验证图与标签始终保留原位。'+stage+' '+num(c.n)+' / '+num(c.total)+'。';
  if(c.audit){
+  const r=c.audit.rows,h=r.center_local;
+  $('CrossStage').textContent+=' 相对同有效区的原双分支，联合校正的七类 mIoU 从 '+pct(r.same_area.seven[0])+' 到 '+pct(h.seven[0])+'，边界 F1 从 '+pct(r.same_area.seven[1])+' 到 '+pct(h.seven[1])+'。道路 IoU 最高的是相对校正加固定网格，为 '+pct(r.center_fixed.classes['道路'][0])+'。';
   decoderScores('CrossScores',c.audit,{same_area:'原双分支 · 原位',to_center:'原双分支 · 相对校正',...crossNames});
-  samplingEffects('CrossEffects',c.audit,[['原位标注下增加局部偏移','raw_local − raw_fixed'],['校正后增加局部偏移','center_local − center_fixed'],['局部偏移下校正标注','center_local − raw_local'],['校正并局部偏移与原双分支校正','center_local − to_center']]);
+  samplingEffects('CrossEffects',c.audit,[['联合校正相对同有效区原双分支','center_local − same_area'],['原位标注下增加局部偏移','raw_local − raw_fixed'],['校正后增加局部偏移','center_local − center_fixed'],['局部偏移下校正标注','center_local − raw_local'],['校正并局部偏移与原双分支校正','center_local − to_center']]);
  }
 }
 if(d.fusionTeacher){
@@ -1156,6 +1213,10 @@ if(d.arbitration){
    if(d.mixer?.audit&&d.registration?.audit){
     const local=d.mixer.audit.rows.mix_local,center=d.registration.audit.rows.to_center;
     $('Conclusion').textContent='给定地类时，局部特征偏移的七类 mIoU 为 '+pct(local.seven[0])+'，边界 F1 为 '+pct(local.seven[1])+'。单独校正训练标注的相对偏差，边界 F1 为 '+pct(center.seven[1])+'。两组训练有效区不同，交叉对照见下方。';
+   }
+   if(d.cross?.audit){
+    const r=d.cross.audit.rows;
+    $('Conclusion').textContent='同一有效区内，训练标注相对校正加局部采样的七类 mIoU 为 '+pct(r.center_local.seven[0])+'，边界 F1 为 '+pct(r.center_local.seven[1])+'。仅调整训练标注为 '+pct(r.to_center.seven[1])+'，仅局部采样为 '+pct(r.raw_local.seven[1])+'。详见下方交叉对照。';
    }
    grid('Bench',['完整验证方案','七类 mIoU','七类边界 F1','十类 mIoU','空标误报','同图冲突'],bench);
    $('SeeMasks').hidden=!d.voteGallery;

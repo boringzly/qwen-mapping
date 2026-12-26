@@ -845,6 +845,9 @@ fi
             $a.rows.to_center.seven[1] -ne $d.registration.audit.rows.to_center.seven[1] -or
             $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
          ($Key -eq 'cross' -and (!$d.mixer.audit -or !$d.registration.audit -or $a.offsets -ne $offsetAudit -or
+            $digest -ne 'fbbffc40ee1a95d475232750bfd5ce32df1db6c9f904d9b3b771385346adfbca' -or
+            (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_CROSS_AUDIT.json')).Hash -ne $digest -or
+            !$a.effects['raw_local − center_local'] -or !$a.effects['center_local − same_area'] -or
               !$a.rows.same_area -or !$a.rows.to_center -or $a.plan -ne $Plan -or
               $a.mixer -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
@@ -1770,6 +1773,58 @@ if($d.scaleChange -and (Test-Path -LiteralPath $verifiedJobs)){
             }
         }
         $d.transfers[$name].agreement=$trial.rows
+    }
+    # An additional comparison isolates the effect of a teacher, weight or LR.
+    $controlFiles=Get-ChildItem -LiteralPath $verifiedJobs -Filter '*-controls.json' -File
+    if($controlFiles){
+        $remoteControls=(& $Connect -Command 'cd work/runs/maps-v1/transfer-controls && sha256sum -- *.json') -join "`n"
+        $trainingSupport=Join-Path $PSScriptRoot '../docs/CHANGE_TEACHER_SUPPORT.json'
+        $teacherAudit=[IO.File]::ReadAllText($trainingSupport)|ConvertFrom-Json -AsHashtable
+        if((Get-FileHash -LiteralPath $trainingSupport).Hash -ne '935422b5416570cfad65673a7c2f1199ad8e235733be92cfc857d9f738f1ae67' -or
+           $teacherAudit.train -ne $d.train -or $teacherAudit.n -ne 13200 -or
+           $teacherAudit.rows.tiny.n+$teacherAudit.rows.mid.n -ne $teacherAudit.rows.small.n -or
+           $teacherAudit.rows.empty.n+$teacherAudit.rows.small.n+$teacherAudit.rows.large.n -ne $teacherAudit.n){
+            throw 'Wrong training teacher population'
+        }
+        $d.changeSupport=$teacherAudit.rows
+        $d.transferControls=@{}
+        foreach($file in $controlFiles){
+            $job=$file.BaseName -replace '-controls$',''
+            $report=[IO.File]::ReadAllText($file.FullName)|ConvertFrom-Json -AsHashtable
+            $sha=(Get-FileHash -LiteralPath $file.FullName).Hash.ToLower()
+            if(!$d.transfers[$job] -or ($remoteControls -split '\r?\n') -cnotcontains "$sha  $job.json" -or
+               $report.job -ne $job -or $report.train -ne $d.train -or $report.steps -ne 6792 -or
+               $report.n -ne 22248 -or $report.groups -ne 79 -or $report.sat -ne $d.scaleSegment.val -or
+               $report.cd -ne $d.scaleChange.val -or $report.code -ne '6a87bf3d128caff0cf0c32757111c63ee8f664c3856ecc274e0faf838a3bffc7' -or
+               $report.sources[$job] -ne $hashes[$job] -or !$report.controls.Count){
+                throw "Unmatched training controls for $job"
+            }
+            $b=$d.transfers[$job].rows[$job]
+            foreach($source in $report.controls.Keys){
+                $row=$report.controls[$source]
+                $a=$d.transfers[$source].rows[$source]
+                $effect=$row.effects
+                $loc=$row.localization
+                if(!$a -or $d.transfers[$source].base -ne $d.transfers[$job].base -or
+                   $report.sources[$source] -ne $hashes[$source] -or
+                   $row.field -notin 'mode','weight','vision_lr' -or
+                   [math]::Abs($effect.satellite.macro[0]-100*($b.satellite.seven[0]-$a.satellite.seven[0])) -gt 1e-9 -or
+                   [math]::Abs($effect.satellite.edge[0]-100*($b.satellite.seven[1]-$a.satellite.seven[1])) -gt 1e-9 -or
+                   [math]::Abs($effect.change.small[0]-100*($b.change.small-$a.change.small)) -gt 1e-9 -or
+                   [math]::Abs($effect.change.all[0]-100*($b.change.cd-$a.change.cd)) -gt 1e-9 -or
+                   [math]::Abs($effect.detector-100*($b.detector.f1-$a.detector.f1)) -gt 1e-9 -or
+                   $loc.matrix.Count -ne 4 -or $b.change.areas.small.half-$a.change.areas.small.half -ne $loc.gained_half-$loc.lost_half -or
+                   $b.change.small_miss-$a.change.small_miss -ne $effect.change.transition.loss[0]-$effect.change.transition.gain[0]){
+                    throw "Invalid paired comparison $job with $source"
+                }
+                foreach($field in $limits){
+                    if($effect.change.fp_delta[$field] -ne $b.change[$field]-$a.change[$field]){
+                        throw "Unmatched false positives in $job"
+                    }
+                }
+            }
+            $d.transferControls[$job]=$report.controls
+        }
     }
 }
 $pairFile=Join-Path $PSScriptRoot '../docs/CHANGE_EXPERT_AUDIT.json'
