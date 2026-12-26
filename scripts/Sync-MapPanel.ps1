@@ -1105,6 +1105,45 @@ fi
                $guideLines[3] -ne "$($markG.audit)  audit.json" -or $guideLines[4] -ne "$($markG.index)  index.json" -or
                $guideLines[5] -ne "$($markG.gallery)  private-gallery.json"){throw 'Guidance verification mismatch'}
             $d.guidance.verified=$true
+            $guidePath=Join-Path $PSScriptRoot '../docs/FLUX_GUIDANCE_AUDIT.json'
+            if(Test-Path -LiteralPath $guidePath){
+                $trialG=[IO.File]::ReadAllText($guidePath)|ConvertFrom-Json -AsHashtable
+                if((Get-FileHash -LiteralPath $guidePath).Hash -ne $markG.audit -or
+                   $trialG.plan -ne $guidePlan -or $trialG.source -ne '7ca7a41016b0e4ebe1220da519cddcaf8a7c8419c687eb1e579e11d2bda57faa' -or
+                   $trialG.val -ne $d.fluxDraft.audit.val -or $trialG.index -ne $markG.index -or
+                   $trialG.gallery -ne $markG.gallery -or $trialG.rows.Count -ne 11 -or $trialG.effects.Count -ne 11 -or
+                   $trialG.n -ne 200 -or $trialG.unique -ne 178 -or $trialG.groups -ne 75){throw 'Different guidance trial'}
+                foreach($arm in 'edge','local','raw','guarded','vae','first','anchored','vae_guard','first_guard','anchored_guard','rotated'){
+                    $rG=$trialG.rows[$arm]
+                    if($rG.seven.Count -ne 2 -or $rG.matrix.Count -ne 11 -or
+                       $rG.wrong -ne $trialG.rows.edge.wrong+$rG.edits.damaged-$rG.edits.corrected){throw 'Incorrect map totals'}
+                    if($arm -in 'edge','local','raw','guarded'){
+                        if($rG.seven[0] -ne $d.fluxDraft.audit.rows[$arm].seven[0] -or
+                           $rG.seven[1] -ne $d.fluxDraft.audit.rows[$arm].seven[1]){throw 'Changed map control'}
+                    }
+                }
+                $cache=Join-Path $Dir 'private-flux-guidance.json'
+                if(!(Test-Path -LiteralPath $cache) -or (Get-FileHash -LiteralPath $cache).Hash -ne $markG.gallery){
+                    $tmp="$cache.$PID.tmp"
+                    try {
+                        & $Connect -Download 'work/runs/maps-v1/flux-guidance/private-gallery.json' -Destination $tmp
+                        if((Get-FileHash -LiteralPath $tmp).Hash -ne $markG.gallery){throw 'Unverified guidance gallery'}
+                        [IO.File]::Move($tmp,$cache,$true)
+                    } finally {
+                        if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+                    }
+                }
+                $views=[IO.File]::ReadAllText($cache)|ConvertFrom-Json -AsHashtable
+                if($views.Count -ne 10){throw 'Missing guidance examples'}
+                foreach($i in 0..9){
+                    if($views[$i].prompt -ne $d.fluxDraft.gallery[$i].prompt){throw 'Different guidance prompt'}
+                    foreach($field in 'vae','first','anchored','mapped','guarded'){
+                        if($views[$i][$field] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Missing guidance map'}
+                    }
+                }
+                $d.guidance.audit=$trialG
+                $d.guidance.gallery=$views
+            }
         }
     }
 }

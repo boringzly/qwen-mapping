@@ -1,6 +1,6 @@
 """Replay predeclared whole-mask controls on the matched change-transfer runs."""
+import argparse
 import fcntl
-import sys
 import numpy as np
 import torch
 
@@ -13,11 +13,13 @@ from scripts.scale_change_audit import counts_by_id
 
 SOURCE = "93e284e951782a6b48cd7273d7e8eb72c3fe098a8c12bd11130557bb46b6abce"
 
+TEACHERS = {prefix+"_"+mode:mode for prefix in ("p","q") for mode in ("change","both")}
+
 
 def replay(job):
     record = trial.OUT/(job+".json")
     audit = parse(record)
-    require(audit==trial.verify(job) and audit["teacher"]=="change" and
+    require(job in TEACHERS and audit==trial.verify(job) and audit["teacher"]==TEACHERS[job] and
             checksum(screen.SOURCE/"scores.json")==SOURCE, "Different model or evaluation")
     base = audit["base"]
     _,rows = validation("change",training("change"))
@@ -47,13 +49,17 @@ def replay(job):
 
 if __name__=="__main__":
     torch.set_num_threads(2)
-    require(sys.argv[1:] in (["p_change"],["q_change"]),"Choose a single change teacher")
-    job = sys.argv[1]
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("job",choices=tuple(TEACHERS))
+    cli.add_argument("--check",action="store_true",help="Verify an existing archive without creating it")
+    args = cli.parse_args()
+    job = args.job
     path = trial.OUT/(job+"-agreement.json")
     with (trial.OUT/"agreement.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        require(not args.check or path.is_file(),"Missing archived replay")
         result = replay(job)
-        if not path.exists():
+        if not args.check and not path.exists():
             write(path,result)
         require(result==parse(path),"Replay changed")
         print("Verified",job,checksum(path),flush=True)

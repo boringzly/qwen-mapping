@@ -117,6 +117,11 @@
 <p class="small" id="mpReserve" hidden></p>
 <details id="mpTransferReview" hidden open><summary>专家监督后的 4B · 分割与变化同组对比</summary>
 <div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
+<details id="mpTransferSet" hidden open><summary>同一解码器下，联合监督能否兼顾召回和定位</summary>
+<p id="mpTransferMatchedNote"></p>
+<div class="scroll" id="mpTransferMatched"></div>
+<p class="small">小变化共 3,964 对，空图共 12,603 对。误报增加项按同结构基准逐项比较。以下两行单独对比所选训练方案与基准。</p>
+</details>
 <p id="mpTransferSummary" class="small"></p>
 <div class="scroll" id="mpTransferScores"></div>
 <p class="small" id="mpTransferDelta"></p>
@@ -270,6 +275,16 @@
 <p id="mpAlignmentNote" class="small"></p>
 <p id="mpAlignmentFinding"></p>
 <p id="mpGuidanceStage" class="small"></p>
+<details id="mpGuidanceReview" hidden open><summary>FLUX.2 · 让生成过程保留初稿，能不能修好地图</summary>
+<p id="mpGuidanceFinding"></p>
+<div class="scroll" id="mpGuidanceScores"></div>
+<p class="small">按最近的图例色解码，偏色像素仍计入精度。改对与改错以原始初稿为参照。局部约束要求候选类别在初稿周围 4 像素内出现，且与生成图的最近颜色一致，色距不超过 48。旋转对照只旋转生成证据。</p>
+<label>逐类查看 <select id="mpGuidanceClass"></select></label>
+<p id="mpGuidanceArea" class="small"></p>
+<div class="scroll" id="mpGuidanceDetail"></div>
+<details><summary>查看按 75 个空间组配对的差值与 95% 区间（百分点）</summary><div class="scroll" id="mpGuidanceEffects"></div></details>
+<button type="button" id="mpGuidanceExamples">对照原图、真值、专家初稿和生成结果</button>
+</details>
 <details id="mpLatentStudy" hidden open><summary>千问视觉与 FLUX.2 编解码器 · 从影像生成分类地图</summary>
 <p id="mpLatentProgress"></p>
 <p class="small">用训练集人工标注学习每个位置的颜色与地块轮廓。推理只读 RGB 影像。固定验证 500 张影像、1,000 条指令，和上方 178 张生成试验分开统计。</p>
@@ -416,6 +431,21 @@ if(d.scaleChange){
   pick.value=checked.includes('q_land')?'q_land':checked.includes('q_change')?'q_change':checked[0];
   pick.onchange=()=>{
    const k=pick.value,t=d.transfers[k],b=t.rows[t.base],v=t.rows[k],e=t.effects;
+   const group=['land','change','both'].map(s=>k[0]+'_'+s);
+   const ready=group.every(s=>d.transfers[s]?.base===t.base);
+   $('TransferSet').hidden=!ready;
+   if(ready){
+    const [land,change,both]=group.map(s=>d.transfers[s].rows[s]);
+    const combo=[['基准',b],['分割',land],['变化',change],['分割和变化',both]];
+    grid('TransferMatched',['训练时的额外监督','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','IoU ≥50% / 对','空图误报 / 对','误报增加项','检测 F1@50'],
+     combo.map(([label,x])=>{
+      const m=x.change;
+      return [label,...x.satellite.seven.map(pct),pct(m.cd),pct(m.small),num(m.small_miss),num(m.areas.small.half),num(m.any_empty),x===b?'—':fields.filter(f=>m[f]>b.change[f]).length+' / 6',pct(x.detector.f1)];
+     }));
+    const delta=n=>n===0?'不变':(n<0?'减少 ':'增加 ')+num(Math.abs(n))+' 对';
+    const m=both.change,h=b.change;
+    $('TransferMatchedNote').textContent=(k[0]==='q'?'查询':'常规')+'解码，同一验证集。联合监督后，相对基准，小变化全漏'+delta(m.small_miss-h.small_miss)+'，其中统计的是零重叠。全体小变化中，IoU 达到 50% 的样本'+delta(m.areas.small.half-h.areas.small.half)+'。空图误报'+delta(m.any_empty-h.any_empty)+'。';
+   }
    const pair=[['同结构基准',b],['本次 4B',v]],transition=e.change.transition;
    $('TransferSummary').textContent='与 '+t.base+' 同结构、同清单，各 '+num(t.steps)+' 步。七类按每类 100 条卫星指令平均，变化检测 22,248 对，目标检测 2,784 张。两行均为千问单模型推理。';
    grid('TransferScores',['单模型','七类 mIoU','边界 F1','换问法 mIoU','十类 mIoU','变化 IoU','小变化 IoU','较大变化 IoU','检测 F1@50'],
@@ -1065,9 +1095,49 @@ if(d.alignment){
 }
 if(d.guidance){
  const v=d.guidance,stages={vae:'初稿编码再解码',first:'先输入初稿再输入遥感图',anchored:'去噪时保留初稿结构'};
- const caption=v.verified?'服务器复算完成，等待归档':stages[v.arm];
+ const caption=v.audit?'逐图复算完成':v.verified?'服务器复算完成，等待归档':stages[v.arm];
  step('FLUX.2 · 初稿与去噪对照',v.n,v.total,caption);
- $('GuidanceStage').textContent='下一组逐图比较交换输入顺序、去噪时加入初稿信息及只做编码解码。每组均用相同的 178 张影像。当前为'+caption+'，'+num(v.n)+' / '+num(v.total)+' 张。';
+ $('GuidanceStage').textContent='交换输入顺序、去噪时加入初稿信息及只做编码解码，每组均用相同的 178 张影像。'+(v.audit?'200 条指令仅用于生成诊断，与完整 500 张验证分开统计。':'当前为'+caption+'，'+num(v.n)+' / '+num(v.total)+' 张。');
+ if(v.audit){
+  $('GuidanceReview').hidden=false;
+  const a=v.audit,r=a.rows,labels=d.panels.land.labels;
+  const names={edge:'高分辨率初稿',vae:'初稿仅编解码',raw:'先输入照片',first:'先输入初稿',anchored:'去噪保留初稿',local:'仅邻域约束',guarded:'先给照片加局部约束',first_guard:'先给初稿加局部约束',vae_guard:'仅编解码加局部约束',anchored_guard:'保留初稿加局部约束',rotated:'生成证据旋转 180°'};
+  const sum=xs=>xs.reduce((x,y)=>x+y,0),total=sum(r.edge.matrix.map(sum));
+  const share=(k,j)=>sum(r[k].matrix.map(row=>row[j]))/total;
+  const hard=labels.indexOf('硬化地表');
+  $('GuidanceFinding').textContent='只交换输入顺序，七类 mIoU 从 '+pct(r.raw.seven[0])+' 降到 '+pct(r.first.seven[0])+'。去噪时在原位置加入初稿信息，硬化地表预测占比从 '+pct(share('first',hard))+' 降到 '+pct(share('anchored',hard))+'，七类 mIoU 回升至 '+pct(r.anchored.seven[0])+'，仍低于初稿的 '+pct(r.edge.seven[0])+'。加入局部约束后，和旋转对照的差值区间仍跨零。';
+  grid('GuidanceScores',['方案','七类 mIoU','边界 F1','十类 mIoU','改对像素','改错像素','净增错误像素'],Object.entries(names).map(([k,label])=>{
+   const z=r[k],e=z.edits;
+   return [label,...z.seven.map(pct),pct(z.ten[0]),num(e.corrected),num(e.damaged),num(z.wrong-r.edge.wrong)];
+  }));
+  const sel=$('GuidanceClass');
+  labels.slice(1).forEach((name,i)=>sel.add(new Option(name,i+1)));
+  sel.value=String(hard);
+  sel.onchange=()=>{
+   const j=+sel.value,name=labels[j],truth=sum(r.edge.matrix[j]);
+   $('GuidanceArea').textContent=name+'真值占 '+pct(truth/total)+'。面积与误分来自全部有效像素。类别 IoU 和边界 F1 只使用对应的 20 条指令。';
+   grid('GuidanceDetail',['方案','预测面积占比','类别 IoU','边界 F1','漏分最多去向','误入最多来源'],Object.entries(names).map(([k,label])=>{
+    const m=r[k].matrix;
+    const largest=xs=>{
+     const values=xs.map((n,i)=>i===j?0:n),peak=Math.max(...values);
+     return peak?labels[values.indexOf(peak)]+' '+num(peak)+' 像素':'—';
+    };
+    return [label,pct(share(k,j)),...r[k].classes[name].map(pct),largest(m[j]),largest(m.map(row=>row[j]))];
+   }));
+  };
+  sel.onchange();
+  const ci=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
+  grid('GuidanceEffects',['方案','对照','七类 mIoU 差值','边界 F1 差值'],Object.entries(a.effects).map(([pair,x])=>{
+   const [i,j]=pair.split(' − ');
+   return [names[i],names[j],ci(x.macro),ci(x.edge)];
+  }));
+  $('GuidanceExamples').onclick=()=>{
+   const g=$('DraftViews');
+   g.open=true;
+   g.scrollIntoView({block:'start'});
+   $('DraftPicker').focus({preventScroll:true});
+  };
+ }
 }
 if(d.latent){
  const v=d.latent,stage={encode:'训练标注编码',checked:'训练标注已核验',train:'分割与地图联合训练',validation:'生成验证影像的地图',complete:'验证指令计分'}[v.stage];
@@ -1144,6 +1214,8 @@ if(d.fluxDraft?.gallery){
     $('ShiftRecord').textContent='配准平移量为纵向 '+fix.shift[0]+'、横向 '+fix.shift[1]+' 像素，正数指向下或向右。校核 '+num(fix.swaps)+' 对互换色码。';
     panels.push(['平移配准',fix.registered],['再校准颜色与地类',fix.semantic],['配准、色码校核和局部约束',fix.corrected]);
    }
+   const guide=d.guidance?.gallery?.[i];
+   if(guide)panels.push(['仅编解码后按色表转换',guide.vae],['先输入初稿 · 生成原图',guide.first],['去噪保留初稿 · 生成原图',guide.anchored],['保留初稿后按色表转换',guide.mapped],['保留初稿并加局部约束',guide.guarded]);
    for(const [title,src] of panels){
    const card=document.createElement('article'),img=new Image();
    img.src=src;img.alt=title;img.tabIndex=0;img.style.cursor='zoom-in';
