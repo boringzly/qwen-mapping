@@ -1,4 +1,4 @@
-"""A separate change proposal. The original Qwen mask remains selected."""
+"""A separate change proposal with optional whole-mask selection for small predictions."""
 import numpy as np
 import torch
 
@@ -39,7 +39,7 @@ def disagreement(original,extra):
     return colors[original.astype(np.uint8)+2*extra.astype(np.uint8)]
 
 
-def predict(images,folder):
+def predict(images,folder,*,select_small=False):
     if not supported(images):
         return dict(route="unsupported",selected="mask.png")
     from PIL import Image
@@ -53,7 +53,14 @@ def predict(images,folder):
         torch.set_num_threads(threads)
     save_png(folder/"mask-temporal.png",extra.astype(np.uint8)*255)
     save_png(folder/"temporal-difference.png",disagreement(original,extra))
-    return dict(route="temporal",selected="mask.png",proposal="mask-temporal.png",
+    result = dict(route="temporal",selected="mask.png",proposal="mask-temporal.png",
                 comparison="temporal-difference.png",specialist=WEIGHT,threshold=.5,
                 qwen_only=int((original&~extra).sum()),specialist_only=int((extra&~original).sum()),
                 overlap=int((extra&original).sum()))
+    if select_small:
+        from qwen_rs.change_agreement import use_expert
+        q,r = result["qwen_only"]+result["overlap"],result["specialist_only"]+result["overlap"]
+        take = bool(use_expert(q,r,original.size)["both"])
+        result.update(route="temporal-small",policy="both",qwen_pixels=q,expert_pixels=r,
+                      pixels=original.size,selected=result["proposal"] if take else "mask.png")
+    return result

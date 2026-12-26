@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 26 日 13:46（北京时间）。** [专家监督首两组与四种推理复核](TRANSFER.md)已完成并独立重放。常规组 p_land 的七类 mIoU 45.36%，与基准相近。查询组 q_change 的小变化全漏从 753 降到 532 对，六项误报都增加。外接双时相专家按预测面积选整张掩膜后为 669 对，整体 IoU 37.10%，小变化 IoU 18.97%。虽通过历史约束，相比 adapt_query 仍有 5 项误报增加。默认推理不变。
+
+- 两卡已自动接续 p_change 和 q_land。保留训练队列及锁。待三项评测标记、实时汇总都完成，再用 `tools/maps-1226-52/scripts/flux_container.sh` 在 CPU 镜像执行 `python -m scripts.transfer_audit p_change q_land`，加 `--check` 独立复算。再执行 `python -m scripts.transfer_agreement p_change` 两次。汇总在 `work/runs/maps-v1/transfer-audit`，按 SHA-256 校验后同步到 `docs/TRANSFER_AUDITS`，看板自动核验并显示。无需重跑已完成的 p_land 与 q_change。
+- 52 版增加可选 `--experts temporal-small`。19 项测试、三个固定样例的专家复核和一对真实 q_change 4B 端到端 CPU 推理通过。完整指标基于逐对计数重放。手动使用时读取 `experts.selected`。看板浏览器已检查两组切换、逐类表、六项误报和图片。
+- 13:45 时两批误报筛选器已冻结，验证 9,184 / 22,248，独立双时相专家验证 14,896 / 22,248。双时相千问训练特征 12,655 / 13,200，注意 22 版等待两套完整索引。SAM 3.1 训练图特征 6,808 / 9,100。FLUX.2 重建 178 张已完成，first 已核验 29 / 178，后续自动接续 anchored。剩余 668 GB。GPU 0 间歇软件温控，继续查温度日志和 Xid。
+
 **12 月 26 日 12:49（北京时间）。** [FLUX.2 同图纠错](FLUX_DRAFT.md)和[配准与色码校核](FLUX_ALIGNMENT.md)已完成。用 45 版脚本独立重放，汇总和十组示例一致。两份汇总已归档。仅限 178 张图、200 条固定指令。直接生成图的七类 mIoU 为 9.83%，校核后 10.10%。高分辨率专家初稿 56.43%，校核并限制局部修改后 56.48%，相对旋转对照差值区间跨零。不可当作全验证集成绩。看板增加误分面积和九图放大查看。
 
 - [FLUX.2 初稿顺序与去噪约束](FLUX_GUIDANCE.md)已完成训练图试跑，12:47 启动 `tools/maps-1226-49/scripts/run_flux_guidance.sh`。查看 `logs/maps-guidance-49.log` 和 `work/runs/maps-v1/flux-guidance/status.json`。vae、first、anchored 分别 178 张，依次运行，第一阶段 23 张。切换阶段计数归零属于正常现象。先看进程、锁和已核验文件，不要重启正常作业。完成后复算、归档并更新私有图库。

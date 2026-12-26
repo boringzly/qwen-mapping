@@ -1207,6 +1207,79 @@ if($d.alignedAudit -and $d.flux.gallery -and (Test-Path -LiteralPath $geometryFi
     $d.geometry=$geo
     $d.edgeVote=$edge
 }
+$verifiedJobs=Join-Path $PSScriptRoot '../docs/TRANSFER_AUDITS'
+if($d.scaleChange -and (Test-Path -LiteralPath $verifiedJobs)){
+    $hashes=@{}
+    $jobFiles=(& $Connect -Command 'cd work/runs/maps-v1/transfer-audit && sha256sum -- *.json') -join "`n"
+    foreach($line in $jobFiles -split '\r?\n'){
+        if($line -cmatch '^([0-9a-f]{64})  ([pq]_[a-z_]+(?:-agreement)?)\.json$'){
+            $hashes[$Matches[2]]=$Matches[1]
+        }
+    }
+    $d.transfers=@{}
+    $limits='any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'
+    foreach($name in $d.settings.Keys){
+        $record=Join-Path $verifiedJobs "$name.json"
+        if(!(Test-Path -LiteralPath $record)){continue}
+        $base=$d.settings[$name][0]
+        $auditJob=[IO.File]::ReadAllText($record)|ConvertFrom-Json -AsHashtable
+        if((Get-FileHash -LiteralPath $record).Hash -ne $hashes[$name] -or $auditJob.job -ne $name -or
+           $auditJob.base -ne $base -or $auditJob.train -ne $d.train -or $auditJob.groups -ne 79 -or
+           $auditJob.sat -ne $d.scaleSegment.val -or $auditJob.cd -ne $d.scaleChange.val -or
+           $auditJob.steps -ne 6792 -or $auditJob.plan -ne 'cac6deeb1c9cfdca8ccf7cc22ef8115c5789957099ad2318154724ffbdf0a367' -or
+           $auditJob.ref_seg -ne (Get-FileHash -LiteralPath $expandedPath).Hash -or $auditJob.ref_change -ne $scaleHash){
+            throw "Different transfer evidence for $name"
+        }
+        foreach($model in $base,$name){
+            $v=$auditJob.rows[$model]
+            $live=$d.joint[$model]
+            if($live.state -ne 'complete' -or $live.sha256 -ne $v.weights -or $live.det -ne $v.detector.f1 -or
+               $v.detector.n -ne 2784 -or $v.detector.tp+$v.detector.fn -ne 3736 -or
+               $v.satellite.n -ne 1000 -or $v.satellite_alt.n -ne 1000 -or $v.change.areas.small.n -ne 3964 -or
+               $v.change.areas.tiny.n -ne 803 -or $v.change.areas.large.n -ne 5681 -or
+               [math]::Abs($live.seven[0]-$v.satellite.seven[0]) -gt 1e-10 -or
+               [math]::Abs($live.seven[1]-$v.satellite.seven[1]) -gt 1e-10){throw "Incomplete transfer $model"}
+            foreach($field in $limits+@('small','cd','small_miss','tiny_miss')){
+                if($v.change[$field] -ne $live[$field]){throw "Different transfer score $model $field"}
+            }
+        }
+        $before=$auditJob.rows[$base].change
+        $current=$auditJob.rows[$name].change
+        $diff=$auditJob.effects.change
+        if($current.small_miss -ne $before.small_miss+$diff.transition.loss[0]-$diff.transition.gain[0] -or
+           $current.any_empty -ne $before.any_empty+$diff.empty.added-$diff.empty.removed){
+            throw 'Incorrect transfer pair accounting'
+        }
+        foreach($field in $limits){
+            if($current[$field]-$before[$field] -ne $diff.fp_delta[$field]){throw 'Wrong FP delta'}
+        }
+        $d.transfers[$name]=$auditJob
+        $agreement=Join-Path $verifiedJobs "$name-agreement.json"
+        if(!(Test-Path -LiteralPath $agreement)){continue}
+        $trial=[IO.File]::ReadAllText($agreement)|ConvertFrom-Json -AsHashtable
+        if((Get-FileHash -LiteralPath $agreement).Hash -ne $hashes["$name-agreement"] -or
+           $trial.job -ne $name -or $trial.base -ne $base -or $trial.val -ne $auditJob.cd -or
+           $trial.transfer -ne $hashes[$name] -or $trial.n -ne 22248 -or $trial.rows.Count -ne 4 -or
+           $trial.screen -ne '93e284e951782a6b48cd7273d7e8eb72c3fe098a8c12bd11130557bb46b6abce'){
+            throw "Different change review for $name"
+        }
+        foreach($policy in 'confirm','smaller','both','all_sizes'){
+            $row=$trial.rows[$policy]
+            if(!$row -or $row.change.areas.small.n -ne 3964 -or $row.n_expert -lt $row.cleared -or
+               $row.n_expert -gt $trial.n -or $row.change.small_miss -ne
+               $current.small_miss+$row.from_qwen.transition.loss[0]-$row.from_qwen.transition.gain[0]){
+                throw "Incorrect change review $name $policy"
+            }
+            foreach($field in $limits){
+                if($row.change[$field]-$before[$field] -ne $row.from_base.fp_delta[$field] -or
+                   $row.change[$field]-$current[$field] -ne $row.from_qwen.fp_delta[$field]){
+                    throw "Wrong reviewed FP delta $name $policy $field"
+                }
+            }
+        }
+        $d.transfers[$name].agreement=$trial.rows
+    }
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){

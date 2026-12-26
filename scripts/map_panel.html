@@ -64,6 +64,18 @@
 <label>查看 <select id="mpView"><option value="main">完整验证</option><option value="queue">训练队列</option><option value="fp">小变化与六项误报</option><option value="compare">与同结构基准配对</option></select></label></div>
 <div class="scroll" id="mpResults"></div>
 <p class="small" id="mpNote"></p>
+<details id="mpTransferReview" hidden open><summary>专家监督后的 4B · 分割与变化同组对比</summary>
+<div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
+<p id="mpTransferSummary" class="small"></p>
+<div class="scroll" id="mpTransferScores"></div>
+<p class="small" id="mpTransferDelta"></p>
+<details><summary>逐类 IoU 与边界 F1</summary><div class="scroll" id="mpTransferClasses"></div></details>
+<p class="small" id="mpTransferMiss"></p>
+<p class="small" id="mpTransferPolicy" hidden>外接变化专家只在推理时使用。前三种策略仅复核千问预测面积大于零且不超过图幅 1% 的影像对。整张选用其中一个掩膜，不读取真值决定路由。最后一行取消面积限制。</p>
+<div class="scroll" id="mpTransferRouting"></div>
+<p class="small">原约束要求小变化全漏少于 875 对，且下表六项均不超过历史上限。另列与同结构基准相比有几项误报增加。</p>
+<div class="scroll" id="mpTransferErrors"></div>
+</details>
 <details id="mpChange" hidden open><summary>4B 查询解码 · 小变化漏在哪里，误报多在哪里</summary>
 <p class="small">同批验证 22,248 对。小变化为标注面积不超过 1% 的 3,964 对正样本。全漏包括整图未响应和有响应但与标注完全错开两种情况。</p>
 <div class="scroll" id="mpMisses"></div>
@@ -282,6 +294,36 @@ if(d.scaleChange){
  $('ScaleCommon').textContent='小变化共 3,964 对，占图幅不超过 1%，其中 803 对不超过 0.1%。相对原 4B 的 '+num(base.small_miss)+' 对全漏，找回按至少重合一个像素统计。此前 31 个模型都漏掉的 707 对中，四个新模型仍共同漏掉 '+num(a.common_still_missed)+' 对。提高学习率的常规解码命中 '+m.common.common.hit+' 对，其中 '+m.common.common.reached+' 对达到 10% IoU。查询解码命中 '+q.common.common.hit+' 对，其中 '+q.common.common.reached+' 对达到 10% IoU。';
  const fields=['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'];
  const fpTable=(id,rows)=>grid(id,['方案','有响应空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],rows.map(([label,v])=>[label,...fields.map(f=>num(v[f]))]));
+ const checked=order.filter(k=>d.transfers?.[k]);
+ if(checked.length){
+  $('TransferReview').hidden=false;
+  const pick=$('TransferPick');
+  checked.forEach(k=>pick.add(new Option(title(k)+' ('+k+')',k)));
+  pick.value=checked.includes('q_change')?'q_change':checked[0];
+  pick.onchange=()=>{
+   const k=pick.value,t=d.transfers[k],b=t.rows[t.base],v=t.rows[k],e=t.effects;
+   const pair=[['同结构基准',b],['本次 4B',v]],transition=e.change.transition;
+   $('TransferSummary').textContent='与 '+t.base+' 同结构、同清单，各 '+num(t.steps)+' 步。七类按每类 100 条卫星指令平均，变化检测 22,248 对，目标检测 2,784 张。两行均为千问单模型推理。';
+   grid('TransferScores',['单模型','七类 mIoU','边界 F1','换问法 mIoU','十类 mIoU','变化 IoU','小变化 IoU','较大变化 IoU','检测 F1@50'],
+    pair.map(([label,x])=>[label,...x.satellite.seven.map(pct),pct(x.satellite_alt.seven[0]),pct(x.satellite.macro),pct(x.change.cd),pct(x.change.small),pct(x.change.areas.large.iou),pct(x.detector.f1)]));
+   $('TransferDelta').textContent='变化量及 95% 配对区间，单位为百分点。七类 mIoU '+ci(e.satellite.macro)+'，边界 F1 '+ci(e.satellite.edge)+'，全部变化 '+ci(e.change.all)+'，小变化 '+ci(e.change.small)+'。';
+   grid('TransferClasses',['地类','基准 IoU','本次 IoU','基准边界 F1','本次边界 F1'],t.labels.map(c=>{
+    const a=b.satellite.by_class[c],z=v.satellite.by_class[c];return [c,pct(a[0]),pct(z[0]),pct(a[1]),pct(z[1])];
+   }));
+   const [hit,ten,,half]=transition.gain;
+   $('TransferMiss').textContent='小变化共 3,964 对。与同结构基准相比，新命中 '+num(hit)+' 对，其中 '+num(ten)+' 对达到 10% IoU，'+num(half)+' 对达到 50% IoU。另有 '+num(transition.loss[0])+' 对变成全漏。空标注中新增 '+num(e.change.empty.added)+' 对误报，消除 '+num(e.change.empty.removed)+' 对。';
+   $('TransferPolicy').hidden=!t.agreement;
+   const rows=[...pair],policies={confirm:'专家为空时清除',smaller:'选面积更小的非空结果',both:'两条合用',all_sizes:'全图幅不限制面积'};
+   if(t.agreement)for(const [policy,label] of Object.entries(policies))rows.push([label,t.agreement[policy]]);
+   grid('TransferRouting',['方案','采用专家 / 对','变化 IoU','小变化 IoU','小变化精确率','小变化召回率','小变化全漏','小变化 IoU ≥50% / 对','原约束','误报增加项'],
+    rows.map(([label,x])=>{
+     const m=x.change,s=m.areas.small;
+     return [label,num(x.n_expert),pct(m.cd),pct(m.small),pct(s.precision),pct(s.recall),num(m.small_miss),num(s.half),m.passed?'通过':'未通过',x===b?'—':fields.filter(f=>m[f]>b.change[f]).length+' / 6'];
+    }));
+   fpTable('TransferErrors',[['历史上限',d.joint.tiles],...rows.map(([label,x])=>[label,x.change])]);
+  };
+  pick.onchange();
+ }
  fpTable('ScaleFalse',keys.map(k=>[scaleTitles[k],r[k].recovery]));
  grid('ScaleTrade',['单份权重','变化精确率','变化召回率','较大变化 IoU','较大变化召回率','目标检测 F1@50'],keys.map((k,i)=>{
   const v=r[k];return [names[i],...[v.precision,v.recall,v.areas.large.iou,v.areas.large.recall,v.detector.f1].map(pct)];
@@ -438,7 +480,7 @@ if(d.fusionTeacher){
 }
 function draw(){
  let mode=$('View').value,rows=[],head,note;
- const visible=['tiles','adapt','adapt_query',...order].filter(k=>d.joint[k]?.seven);
+ const visible=['tiles','adapt','adapt_query',...order].filter(k=>d.joint[k]?.state==='complete'&&d.joint[k].seven);
  if(mode==='queue'){
    head=['卡','顺序','实验','名称','状态','训练步数'];
    rows=order.map((k,i)=>[i%2,1+Math.floor(i/2),title(k),k,st(d.joint[k].state),num(d.joint[k].step)+' / '+num(d.joint[k].total)]);
@@ -455,7 +497,7 @@ function draw(){
  }else{
    head=['实验','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','全漏 / 3,964','检测 F1@50'];
    rows=visible.map(k=>{const v=d.joint[k];return [title(k),...v.seven.map(pct),pct(v.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(v.det)]});
-   note='卫星 1,000 条指令，变化 22,248 对。历史千问使用较小训练清单。未核验的阶段留空。';
+   note='卫星 1,000 条指令，变化 22,248 对，检测 2,784 张。仅展示三项验证均完成的模型。历史千问使用较小训练清单。';
  }
  grid('Results',head,rows);$('Note').textContent=note;
 }

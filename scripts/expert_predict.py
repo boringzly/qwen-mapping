@@ -25,9 +25,9 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 def route(task,prompt,shape,mode):
     if task=="detect":
         return "boxes",None
-    if mode=="temporal":
+    if mode in ("temporal","temporal-small"):
         if task=="change" and shape in ((512,512),(1024,1024)):
-            return "temporal",None
+            return mode,None
         return "unsupported",None
     fixed = mode in ("aligned","fusion","vote","pyramid","support")
     if fixed and (task!="segment" or shape!=(512,512) or
@@ -57,9 +57,9 @@ def experts(pred,inputs,prompt,folder,mode):
     info=dict(route=selected,selected="mask.png")
     if selected=="unsupported":
         return info
-    if selected=="temporal":
+    if selected in ("temporal","temporal-small"):
         from scripts.temporal_predict import predict
-        return predict(images,folder)
+        return predict(images,folder,select_small=selected=="temporal-small")
     if selected in ("fusion","vote","pyramid","support"):
         if len(images)!=1:
             return dict(route="unsupported",selected="mask.png")
