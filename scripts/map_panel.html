@@ -166,17 +166,27 @@
 <p id="mpDraftNote" class="small"></p>
 <div class="scroll" id="mpDraftScores"></div>
 <p id="mpAlignmentNote" class="small"></p>
+<p id="mpAlignmentFinding"></p>
+<p id="mpGuidanceStage" class="small"></p>
 <div id="mpAlignmentRows" class="scroll"></div>
+<details id="mpAreaAudit" hidden>
+<summary>按地类检查生成图的误分和面积偏差</summary>
+<label>比较地类 <select id="mpAreaClass"></select></label>
+<p class="small" id="mpAreaNote"></p>
+<div id="mpAreaTable" class="scroll"></div>
+<p class="small">面积按 178 张不重复影像的全部有效像素统计。单类指令 IoU 仅看该类的 20 条指令，两列使用不同的样本范围。其他地类没有单独指令。</p>
+</details>
 <details id="mpAlignmentPairs" hidden><summary>查看配准和色码校核的成对差值</summary>
 <p id="mpAlignmentDiff" class="small"></p>
 <div id="mpAlignmentEffects" class="scroll"></div>
 </details>
 <details id="mpDraftViews" hidden>
 <summary>查看同图生成地图与专家初稿</summary>
-<p class="small">下图使用同一组预先选择的十张影像。生成原图保留所有偏色，按色表转换后再比较局部约束。</p>
+<p class="small">下图使用同一组预先选择的十张影像。生成原图保留所有偏色，按色表转换后再比较局部约束。点击图片可放大查阅。</p>
 <label>地类指令 <select id="mpDraftPicker"></select></label>
 <p id="mpShiftRecord" class="small"></p>
 <div id="mpDraftGallery" class="mp-grid"></div>
+<dialog id="mpDraftZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpDraftTitle"></b><button type="button" id="mpDraftClose">关闭</button></div><img id="mpDraftLarge" style="display:block;width:min(78vh,88vw,1024px);height:auto;object-fit:contain" alt=""></dialog>
 </details>
 <div id="mpMapErrors" hidden>
 <label>查看生成地图的误分 <select id="mpMapClass"></select></label>
@@ -676,6 +686,23 @@ if(d.alignment){
   const r=a.audit,t=r.stats;
   $('AlignmentNote').textContent+=' 共 '+num(t.moved)+' 张接受平移，'+num(t.swatched)+' 张修正颜色中心，'+num(t.exchanged)+' 张检测到成对色码互换。净增错误以初稿为基准，负数表示减少。';
   const names={edge:'高分辨率初稿',raw:'原生成图',registered:'平移配准',recolor:'再校准颜色中心',semantic:'再校核地类色码',local:'仅邻域约束',guarded:'生成图加局部约束',shift_guard:'配准后加约束',corrected:'配准和色码校核后加约束',rotated:'证据转 180° 对照'};
+  const area=(m,j)=>m.reduce((total,row)=>total+row[j],0),sum=xs=>xs.reduce((a,b)=>a+b,0);
+  const orig=r.rows.raw.matrix,valid=sum(orig.map(sum)),labels=d.panels.land.labels;
+  const pavement=labels.indexOf('硬化地表');
+  $('AlignmentFinding').textContent='原生成图按最近色解码后，'+pct(area(orig,pavement)/valid)+' 的有效像素被判为硬化地表，真值占比为 '+pct(sum(orig[pavement])/valid)+'。配准和色码校核将生成图七类 mIoU 从 '+pct(r.rows.raw.seven[0])+' 提至 '+pct(r.rows.semantic.seven[0])+'。加入局部约束后达到 '+pct(r.rows.corrected.seven[0])+'，初稿本身为 '+pct(r.rows.edge.seven[0])+'。这 200 条指令只用于分析生成质量。';
+  const areaPicker=$('AreaClass');
+  labels.forEach((name,i)=>areaPicker.add(new Option(name,i)));
+  areaPicker.value=String(pavement);
+  areaPicker.onchange=()=>{
+   const i=+areaPicker.value,total=sum(orig[i]),name=labels[i];
+   $('AreaNote').textContent='共 '+num(valid)+' 个有效像素，人工标注中的'+name+'有 '+num(total)+' 个，占 '+pct(total/valid)+'。';
+   grid('AreaTable',['解码方案','预测占比','与真值重合','误报像素','漏检像素','精确率','召回率','单类指令 IoU'],['edge','raw','registered','semantic','guarded','corrected'].map(k=>{
+    const x=r.rows[k],n=area(x.matrix,i),hit=x.matrix[i][i];
+    return [names[k],pct(n/valid),num(hit),num(n-hit),num(total-hit),pct(n?hit/n:null),pct(total?hit/total:null),pct(x.classes[name]?.[0])];
+   }));
+  };
+  areaPicker.onchange();
+  $('AreaAudit').hidden=false;
   grid('AlignmentRows',['同图方案','七类 mIoU','边界 F1','十类 mIoU','内部错分率','净增错误像素'],Object.entries(names).map(([k,title])=>{
    const v=r.rows[k],e=v.edits;
    return [title,...v.seven.map(pct),pct(v.ten[0]),pct(e.interior_wrong/e.interior),num(e.damaged-e.corrected)];
@@ -689,9 +716,17 @@ if(d.alignment){
   }));
  }
 }
+if(d.guidance){
+ const v=d.guidance,stages={vae:'初稿编码再解码',first:'先输入初稿再输入遥感图',anchored:'去噪时保留初稿结构'};
+ const caption=v.verified?'服务器复算完成，等待归档':stages[v.arm];
+ step('FLUX.2 · 初稿与去噪对照',v.n,v.total,caption);
+ $('GuidanceStage').textContent='下一组逐图比较交换输入顺序、去噪时加入初稿信息及只做编码解码。每组均用相同的 178 张影像。当前为'+caption+'，'+num(v.n)+' / '+num(v.total)+' 张。';
+}
 const cases=JSON.parse($('Cases').textContent);
 if(d.fluxDraft?.gallery){
  const q=$('DraftPicker'),g=$('DraftGallery');
+ const popup=$('DraftZoom'),large=$('DraftLarge');
+ $('DraftClose').onclick=()=>popup.close();
  $('DraftViews').hidden=false;
  d.fluxDraft.gallery.forEach((v,i)=>q.add(new Option(v.prompt,i)));
  q.onchange=()=>{
@@ -705,7 +740,15 @@ if(d.fluxDraft?.gallery){
    }
    for(const [title,src] of panels){
    const card=document.createElement('article'),img=new Image();
-   img.src=src;img.alt=title;card.append(title,img);g.append(card);
+   img.src=src;img.alt=title;img.tabIndex=0;img.style.cursor='zoom-in';
+   img.onclick=()=>{
+    $('DraftTitle').textContent=v.prompt+' · '+title;
+    large.src=src;large.alt=title;
+    large.style.imageRendering=['遥感原图','FLUX 生成原图'].includes(title)?'auto':'pixelated';
+    popup.showModal();
+   };
+   img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+   card.append(title,img);g.append(card);
   }
  };
  q.onchange();

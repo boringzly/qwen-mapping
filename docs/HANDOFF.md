@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 12:49（北京时间）。** [FLUX.2 同图纠错](FLUX_DRAFT.md)和[配准与色码校核](FLUX_ALIGNMENT.md)已完成。用 45 版脚本独立重放，汇总和十组示例一致。两份汇总已归档。仅限 178 张图、200 条固定指令。直接生成图的七类 mIoU 为 9.83%，校核后 10.10%。高分辨率专家初稿 56.43%，校核并限制局部修改后 56.48%，相对旋转对照差值区间跨零。不可当作全验证集成绩。看板增加误分面积和九图放大查看。
+
+- [FLUX.2 初稿顺序与去噪约束](FLUX_GUIDANCE.md)已完成训练图试跑，12:47 启动 `tools/maps-1226-49/scripts/run_flux_guidance.sh`。查看 `logs/maps-guidance-49.log` 和 `work/runs/maps-v1/flux-guidance/status.json`。vae、first、anchored 分别 178 张，依次运行，第一阶段 23 张。切换阶段计数归零属于正常现象。先看进程、锁和已核验文件，不要重启正常作业。完成后复算、归档并更新私有图库。
+- GPU 两路 p_land、q_change 都在验证变化。保留 22 项迁移队列，三任务均完成后比较。独立 CPU 变化专家验证 12,736 / 22,248，双时相千问特征 11,420 / 13,200，SAM 3.1 训练图特征 5,574 / 9,100，变化筛选对照训练特征 20,736 / 26,400。剩余 696 GB。接下来注意 47 版两套筛选器冻结与 22 版时相融合启动。
+
 **12 月 26 日 11:47（北京时间）。** [变化筛选](SPECIALIST.md)和[五种千问调度](CHANGE_DISPATCH.md)已完成 22,248 对验证并复核，均已归档。原筛选分片不再接续。仅在查询解码 4B 无响应时补小掩膜，全漏 753 → 725 对，空标响应 2,429 → 2,664 对。符合原 tiles 上限，相对查询解码仍有回退。未更改默认推理。调度按既有逐对记录重放，未测试在线耗时。
 
 - 新增两批各 13,200 对的[筛选器训练对照](CHANGE_DISPATCH.md)。11:45 启动 `tools/maps-1226-47/scripts/run_change_calibration.sh`。目录 `work/runs/maps-v1/cd-calibration`，三个 CPU 进程均已写出首批训练特征。看 `logs/maps-calibration-47.log`、`logs/maps-calibration-{train,val}{0,1,2}.log` 与 `features?.json`、`frozen.json`、`validation?.json`、`worker?.json`、`scores.json`。不要重跑已完成阶段。完成后以相同镜像复算 `python -m scripts.change_calibration publish`，比对训练内外预测和六项误报。

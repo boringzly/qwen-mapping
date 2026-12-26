@@ -869,6 +869,45 @@ if($lines.Count){
         $d.alignment=@{stage='complete';n=178;total=178;audit=$v;gallery=$views}
     }
 }
+if($d.alignment.audit){
+    $guideLines=@((& $Connect -Command @'
+cd work/runs/maps-v1/flux-guidance 2>/dev/null || exit 0
+if test -s plan.json; then
+    sha256sum plan.json smoke.json
+    if test -s status.json; then
+        base64 -w0 status.json
+        printf '\n'
+    fi
+    if test -s verified.json; then
+        sha256sum audit.json index.json private-gallery.json
+        base64 -w0 verified.json
+        printf '\n'
+    fi
+fi
+'@) -split '\r?\n'|Where-Object {$_})
+    if($guideLines.Count){
+        $guidePlan='69a8dde2e0a005b2bc0bcd0899d61c0791fd5b1cb2448c604ad8b145ff63763f'
+        if($guideLines.Count -notin 2,3,7 -or $guideLines[0] -ne "$guidePlan  plan.json" -or
+           $guideLines[1] -ne 'd475fa2449ec24c3cd5a6e998268fed6ee82e5353178c8682591b00a9424a500  smoke.json'){
+            throw 'Different guided generation experiment'
+        }
+        $d.guidance=@{arm='vae';n=0;total=178;verified=$false}
+        if($guideLines.Count -ge 3){
+            $statusG=ConvertFrom-MapPanelPayload $guideLines[2]
+            if($statusG.plan -ne $guidePlan -or $statusG.total -ne 178 -or $statusG.n -lt 1 -or
+               $statusG.n -gt 178 -or $statusG.arm -notin 'vae','first','anchored'){throw 'Wrong generation stage'}
+            $d.guidance.arm=$statusG.arm
+            $d.guidance.n=$statusG.n
+        }
+        if($guideLines.Count -eq 7){
+            $markG=ConvertFrom-MapPanelPayload $guideLines[6]
+            if($statusG.arm -ne 'anchored' -or $statusG.n -ne 178 -or $markG.plan -ne $guidePlan -or
+               $guideLines[3] -ne "$($markG.audit)  audit.json" -or $guideLines[4] -ne "$($markG.index)  index.json" -or
+               $guideLines[5] -ne "$($markG.gallery)  private-gallery.json"){throw 'Guidance verification mismatch'}
+            $d.guidance.verified=$true
+        }
+    }
+}
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
 if test -s status.json; then
