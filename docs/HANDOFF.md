@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 26 日 19:53（北京时间）。** [训练标注位置检查](LAND_OFFSETS.md)已在 9,100 张训练图上复算。3,177 张通过两区一致性与得分改善筛选。候选标注位移的中位数为向上 6、向左 1 像素。逐组排除的第二种检查中，406 个含边界组有 300 个沿该方向提高。仅表明位置存在可核查的偏差，不能据此修改原件或移动验证标签。[本机判读页](http://127.0.0.1:17869/#mpOffsets)有六张候选和两张未通过筛选的反例。62、64 版扫描和复算均结束。
+
+- 63 版 `tools/maps-1226-63/scripts/run_land_registration.sh` 三组标注位置对照，19:47 已启动。查 `logs/maps-land-registration-63.log` 与 `work/runs/maps-v1/land-registration`，250 / 4,552 步。先比较 same_area、to_rgb、to_center，再与 37 版 dual 比。自动完成训练、逐图验证、复算和六项摘要核验。运行中不重复启动。
+- 61 版原图像素细化、56 版生成地图监督都已完成训练，分别验证 160、180 / 500。检查各自目录的 `verified.sha256`，再按[生成地图复核步骤](LAND_LATENT.md)和[双分支说明](LAND_SAM_FEATURES.md)归档。22 版双时相融合训练 12,400 / 13,200，49 版 anchored 100 / 178。
+- 19:55 再查，4B p_both、q_both 均有 train.done，正在验证分割。52 版复算仍需等待两个模型完成三项验证。两卡队列持续持锁，59 版后备控制器都在等待。可用磁盘约 642 GB。
+
 **12 月 26 日 18:54（北京时间）。** [SAM 3.1 整图融合](LAND_SAM_FEATURES.md)三组已独立复算，37 版结束。固定地类的外接地图专家七类 mIoU 55.28%，边界 F1 24.71%。60 版可选 `--experts sam-land` 已用 q_land 实测道路与草地，默认仍保留千问原始输出。看板已核对三种特征和七类掩膜切换。
 
 - 61 版按原图像素细化，控制器 `tools/maps-1226-61/scripts/run_land_points.sh`，查 `logs/maps-land-points-61.log` 和 `work/runs/maps-v1/land-points`。已训练 500 / 4,552 步。等 run、check 结束且 `verified.sha256` 中六项核验通过，再查各类、边界、误报和空间组差值。保持 37 版预测、检查点和 61 版目录不变。

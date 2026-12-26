@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -815,7 +815,8 @@ fi
         $digest=$Matches[1]
         if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
            ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge -or $digest -ne $supportAudit)) -or
-           ($Key -eq 'points' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
+           ($Key -eq 'registration' -and $a.offsets -ne $offsetAudit) -or
+           ($Key -in 'points','registration' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'samFeatures' -and (!$d.support.audit -or !$a.rows.both -or !$d.samLand.ready -or
               $digest -ne $denseAudit -or $a.plan -ne $Plan -or
@@ -877,6 +878,41 @@ Add-MapDecoderStudy 'land-sam-features-v4' 'samFeatures' 'b6fcfd01464896009f8cd4
     $supportAudit @('detector','interactive','dual') 4552
 Add-MapDecoderStudy 'land-points' 'points' '8f1aec640206f21fc85114336586cd438ebc1897e7970607076c3088975c7a1e' `
     $denseAudit @('context_only','native_rgb','uncertain_rgb') 4552
+$offsetAudit='7348d88354e2916e3336fff09b06f351901f3b05d119fe249b87696db58e3d4d'
+$offsetImages='f18d0d89c3fa0a33cac53fc68ed98cdf5407530226a10637dee135668aa7591e'
+$offsetPath=Join-Path $PSScriptRoot '../docs/LAND_OFFSETS_AUDIT.json'
+if((Get-FileHash -LiteralPath $offsetPath).Hash -ne $offsetAudit){throw 'Changed training offset statistics'}
+$offsetSummary=[IO.File]::ReadAllText($offsetPath)|ConvertFrom-Json -AsHashtable
+if($offsetSummary.train -ne $d.train -or $offsetSummary.n -ne 9100 -or $offsetSummary.groups -ne 414 -or
+   $offsetSummary.accepted.n -ne 3177){throw 'Unmatched training offset cohort'}
+$offsetDest=Join-Path $Dir 'private-land-offsets.json'
+if(!(Test-Path -LiteralPath $offsetDest) -or (Get-FileHash -LiteralPath $offsetDest).Hash -ne $offsetImages){
+    $tmp="$offsetDest.$PID.tmp"
+    try {
+        & $Connect -Download 'work/runs/maps-v1/land-offsets/private-gallery.json' -Destination $tmp
+        if((Get-FileHash -LiteralPath $tmp).Hash -ne $offsetImages){throw 'Changed training examples'}
+        [IO.File]::Move($tmp,$offsetDest,$true)
+    } finally {
+        if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+    }
+}
+$offsetPack=[IO.File]::ReadAllText($offsetDest)|ConvertFrom-Json -AsHashtable
+if($offsetPack.audit -ne $offsetAudit -or $offsetPack['items'].Count -ne 8){throw 'Wrong offset gallery'}
+foreach($item in $offsetPack['items']){
+    foreach($field in 'image','original','candidate'){
+        if($item[$field] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Broken training example'}
+    }
+}
+$holdoutPath=Join-Path $PSScriptRoot '../docs/LAND_OFFSETS_HOLDOUT.json'
+if((Get-FileHash -LiteralPath $holdoutPath).Hash -ne 'b148662bfa8d50eea4b553d99660bc010474ca00ee000ebb39892114824f63d7'){
+    throw 'Changed offset comparison'
+}
+$holdout=[IO.File]::ReadAllText($holdoutPath)|ConvertFrom-Json -AsHashtable
+if($holdout.source -ne $offsetAudit -or $holdout.train -ne $d.train -or $holdout.groups -ne 414 -or
+   $holdout.n -ne 9100 -or $holdout.classes.Count -ne 11){throw 'Offset comparison does not match training'}
+$d.offsets=@{audit=$offsetSummary;items=$offsetPack['items'];holdout=$holdout}
+Add-MapDecoderStudy 'land-registration' 'registration' '8a263250865aa3dff9c3e47bba3415a37e1303819b4edcdb221c7baf827f10c7' `
+    $denseAudit @('same_area','to_rgb','to_center') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
