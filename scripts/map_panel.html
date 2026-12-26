@@ -302,6 +302,16 @@
 </details>
 <details id="mpLatentStudy" hidden open><summary>千问视觉与 FLUX.2 编解码器 · 从影像生成分类地图</summary>
 <p id="mpLatentProgress"></p>
+<details id="mpCodeLossStudy" hidden open><summary>地图生成对照 · 怎样保留地类和细边界</summary>
+<p id="mpCodeLossState"></p>
+<p class="small">冻结原分类分支，四组从同一生成权重出发。比较普通续训、强调跨地类单元、增加单元内类别监督和两者合用。推理均由 FLUX.2 VAE 解码，按固定图例取最近颜色，偏色像素全部计分。</p>
+<div id="mpCodeLossCompared" hidden>
+<div class="scroll" id="mpCodeLossScores"></div>
+<p class="small">改对、改错均相对原始生成图统计。边界带为有多类标注且有效的邻域，错分率与边界 F1 单独计算。可在下方选择四种生成结果，逐图检查对应掩膜。</p>
+<div class="scroll" id="mpCodeLossEdits"></div>
+<details><summary>按 79 个空间组配对的差值与 95% 区间（百分点）</summary><div class="scroll" id="mpCodeLossPairs"></div></details>
+</div>
+</details>
 <p class="small">用训练集人工标注学习每个位置的颜色与地块轮廓。推理只读 RGB 影像。固定验证 500 张影像、1,000 条指令，和上方 178 张生成试验分开统计。</p>
 <details><summary>五组方案与比较目的</summary><div id="mpLatentArms" class="scroll"></div></details>
 <div id="mpLatentReview" hidden>
@@ -688,6 +698,7 @@ function jumpTo(id,button){
 const signedPP=x=>(x>=0?'+':'')+x.toFixed(3);
 const rangePP=x=>signedPP(x[0])+' ['+signedPP(x[1])+', '+signedPP(x[2])+']';
 const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edge)+'。差值按百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
+const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
 const mixNames={mix_fixed:'混合特征 · 固定网格',mix_tile:'混合特征 · 整图偏移',mix_local:'混合特征 · 局部偏移'};
 const registrationNames={same_area:'原位标注 · 同一有效区',to_rgb:'按影像边缘对齐',to_center:'仅校正相对偏差'};
 function decoderScores(id,a,names){
@@ -1190,6 +1201,25 @@ if(d.guidance){
   };
  }
 }
+if(d.codeLoss){
+ const p=d.codeLoss,stage={train:'四组同步训练',validation:'生成验证图',complete:p.audit?'已复算指令':'等待复算'}[p.stage];
+ step('FLUX.2 · 边界和地类监督',p.n,p.total,stage);
+ $('CodeLossStudy').hidden=false;
+ $('CodeLossState').textContent=stage+' '+num(p.n)+' / '+num(p.total)+'。'+(p.audit?'各组均用 500 幅卫星图、1,000 条指令。':'当前进度不代表精度。');
+ if(p.audit){
+  const a=p.audit,labels={generated:'原始生成图',semantic:'冻结分类分支',...codeNames};
+  decoderScores('CodeLossScores',a,labels);
+  grid('CodeLossEdits',['对照组','接近图例颜色','边界带错分率','原图边界带错分率','改对像素','改错像素','净增错误像素'],Object.entries(codeNames).map(([k,name])=>{
+   const v=a.edits[k];
+   return [name,pct(v.near/v.valid),pct(v.band_wrong/v.band),pct(v.band_before/v.band),num(v.corrected),num(v.damaged),num(v.damaged-v.corrected)];
+  }));
+  grid('CodeLossPairs',['本组','参照','七类 mIoU 差值','边界 F1 差值'],Object.entries(a.effects).map(([key,e])=>{
+   const [m,n]=key.split(' − ');
+   return [labels[m],labels[n],rangePP(e.macro),rangePP(e.edge)];
+  }));
+  $('CodeLossCompared').hidden=false;
+ }
+}
 if(d.latent){
  const v=d.latent,stage={encode:'训练标注编码',checked:'训练标注已核验',train:'分割与地图联合训练',validation:'生成验证影像的地图',complete:'验证指令计分'}[v.stage];
  const unit={encode:'张',checked:'张',train:'步',validation:'张',complete:'条'}[v.stage];
@@ -1209,7 +1239,8 @@ if(d.latentDecoded?.audit){
  const data=d.latentDecoded,a=data.audit,p=data.projection;
  const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
  const more={supported:'拒绝邻域外类别',projected:'邻域内最近色',strict:'邻域和色距双重检查',rotated_strict:'旋转后双重检查'};
- const labels=p?{...names,...more}:names,sel=$('LatentMode'),example=$('LatentExample');
+ const learned=d.codeLoss?.audit;
+ const labels={...names,...(p?more:{}),...(learned?codeNames:{})},sel=$('LatentMode'),example=$('LatentExample');
  $('LatentReview').hidden=false;jumpTo('LatentStudy','SeeLatent');
  const b=a.rows.both,c=a.rows.semantic,g=a.rows.generated;
  $('LatentFinding').textContent='七类 mIoU 依次为既有分割专家 '+pct(b.seven[0])+'、联合训练的分类分支 '+pct(c.seven[0])+'、局部修正生成图 '+pct(g.seven[0])+'。生成图相对只旋转修正量，'+comparePP(a.effects['generated − rotated']);
@@ -1224,9 +1255,9 @@ if(d.latentDecoded?.audit){
  for(const [k,label] of Object.entries(labels))sel.add(new Option(label,k));
  d.fusionGallery.forEach((v,i)=>example.add(new Option(v.prompt,i)));
  function showLatent(){
-  const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i],aligned=k==='semantic'?'both':'semantic';
-  const compare=v.arms[aligned],effect=(more[k]?p:a).effects[k+' − '+aligned];
-  const reference=aligned==='both'?'原联合监督':'分类分支';
+  const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i],aligned=codeNames[k]?'generated':k==='semantic'?'both':'semantic';
+  const compare=v.arms[aligned],effect=(codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
+  const reference=aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支';
   const panels=[['遥感原图',row.image],['人工地图标签',row.label],[reference+'地图',compare.map],[labels[k],out.map],
     ['指令真值',row.truth],[reference+'掩膜',compare.mask],['本组掩膜',out.mask],['本组误差',out.errors]];
   const raw=data.raw?.[i]?.[k];

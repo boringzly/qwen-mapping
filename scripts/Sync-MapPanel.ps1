@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','land-code-loss','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','land-code-loss'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-latent'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -804,12 +804,14 @@ fi
         $sc=ConvertFrom-MapPanelPayload $lines[5]
         $a=ConvertFrom-MapPanelPayload $lines[6]
         $pairs=($Arms.Count+2)*($Arms.Count+1)/2
+        $expectedRows=$Arms.Count+1
         if($Study -eq 'land-latent'){$pairs=7}
+        if($Study -eq 'land-code-loss'){$pairs=13;$expectedRows=$Arms.Count+2}
         if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $Plan -or
            $lines[2] -ne "$($a.scores)  scores.json" -or $lines[3] -ne "$($sc.index)  predictions.json" -or
            $lines[4] -ne "$($a.weights)  epoch.pt" -or $a.weights -ne $sc.weights -or $a.val -ne $st.val -or
            $a.reference -ne $Reference -or $a.train -ne $d.train -or $a.n -ne 1000 -or $a.unique -ne 500 -or
-           $a.groups -ne 79 -or $a.effects.Count -ne $pairs -or $a.rows.Count -ne ($Arms.Count+1) -or
+           $a.groups -ne 79 -or $a.effects.Count -ne $pairs -or $a.rows.Count -ne $expectedRows -or
            $sc.rows.Count -ne $Arms.Count -or $lines[8] -cnotmatch '^([0-9a-f]{64})  audit\.json$'){
             throw "Unverified results $Study"
         }
@@ -817,6 +819,10 @@ fi
         if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
            ($Key -eq 'points' -and ($digest -ne '976cf50986ee13f0596bbba7eb42923e09b6e0e68a1dab711a5d91e67f481d89' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_POINTS_AUDIT.json')).Hash -ne $digest)) -or
+           ($Key -eq 'codeLoss' -and (!$d.latentDecoded.audit -or !$a.rows.semantic -or !$a.rows.generated -or
+              $a.plan -ne $Plan -or $a.cache.index -ne $binding.index -or $a.cache.n -ne 9100 -or
+              $a.cache.plan -ne $targetPlan -or $a.edits.Count -ne 4 -or
+              $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'latentDecoded' -and (!$d.support.audit -or !$a.rows.both -or $a.plan -ne $Plan -or
               $digest -ne $latentDigest -or $digest -ne '3acf887c6ba2749f0d01432b7d54f97f34404c50b61b9e84ffa260f0b22a62c9' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_LATENT_AUDIT.json')).Hash -ne $digest -or
@@ -840,6 +846,24 @@ fi
         foreach($arm in $Arms){
             if(!$sc.rows[$arm] -or !$a.rows[$arm] -or $a.rows[$arm].counts.Count -ne 10){
                 throw "Missing decoder $arm"
+            }
+        }
+        if($Key -eq 'codeLoss'){
+            $colors=(& $Connect -Command 'cd work/runs/maps-v1/land-code-loss && sha256sum rgb-index.json') -join ''
+            if($colors.Trim() -ne "$($a.colors)  rgb-index.json"){throw 'Different code loss RGB index'}
+            foreach($arm in 'generated','semantic'){
+                foreach($i in 0,1){
+                    if($a.rows[$arm].seven[$i] -ne $d.latentDecoded.audit.rows[$arm].seven[$i]){
+                        throw 'Changed generation reference'
+                    }
+                }
+            }
+            foreach($arm in $Arms){
+                $v=$a.edits[$arm]
+                if($v.valid -ne $d.latentDecoded.audit.edits.generated.valid -or $v.band -le 0 -or
+                   $v.wrong -ne $d.latentDecoded.audit.edits.generated.wrong+$v.damaged-$v.corrected){
+                    throw 'Wrong generation edit counts'
+                }
             }
         }
         $d[$Key].audit=$a
@@ -1222,6 +1246,8 @@ if($latentLines.Count){
         Add-MapDecoderStudy 'land-latent' 'latentDecoded' $latentPlan $supportAudit @('semantic','palette','generated','rotated') 4552
         if(!$d.latentDecoded.audit){throw 'Unverified latent maps'}
         $d.latent.verified=$true
+        Add-MapDecoderStudy 'land-code-loss' 'codeLoss' '1460f44f0ac1e357a82a41cecff8b09e61097df564b06689a4a8d7f8cfc66c1c' `
+            $latentDigest @('code_plain','code_boundary','code_class','code_joint') 4552
         $pLines=@((& $Connect -Command @'
 cd work/runs/maps-v1/latent-projection 2>/dev/null || exit 0
 test -s plan.json || exit 0
