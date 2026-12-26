@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-latent','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-latent'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-latent'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-latent'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-latent'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -824,8 +824,11 @@ fi
               $a.cache.plan -ne $targetPlan -or $a.edits.Count -ne 3 -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge -or $digest -ne $supportAudit)) -or
-           ($Key -eq 'registration' -and $a.offsets -ne $offsetAudit) -or
-           ($Key -in 'points','registration' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
+           ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
+              $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
+           ($Key -eq 'mixer' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'points','registration','mixer' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'samFeatures' -and (!$d.support.audit -or !$a.rows.both -or !$d.samLand.ready -or
               $digest -ne $denseAudit -or $a.plan -ne $Plan -or
@@ -922,6 +925,24 @@ if($holdout.source -ne $offsetAudit -or $holdout.train -ne $d.train -or $holdout
 $d.offsets=@{audit=$offsetSummary;items=$offsetPack['items'];holdout=$holdout}
 Add-MapDecoderStudy 'land-registration' 'registration' '8a263250865aa3dff9c3e47bba3415a37e1303819b4edcdb221c7baf827f10c7' `
     $denseAudit @('same_area','to_rgb','to_center') 4552
+if($d.registration.audit){
+    $classPath=Join-Path $PSScriptRoot '../docs/REGISTRATION_CLASSES.json'
+    if(Test-Path -LiteralPath $classPath){
+        $remoteClass=(& $Connect -Command 'cd work/runs/maps-v1/registration-classes && sha256sum audit.json') -join ''
+        $classDigest=(Get-FileHash -LiteralPath $classPath).Hash.ToLowerInvariant()
+        $classResult=[IO.File]::ReadAllText($classPath)|ConvertFrom-Json -AsHashtable
+        if($remoteClass.Trim() -ne "$classDigest  audit.json" -or
+           $classDigest -ne '8224553490d79b7c4019483bd23f8c563b84edf6f3ee4eaa3aea6b2491edaec6' -or
+           $classResult.audit -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
+           $classResult.n -ne 1000 -or $classResult.groups -ne 79 -or $classResult.classes.Count -ne 10 -or
+           $classResult.repeats -ne 2000 -or $classResult.seed -ne 42 -or $classResult.val -ne $d.registration.audit.val){
+            throw 'Unverified registration class effects'
+        }
+        $d.registration.effectsByClass=$classResult.classes
+    }
+}
+Add-MapDecoderStudy 'land-mixer' 'mixer' '92080cfca02d9203a23b38ac0bebe8c9633c246aebe6df98334ea71b2f6b1e83' `
+    $denseAudit @('mix_fixed','mix_tile','mix_local') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then

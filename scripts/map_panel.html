@@ -20,6 +20,7 @@
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
 <button id="mpSeeSupport" type="button" hidden>看联合监督前后</button>
 <button id="mpSeeOffsets" type="button" hidden>核对训练图的标注位置</button>
+<button id="mpSeeRegistration" type="button" hidden>看标注校正后的分割边界</button>
 <button id="mpSeePoints" type="button" hidden>看像素细化结果</button>
 <button id="mpSeeLatent" type="button" hidden>看影像生成地图</button>
 <button id="mpSeeEdge" type="button" hidden>看高分辨率边界对照</button>
@@ -108,6 +109,20 @@
 </details>
 <p id="mpRegistrationNote" class="small" hidden></p>
 <div class="scroll" id="mpRegistrationScores"></div>
+<details id="mpRegistrationReview" hidden>
+<summary>调整训练标注位置后，哪些地类的边界改善了</summary>
+<p id="mpRegistrationFinding"></p>
+<div class="flex"><label>校正方式 <select id="mpRegistrationMode"></select></label>
+<label>对照地类 <select id="mpRegistrationClass"></select></label>
+<button type="button" id="mpRegistrationMasks">查看同图原位与校正训练的掩膜</button></div>
+<p id="mpRegistrationFocus" class="small"></p>
+<p id="mpRegistrationInterval" class="small" hidden></p>
+<div class="scroll" id="mpRegistrationClasses"></div>
+<p class="small">同一有效区原位训练为主要参照。七类均值不含园地、裸地和硬化地表。差值按百分点计，方括号为 79 个空间组配对估算的 95% 区间。正值代表改善。</p>
+<div class="scroll" id="mpRegistrationEffects"></div>
+</details>
+<p id="mpMixNote" class="small" hidden></p>
+<div class="scroll" id="mpMixScores"></div>
 <p class="small" id="mpTransferNote"></p>
 <div class="scroll" id="mpTransferSupport"></div>
 <div class="flex"><b>4B 单模型 · 联合训练</b>
@@ -673,6 +688,7 @@ function jumpTo(id,button){
 const signedPP=x=>(x>=0?'+':'')+x.toFixed(3);
 const rangePP=x=>signedPP(x[0])+' ['+signedPP(x[1])+', '+signedPP(x[2])+']';
 const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edge)+'。差值按百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
+const mixNames={mix_fixed:'混合特征 · 固定网格',mix_tile:'混合特征 · 整图偏移',mix_local:'混合特征 · 局部偏移'};
 const registrationNames={same_area:'原位标注 · 同一有效区',to_rgb:'按影像边缘对齐',to_center:'仅校正相对偏差'};
 function decoderScores(id,a,names){
  grid(id,['融合地图','七类 mIoU','边界 F1','十类 mIoU','道路 IoU','道路召回','道路精确率','裸地错分为草地','空标误报像素','其中草地'],Object.entries(names).map(([k,label])=>{
@@ -800,7 +816,42 @@ if(d.registration){
  step('SAM 双分支 · 标注位置对照',p.n,p.total,stage);
  $('RegistrationNote').hidden=false;
  $('RegistrationNote').textContent='训练位置对照共用同一有效区域。比较原位、对齐影像边缘、仅消除相对中位数的偏差。验证时不移动任何标签或预测。'+stage+' '+num(p.n)+' / '+num(p.total)+'。';
- if(p.audit)decoderScores('RegistrationScores',p.audit,{dual:'原双分支 · 全部有效区',...registrationNames});
+ if(p.audit){
+  const a=p.audit,b=a.rows.same_area,t=a.rows.to_center,g=a.rows.to_rgb;
+  decoderScores('RegistrationScores',a,{dual:'原双分支 · 全部有效区',...registrationNames});
+  $('RegistrationReview').hidden=false;
+  jumpTo('RegistrationReview','SeeRegistration');
+  $('RegistrationFinding').textContent='按图直接移动训练标注，七类 mIoU 从 '+pct(b.seven[0])+' 降到 '+pct(g.seven[0])+'。先扣除候选位移的中位数再校正，七类边界 F1 从 '+pct(b.seven[1])+' 提高到 '+pct(t.seven[1])+'，七类 mIoU 的差值区间仍跨零。道路边界 F1 从 '+pct(b.classes['道路'][1])+' 提高到 '+pct(t.classes['道路'][1])+'，道路 IoU 仍只有 '+pct(t.classes['道路'][0])+'。';
+  const names={dual:'原双分支',...registrationNames};
+  grid('RegistrationEffects',['训练处理','参照','七类 mIoU 差值','边界 F1 差值'],Object.entries(a.effects).filter(([k])=>!k.includes('tiles')).map(([k,e])=>{
+   const [m,n]=k.split(' − ');
+   return [names[m],names[n],rangePP(e.macro),rangePP(e.edge)];
+  }));
+  const pick=$('RegistrationMode'),cls=$('RegistrationClass');
+  for(const k of ['to_center','to_rgb'])pick.add(new Option(names[k],k));
+  for(const c of a.labels.slice(1))cls.add(new Option(c,a.labels.indexOf(c)-1));
+  cls.value=String(a.labels.indexOf('道路')-1);
+  const show=()=>{
+   const z=a.rows[pick.value],name=a.labels[+cls.value+1];
+   grid('RegistrationClasses',['地类','原位 IoU','校正 IoU','原位边界 F1','校正边界 F1','原位空标误报像素','校正空标误报像素'],a.labels.slice(1).map(c=>[
+    c,pct(b.classes[c][0]),pct(z.classes[c][0]),pct(b.classes[c][1]),pct(z.classes[c][1]),num(b.counts[c].empty_fp),num(z.counts[c].empty_fp)
+   ]));
+   const v=b.counts[name],w=z.counts[name];
+   const estimate=p.effectsByClass?.[name]?.[pick.value+' − same_area'];
+   $('RegistrationInterval').hidden=!estimate;
+   if(estimate)$('RegistrationInterval').textContent=name+'相对原位训练，IoU 变化 '+rangePP(estimate.macro)+'，边界 F1 变化 '+rangePP(estimate.edge)+'。单位为百分点，括号内为逐类 95% 区间，未校正多重比较。';
+   $('RegistrationFocus').textContent=name+'共 '+num(v.n)+' 条指令。误报像素从 '+num(v.fp)+' 变为 '+num(w.fp)+'，漏检像素从 '+num(v.fn)+' 变为 '+num(w.fn)+'。下方同图样例为预先固定的一条指令。';
+  };
+  pick.onchange=cls.onchange=show;
+  show();
+ }
+}
+if(d.mixer){
+ const m=d.mixer,stage={train:'同步训练',validation:'验证影像',complete:m.audit?'已核验指令':'等待复算'}[m.stage];
+ step('千问与 SAM · 自适应特征采样',m.n,m.total,stage);
+ $('MixNote').hidden=false;
+ $('MixNote').textContent='不移动训练标注，比较固定网格、每图统一偏移和逐位置偏移。只调整千问与 SAM 语义特征的采样位置，保留 RGB 和 FLUX.2 特征原始网格。'+stage+' '+num(m.n)+' / '+num(m.total)+'。';
+ if(m.audit)decoderScores('MixScores',m.audit,{dual:'原双分支',...mixNames});
 }
 if(d.fusionTeacher){
  const t=d.fusionTeacher;
@@ -1262,7 +1313,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -1286,6 +1337,12 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
    showDecoder($('DensePick').value);
   };
  }
+  if(d.registration?.audit){
+   $('RegistrationMasks').onclick=()=>{
+    $('AlignedImage').value=$('RegistrationClass').value;
+    showDecoder($('RegistrationMode').value);
+   };
+  }
   if(d.points?.audit){
    $('PointMasks').onclick=()=>{
     $('AlignedImage').value=$('PointClass').value;
@@ -1302,7 +1359,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
-  const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k];
+  const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const prior=matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
   const parent=refinements[k]?d.fusionGallery[i].arms[matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
