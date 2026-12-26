@@ -58,6 +58,18 @@
 <div class="scroll" id="mpSupportScores"></div>
 <p id="mpDenseNote" class="small"></p>
 <div class="scroll" id="mpDenseScores"></div>
+<details id="mpDenseReview" open hidden>
+<summary>SAM 3.1 对七个大类的影响</summary>
+<p id="mpDenseFinding"></p>
+<div class="flex"><label>视觉特征 <select id="mpDensePick"></select></label>
+<label>同图对比 <select id="mpDenseClass"></select></label>
+<button id="mpSeeDense" type="button">查看原图、真值和前后掩膜</button></div>
+<p id="mpDenseCI" class="small"></p>
+<div class="scroll" id="mpDenseClasses"></div>
+<p class="small">每类有 100 条指令。边界容差为 2 像素。误报像素只统计该类 20 条空标指令。图例来自事先固定的样例，整张地图与按指令提取的单类掩膜分别显示。外接专家处理 512 × 512 的卫星 RGB 图，主模型保持原样。</p>
+</details>
+<p id="mpPointProgress" class="small" hidden></p>
+<div class="scroll" id="mpPointScores"></div>
 <p class="small" id="mpTransferNote"></p>
 <div class="scroll" id="mpTransferSupport"></div>
 <div class="flex"><b>4B 单模型 · 联合训练</b>
@@ -569,6 +581,7 @@ if(d.fusionSam){
 const emptyPixels=v=>Object.values(v.counts).reduce((s,c)=>s+c.empty_fp,0);
 const supportNames={resume:'原损失续训',absent:'抑制缺席类别',sparse:'逐图逐类 Dice',both:'两项联合'};
 const denseNames={detector:'SAM 检测分支特征',interactive:'SAM 交互分支特征',dual:'SAM 双分支特征'};
+const pointNames={context_only:'仅用类别分数和邻域',native_rgb:'增加原图像素',uncertain_rgb:'原图加低置信度像素采样'};
 function decoderScores(id,a,names){
  grid(id,['融合地图','七类 mIoU','边界 F1','十类 mIoU','道路 IoU','道路召回','道路精确率','裸地错分为草地','空标误报像素','其中草地'],Object.entries(names).map(([k,label])=>{
   const v=a.rows[k],r=v.counts['道路'],bare=v.matrix[a.labels.indexOf('裸地')];
@@ -603,8 +616,36 @@ if(d.samLand){
  $('DenseNote').textContent='SAM 3.1 从原图提取两组特征，分别或一起加入千问视觉与 FLUX 编码。与联合监督采用相同起点和训练预算，重点看原图中漏掉的道路和地物内部错分。';
  if(p){
   step('SAM 3.1 · 整图融合三组',p.n,p.total,{train:'三组同步训练步数',validation:'已验证独立影像',complete:p.audit?'已核验指令':'复核中'}[p.stage]);
-  if(p.audit)decoderScores('DenseScores',p.audit,{both:'联合监督对照',...denseNames});
+  if(p.audit){
+   const a=p.audit,b=a.rows.both,v=a.rows.dual;
+   decoderScores('DenseScores',a,{both:'联合监督对照',...denseNames});
+   $('DenseReview').hidden=false;
+   $('DenseFinding').textContent='同样经过四轮训练，加入 SAM 双分支后，七类 mIoU 从 '+pct(b.seven[0])+' 升至 '+pct(v.seven[0])+'，边界 F1 从 '+pct(b.seven[1])+' 升至 '+pct(v.seven[1])+'。道路边界改善最多，但道路 IoU 仍只有 '+pct(v.classes['道路'][0])+'。草地占空标误报像素的 '+pct(v.counts['草地'].empty_fp/emptyPixels(v))+'。';
+   const which=$('DensePick'),category=$('DenseClass');
+   for(const [k,label] of Object.entries(denseNames))which.add(new Option(label,k));
+   for(const label of a.seven)category.add(new Option(label,a.labels.indexOf(label)-1));
+   category.value=String(a.labels.indexOf('道路')-1);
+   which.onchange=()=>{
+    const x=a.rows[which.value],e=a.effects[which.value+' − both'];
+    const fmt=u=>(u>=0?'+':'')+u.toFixed(2);
+    const interval=z=>fmt(z[0])+' ['+fmt(z[1])+', '+fmt(z[2])+']';
+    $('DenseCI').textContent='相对同预算的无 SAM 对照，七类 mIoU '+interval(e.macro)+'，边界 F1 '+interval(e.edge)+'。差值以百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
+    grid('DenseClasses',['地类','基准 IoU','本组 IoU','差值','基准边界 F1','本组边界 F1','差值','空标误报像素'],a.seven.map(c=>{
+     const [i,f]=b.classes[c],[j,g]=x.classes[c];
+     return [c,pct(i),pct(j),fmt(100*(j-i)),pct(f),pct(g),fmt(100*(g-f)),num(x.counts[c].empty_fp)];
+    }));
+   };
+   which.value='dual';
+   which.onchange();
+  }
  }else $('DenseNote').textContent+=s.ready?' 特征已核验，等待首个训练步。':' 完成训练图校验后再启动三组训练。';
+}
+if(d.points){
+ const p=d.points,stage={train:'三组同步训练步数',validation:'已验证独立影像',complete:p.audit?'已核验指令':'等待复算'}[p.stage];
+ step('SAM 双分支 · 原图逐像素细化',p.n,p.total,stage);
+ $('PointProgress').hidden=false;
+ $('PointProgress').textContent='固定双分支地图专家，训练三个小型分类头。比较只用类别分数与邻域、增加原始 RGB 细节、再增加低置信度像素采样。'+stage+' '+num(p.n)+' / '+num(p.total)+'。';
+ if(p.audit)decoderScores('PointScores',p.audit,{dual:'SAM 双分支对照',...pointNames});
 }
 if(d.fusionTeacher){
  const t=d.fusionTeacher;
@@ -979,7 +1020,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -997,6 +1038,12 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   $('SeeSupport').hidden=false;
   $('SeeSupport').onclick=()=>showDecoder('both');
  }
+ if(d.samFeatures?.audit){
+  $('SeeDense').onclick=()=>{
+   $('AlignedImage').value=$('DenseClass').value;
+   showDecoder($('DensePick').value);
+  };
+ }
  if(d.pyramid?.audit&&$('Decoder').querySelector('option[value="edge"]')){
   $('SeeEdge').hidden=false;
   $('SeeEdge').onclick=()=>showDecoder('edge');
@@ -1007,8 +1054,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  function drawExpert(){
   const i=+$('AlignedImage').value,c=cases[i],a=d.alignedGallery[i];
   const k=$('Decoder').value,vote=k==='vote'?d.voteGallery[i]:null,view=vote??d.detailGallery?.[i].arms[k]??d.fusionGallery?.[i].arms[k],name=$('Decoder').selectedOptions[0].textContent;
-  const after=!!supportNames[k],dense=!!denseNames[k],prior=dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[dense?'both':after?'edge':'joint']:null;
+  const after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k],prior=points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();

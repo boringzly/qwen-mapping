@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,6 +778,10 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
+        if test 'STUDY' = 'land-points'; then
+            test -s verified.sha256 || exit 0
+            sha256sum --check --status verified.sha256 || exit 1
+        fi
         sha256sum scores.json predictions.json epoch.pt
         base64 -w0 scores.json
         printf '\n'
@@ -811,7 +815,11 @@ fi
         $digest=$Matches[1]
         if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
            ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge -or $digest -ne $supportAudit)) -or
+           ($Key -eq 'points' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
+              $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'samFeatures' -and (!$d.support.audit -or !$a.rows.both -or !$d.samLand.ready -or
+              $digest -ne $denseAudit -or $a.plan -ne $Plan -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_SAM_FEATURES_AUDIT.json')).Hash -ne $denseAudit -or
               $a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100 -or
               $lines[7] -ne "$($a.gallery)  private-gallery.json"))){
             throw "Unexpected reference $Study"
@@ -864,8 +872,11 @@ if($samLines.Count){
         $d.samLand=@{n=$stamp.n;total=9100;ready=$true;index=$stamp.index}
     }
 }
+$denseAudit='48eae494246d34c8f4fcf8570b223a454ec5b3cfe82cbb5a775aae0f0531dda4'
 Add-MapDecoderStudy 'land-sam-features-v4' 'samFeatures' 'b6fcfd01464896009f8cd4914cb87f10c8d91814df29eb10edc22adb74fea767' `
     $supportAudit @('detector','interactive','dual') 4552
+Add-MapDecoderStudy 'land-points' 'points' '8f1aec640206f21fc85114336586cd438ebc1897e7970607076c3088975c7a1e' `
+    $denseAudit @('context_only','native_rgb','uncertain_rgb') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then

@@ -109,7 +109,7 @@ def cli():
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
     r.add_argument("--experts", choices=("sam","joint","aligned","fusion","vote","pyramid","support",
-                                         "temporal","temporal-small"),
+                                          "sam-land","temporal","temporal-small"),
                    help="SAM, joint review, 512 RGB land experts, temporal review or temporal-small "
                         "whole-mask selection (aligned 512 or 1024 RGB pairs)")
     r.add_argument("--compare-masks", action="store_true",

@@ -29,7 +29,7 @@ def route(task,prompt,shape,mode):
         if task=="change" and shape in ((512,512),(1024,1024)):
             return mode,None
         return "unsupported",None
-    fixed = mode in ("aligned","fusion","vote","pyramid","support")
+    fixed = mode in ("aligned","fusion","vote","pyramid","support","sam-land")
     if fixed and (task!="segment" or shape!=(512,512) or
                             any(s in prompt for s in ("非","除","不","以外","之外","反选","背景"))):
         return "unsupported",None
@@ -60,9 +60,12 @@ def experts(pred,inputs,prompt,folder,mode):
     if selected in ("temporal","temporal-small"):
         from scripts.temporal_predict import predict
         return predict(images,folder,select_small=selected=="temporal-small")
-    if selected in ("fusion","vote","pyramid","support"):
+    if selected in ("fusion","vote","pyramid","support","sam-land"):
         if len(images)!=1:
             return dict(route="unsupported",selected="mask.png")
+        if selected=="sam-land":
+            from scripts.sam_land_predict import predict
+            return predict(images[0],label,folder)
         if selected=="pyramid":
             from scripts.pyramid_predict import predict
             return predict(images[0],label,folder)
