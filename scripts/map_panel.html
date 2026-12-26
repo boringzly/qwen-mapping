@@ -113,6 +113,19 @@
 <p class="small" id="mpScreenNote"></p>
 <div class="scroll" id="mpScreenScores"></div>
 <div class="scroll" id="mpScreenErrors"></div>
+<details id="mpDispatch" open hidden>
+<summary>千问何时采用变化专家的结果</summary>
+<p id="mpDispatchSummary"></p>
+<p id="mpCalibration" class="small"></p>
+<p class="small">固定 22,248 对，按整图选择掩膜。小响应指预测面积大于零且不超过图幅 1%。原专家与筛选专家分别指 CPU 原始结果和区域、像素联合筛选结果。选择时只使用预测面积。点击方案查看规则。</p>
+<label>方案 <select id="mpPolicy"></select></label>
+<p id="mpDispatchRule" class="small"></p>
+<div class="scroll" id="mpDispatchScores"></div>
+<details><summary>查看六项误报、找回质量和配对差值</summary>
+<div class="scroll" id="mpDispatchErrors"></div>
+<div class="scroll" id="mpDispatchEffect"></div>
+<p class="small">以查询解码 4B 为参照。差值为百分点，方括号内为按影像对重采样 2,000 次的 95% 区间。找回只需重合一个像素，另列找回后 IoU 达到 10% 的数量。数据来自同一验证集，未校正多次比较。</p>
+</details></details>
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
 <p id="mpAligned" class="small"></p>
 <div class="scroll" id="mpPaired"></div>
@@ -279,6 +292,41 @@ if(d.scaleChange){
    const rows=Object.entries(methods).map(([k,label])=>[label,s.audit.rows[k]]);
    grid('ScreenScores',['CPU 对照','变化 IoU','小变化 IoU','小变化全漏','极小全漏','符合六项限制且全漏 <875'],rows.map(([label,v])=>[label,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),v.passed?'是':'否']));
    fpTable('ScreenErrors',rows);
+   if(d.dispatch){
+    const a=d.dispatch.rows, ref=d.dispatch.ref;
+    const rules={
+     raw_agree:['小响应换原专家','千问和原专家都预测小响应时，采用原专家掩膜。'],
+     joint_agree:['小响应换筛选结果','千问和筛选专家都预测小响应时，采用筛选专家掩膜。'],
+     rescue:['仅补空图','千问无响应且筛选专家预测小响应时，采用筛选专家掩膜。'],
+     combined:['替换并补空图','千问和原专家都预测小响应时，采用原专家掩膜。千问无响应且筛选专家预测小响应时，采用筛选专家掩膜。'],
+     veto:['专家未检出时清空','千问预测小响应而筛选专家无响应时，输出空掩膜。']
+    };
+    const keys=Object.keys(rules), data=[['查询解码 4B',ref],...keys.map(k=>[rules[k][0],a[k]])];
+    const picker=$('Policy');
+    $('Dispatch').hidden=false;
+    for(const k of keys)picker.add(new Option(rules[k][0],k));
+    picker.onchange=()=>{
+     const k=picker.value,[keep,raw,filtered]=a[k].sources;
+     $('DispatchRule').textContent=rules[k][1]+'其余保留千问。使用千问 '+num(keep)+' 对、原专家 '+num(raw)+' 对、筛选专家 '+num(filtered)+' 对。';
+    };
+    const better=keys.filter(k=>a[k].fp_no_increase&&a[k].small_miss<ref.small_miss);
+    $('DispatchSummary').textContent='五种整图调度中，'+keys.filter(k=>a[k].passed).length+' 种通过原 4B 限制（小变化全漏少于 875 对且六项误报均不增加）。与查询解码的 '+num(ref.small_miss)+' 对全漏相比，'+better.length+' 种在六项误报均不增加时进一步减少全漏。';
+    const fill=a.rescue;
+    $('DispatchSummary').textContent+=' 仅补空图找回 '+num(fill.transition.gain[0])+' 对小变化，其中 '+num(fill.transition.gain[1])+' 对 IoU 达到 10%。有响应的空标影像增加 '+num(fill.any_empty-ref.any_empty)+' 对。保留原模型输出。';
+    picker.value='rescue';
+    picker.onchange();
+    if(d.calibration){
+     const c=d.calibration;
+     step('变化专家 · 独立训练样本对照',c.n,c.total,c.stage==='features'?'已提取训练影像对':'已验证影像对');
+     $('Calibration').textContent='后续对照使用两组各 13,200 对的训练样本。第一组曾用于训练变化专家，第二组与第一组不重复。两组按影像尺寸和变化占比匹配，检验筛选器能否减少误删。';
+    }
+    grid('DispatchScores',['方案','变化 IoU','小变化 IoU','小变化全漏','极小全漏','通过原限制','六项不超查询解码'],data.map(([label,v],i)=>[label,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),i?(v.passed?'是':'否'):(s.audit.rows.adapt_query.passed?'是':'否'),i?(v.fp_no_increase?'是':'否'):'参照']));
+    fpTable('DispatchErrors',data);
+    grid('DispatchEffect',['相对查询解码','全部变化','小变化','较大变化','找回','找回且 IoU ≥10%','新增全漏'],keys.map(k=>{
+     const {effects:t,transition:h}=a[k];
+     return [rules[k][0],...[t.all,t.small,t.large].map(ci),num(h.gain[0]),num(h.gain[1]),num(h.loss[0])];
+    }));
+   }
   }
  }
 }

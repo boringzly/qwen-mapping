@@ -502,7 +502,70 @@ fi
                     throw 'Different filter scores'
                 }
             }
-            $d.screen=@{stage='complete';n=22248;total=22248;audit=$v;precision=$fix}
+            if(($parts|Measure-Object -Sum).Sum -ne 22248){throw 'Missing change screen records'}
+            $d.screen=@{stage='complete';n=22248;total=22248;parts=$parts;audit=$v;precision=$fix}
+            $dispatch=Join-Path $PSScriptRoot '../docs/CHANGE_DISPATCH_AUDIT.json'
+            if(Test-Path -LiteralPath $dispatch){
+                $h='6cdb3aceb697ccbda66beb08c753e4f5f14d6b7713b47d90d0dba838f24dcc48'
+                $plan='141b44af8607f953b9c9c6f97cf0ee17001b979de8c2017f97672a46cadfdc7b'
+                $remote=@((& $Connect -Command 'cd work/runs/maps-v1 && sha256sum cd-dispatch/{plan,scores}.json cd-screen/{scores,precision-report}.json') -split '\r?\n'|Where-Object {$_})
+                $run=[IO.File]::ReadAllText($dispatch)|ConvertFrom-Json -AsHashtable
+                if((Get-FileHash -LiteralPath $dispatch).Hash -ne $h -or $remote.Count -ne 4 -or
+                   $remote[0] -ne "$plan  cd-dispatch/plan.json" -or $remote[1] -ne "$h  cd-dispatch/scores.json" -or
+                   $remote[2] -ne "$($run.screen)  cd-screen/scores.json" -or $remote[3] -ne "$($run.precision)  cd-screen/precision-report.json" -or
+                   (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/CHANGE_SCREEN_AUDIT.json')).Hash -ne $run.screen -or
+                   (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/CHANGE_SCREEN_PRECISION.json')).Hash -ne $run.precision -or
+                   $run.plan -ne $plan -or $run.n -ne 22248 -or $run.rows.Count -ne 5){throw 'Unverified expert dispatch'}
+                $limits='any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'
+                foreach($field in $limits+@('cd','small','small_miss','tiny_miss')){
+                    if($run.ref[$field] -ne $v.rows.adapt_query[$field]){throw "Different reference $field"}
+                }
+                foreach($arm in 'raw_agree','joint_agree','rescue','combined','veto'){
+                    $row=$run.rows[$arm]
+                    $tr=$row.transition
+                    $eligible=$row.small_miss -lt 875
+                    $none=$true
+                    foreach($field in $limits){
+                        $eligible=$eligible -and ($row[$field] -le $v.rows.tiles[$field])
+                        $none=$none -and ($row[$field] -le $run.ref[$field])
+                    }
+                    if($row.sources.Count -ne 3 -or ($row.sources|Measure-Object -Sum).Sum -ne 22248 -or
+                       $row.small_counts.n -ne 3964 -or $row.large.n -ne 5681 -or
+                       $row.small_miss -ne $run.ref.small_miss+$tr.loss[0]-$tr.gain[0] -or
+                       $row.passed -ne $eligible -or $row.fp_no_increase -ne $none -or
+                       $row.fp -ne $row.small_fp+$row.large.fp+$row.empty_fp){throw "Unmatched dispatch $arm"}
+                }
+                $d.dispatch=$run
+                $progress=@((& $Connect -Command @'
+cd work/runs/maps-v1/cd-calibration 2>/dev/null || exit 0
+if test -s smoke.json; then
+    sha256sum plan.json smoke.json
+    stage=features
+    if test -s frozen.json; then stage=validation; fi
+    printf '%s\n' "$stage"
+    for i in 0 1 2; do
+        p="$stage$i.json"
+        if test -s "$p"; then base64 -w0 "$p"; else printf '%s' waiting; fi
+        printf '\n'
+    done
+fi
+'@) -split '\r?\n'|Where-Object {$_})
+                if($progress.Count){
+                    $calPlan='34e5d90bcbaa4b4d1292c7ea64cbef531522bdc9d29506711c5c220c66767524'
+                    if($progress.Count -ne 6 -or $progress[0] -ne "$calPlan  plan.json" -or
+                       $progress[1] -ne '425f138117b87baa319ddd14aeafb34ed09cc24762d70841c3b0e91572bcab25  smoke.json' -or
+                       $progress[2] -notin 'features','validation'){throw 'Unexpected calibration plan'}
+                    $targetN=if($progress[2] -eq 'features'){26400}else{22248}
+                    $completedN=0
+                    foreach($item in $progress[3..5]){
+                        if($item -eq 'waiting'){continue}
+                        $v=ConvertFrom-MapPanelPayload $item
+                        if($v.plan -ne $calPlan -or $v.n -lt 0 -or $v.n -gt ($targetN/3)){throw 'Calibration count mismatch'}
+                        $completedN+=$v.n
+                    }
+                    $d.calibration=@{stage=$progress[2];n=$completedN;total=$targetN}
+                }
+            }
         }
     }
 }

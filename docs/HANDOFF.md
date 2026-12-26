@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 11:47（北京时间）。** [变化筛选](SPECIALIST.md)和[五种千问调度](CHANGE_DISPATCH.md)已完成 22,248 对验证并复核，均已归档。原筛选分片不再接续。仅在查询解码 4B 无响应时补小掩膜，全漏 753 → 725 对，空标响应 2,429 → 2,664 对。符合原 tiles 上限，相对查询解码仍有回退。未更改默认推理。调度按既有逐对记录重放，未测试在线耗时。
+
+- 新增两批各 13,200 对的[筛选器训练对照](CHANGE_DISPATCH.md)。11:45 启动 `tools/maps-1226-47/scripts/run_change_calibration.sh`。目录 `work/runs/maps-v1/cd-calibration`，三个 CPU 进程均已写出首批训练特征。看 `logs/maps-calibration-47.log`、`logs/maps-calibration-{train,val}{0,1,2}.log` 与 `features?.json`、`frozen.json`、`validation?.json`、`worker?.json`、`scores.json`。不要重跑已完成阶段。完成后以相同镜像复算 `python -m scripts.change_calibration publish`，比对训练内外预测和六项误报。
+- 两路 GPU 的 p_land 与 q_change 均已训练完 6,792 步。前者正在验证变化，后者验证分割。三任务完整后复核权重、七类、边界、小变化、六项误报和检测，分别对照 adapt 和 adapt_query。22 项迁移计划、锁和截止时间不变。原双时相专家、千问特征和 SAM 3.1 均在运行。FLUX.2 同图生成 161 / 178，45 版配准控制器等待原实验完整核验。下一次注意两份 FLUX 汇总及图库。磁盘剩 726 GB。
+
 **12 月 26 日 10:46（北京时间）。** 两条 GPU 队列继续运行，最近报告 p_land、q_change 分别为 4,220、4,000 / 6,792 步。GPU 0 仍间歇出现软件温控，未见新增 Xid 或硬件温控。剩余磁盘 755 GB。原变化专家验证 7,888 / 22,248，双时相千问特征 8,724 / 13,200，SAM 3.1 训练特征 2,838 / 9,100。下列实验均在进行，先查标记和进程。
 
 - [变化误报筛选](SPECIALIST.md)已接续到 10,656 / 22,248。原 40 版分片 0、2 因浮点舍入触发保护，43 版已保留原阈值、权重和旧记录接续验证。分片 1 仍由 40 版运行，原控制器之后退出非零符合预期。先看 `logs/maps-cd-precision-43.log`、`logs/maps-cd-precision-{0,2}.log` 和 `logs/maps-cd-screen-1.log`。43 版等待分片 1 结束，若其失败会接续。不要重跑训练。待 `cd-screen/scores.json` 和 `precision-report.json` 齐备，改用 `bash tools/maps-1226-43/scripts/flux_container.sh python -m scripts.change_screen_precision publish` 复核两份摘要、三路记录和修正像素数。下方 09:46 的旧复核命令已由此替代。

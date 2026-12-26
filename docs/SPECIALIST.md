@@ -52,7 +52,24 @@ bash tools/maps-1226-42/scripts/flux_container.sh python -m scripts.temporal_exa
 
 图库沿用 SAM 面板在模型评分前固定的空标、极小变化和小变化各一对。千问为原 tiles CPU 对照。SAM 3.1 把建筑轮廓差异用于辅助判断，无法覆盖所有变化类型。专业模型在 CPU 单独推理。示例仅用于判读，原图、掩膜及单对记录均保留在私有环境。
 
-## 新实验 · 压低误报
+## 12 月 26 日 11:38 · 误报筛选完整验证
+
+[四组 CPU 对照结果](CHANGE_SCREEN_AUDIT.json) · [数值修复记录](CHANGE_SCREEN_PRECISION.json) · [千问与专家整图调度](CHANGE_DISPATCH.md)
+
+三种筛选都明显减少空标响应，也都新增超过 1,500 对小变化全漏。区域筛选的小变化 IoU 最高，却删掉了大量本来能命中真值的预测。小变化 IoU 使用总像素计算，和逐图漏检反映不同问题。
+
+| 同一变化模型 | 变化 IoU | 小变化 IoU | 小变化全漏 | 极小全漏 | 有响应空图 | 空图误报像素 |
+|---|---:|---:|---:|---:|---:|---:|
+| CPU 原始 | 33.28% | 21.93% | 569 | 224 | 6,718 | 16,777,553 |
+| 区域筛选 | 30.47% | 22.68% | 2,126 | 552 | 1,083 | 4,947,212 |
+| 像素筛选 | 23.40% | 17.17% | 2,109 | 575 | 1,052 | 2,215,459 |
+| 两项联合 | 23.16% | 17.03% | 2,250 | 589 | 914 | 2,176,337 |
+
+区域筛选相比 CPU 原始对照小变化 IoU 高 0.752 个百分点，95% 配对区间 [−0.042, +1.554]，跨零。新增全漏 1,557 对，其中原本有 1,043 对达到 10% IoU。直接替代主模型会丢失大量有效响应。联合筛选只有在千问无响应时才作为补图候选，须另查相对千问新增的空图误报。
+
+CPU 与 GPU 原始模型全漏和有响应空图的对数一致。CPU 的空图误报像素多 616 个，主分析只在同一 CPU 上比较。旧代码保留 9,528 对，修复后处理 12,720 对，共 7 个像素遇到舍入冲突，均按原始分数处理。两次逐图计数复算的汇总摘要相同。
+
+## 误报筛选方法
 
 [实现](../scripts/change_screen.py)在冻结的变化模型上比较四个方案。在 CPU 上按原尺寸和 0.5 阈值取得统一的原始对照。以八邻域连通域为候选。区域分类器判断连通域是否与任一变化像素重叠，像素分类器判断候选内每个像素是否为前景，联合方案取两个结果的交集。三种筛选都只能删去已有响应，无法找回专业模型原本没命中的变化。
 
@@ -68,4 +85,4 @@ bash tools/maps-1226-42/scripts/flux_container.sh python -m scripts.temporal_exa
 
 控制器为 `tools/maps-1226-43/scripts/run_change_screen_precision.sh`。查看 `logs/maps-cd-precision-43.log` 和 `logs/maps-cd-precision-{0,1,2}.log`。修复记录摘要 `3a5421206b2aa0a57ffa952502694bf0a5968a6167872deb7888bbf697d10276`，冻结模型索引摘要 `4e6695441b27f41a314f4540152416b7d00d8ab0aeb6e4c5b7b90f28cde860ba`。原 40 版控制器结束时可能因两个早前退出的分片而返回失败，应结合 43 版进程、分片编号与进度判断。确认修复版也已退出且需要接续时，用原 43 版脚本启动。不要重训。
 
-待三个分片完成后，用 `bash tools/maps-1226-43/scripts/flux_container.sh python -m scripts.change_screen_precision publish` 复算，核对 `scores.json`、`precision-report.json`、三个分片摘要和原始模型索引，再归档。报告区分旧版与修复版处理的对数和实际舍入冲突像素数。
+三个分片已完成。使用 `bash tools/maps-1226-43/scripts/flux_container.sh python -m scripts.change_screen_precision publish` 复算，核对 `scores.json`、`precision-report.json`、三个分片摘要和原始模型索引。
