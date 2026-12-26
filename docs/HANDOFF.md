@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 14:48（北京时间）。** [变化筛选与并集对照](CHANGE_CALIBRATION.md)已核验并归档。两组各 13,200 对训练样本，固定验证 22,248 对。独立组交集删掉 1,772 对已命中的小变化。双方小响应时换并集，IoU 达到 50% 的小变化从 523 对增至 725 对，但全漏也从 753 增至 858 对。只补空图找回 23 对，新增 179 对空标注响应。维持默认模型。看板已验证十种切换、误报表和图像。
+
+- 14:44 新增按连通域面积调整像素训练权重的两组 CPU 对照，两个分类器已冻结，三路验证 768 / 22,248。查看 `logs/maps-component-54.log`、`logs/maps-component-val{0,1,2}.log` 和 `work/runs/maps-v1/cd-component`。控制器 `tools/maps-1226-54/scripts/run_change_component.sh` 已运行。计划摘要 `57e797a0483d69bf4970aebc12889f9c10b2eda93b7e57632af0a9dd15389edc`。等三路结束且生成 scores.json 后按[复核步骤](CHANGE_CALIBRATION.md)重放，再归档统计。请勿重启 47 版或 53 版对照。
+- 两卡 p_change 和 q_land 分别完成 4,335 和 4,130 / 6,792 步。独立变化专家验证 17,312 / 22,248。千问双时相 13,200 对训练特征正在校验全部文件，`publish` 读盘持续前进，22 版按原计划等待校验完成。SAM 3.1 训练特征 8,250 / 9,100。FLUX.2 first 70 / 178，后续继续 anchored。磁盘剩余 651 GB。GPU 0 仍有间歇软件温控，未见硬件温控、Xid 或任务退出。
+
 **12 月 26 日 13:46（北京时间）。** [专家监督首两组与四种推理复核](TRANSFER.md)已完成并独立重放。常规组 p_land 的七类 mIoU 45.36%，与基准相近。查询组 q_change 的小变化全漏从 753 降到 532 对，六项误报都增加。外接双时相专家按预测面积选整张掩膜后为 669 对，整体 IoU 37.10%，小变化 IoU 18.97%。虽通过历史约束，相比 adapt_query 仍有 5 项误报增加。默认推理不变。
 
 - 两卡已自动接续 p_change 和 q_land。保留训练队列及锁。待三项评测标记、实时汇总都完成，再用 `tools/maps-1226-52/scripts/flux_container.sh` 在 CPU 镜像执行 `python -m scripts.transfer_audit p_change q_land`，加 `--check` 独立复算。再执行 `python -m scripts.transfer_agreement p_change` 两次。汇总在 `work/runs/maps-v1/transfer-audit`，按 SHA-256 校验后同步到 `docs/TRANSFER_AUDITS`，看板自动核验并显示。无需重跑已完成的 p_land 与 q_change。

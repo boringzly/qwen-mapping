@@ -129,6 +129,17 @@
 <summary>千问何时采用变化专家的结果</summary>
 <p id="mpDispatchSummary"></p>
 <p id="mpCalibration" class="small"></p>
+<details id="mpCalReview" open hidden><summary>独立训练样本能否减少小变化误删</summary>
+<p id="mpCalResult" class="small"></p>
+<p id="mpCalNext" class="small" hidden></p>
+<div class="flex"><label>方案 <select id="mpCalMode"></select></label></div>
+<p id="mpCalRule" class="small"></p>
+<div class="scroll" id="mpCalTable"></div>
+<p id="mpCalRecovery" class="small"></p>
+<div class="scroll" id="mpCalFP"></div>
+<p id="mpCalEffect" class="small"></p>
+<p class="small">按相同 22,248 对计分。全漏以小变化 3,964 对中预测与真值完全错开的对数计，极小变化 803 对包含在内。原限制要求少于 875 对全漏且六项误报均不超过历史上限。下方五组原始调度对照沿用原筛选器。</p>
+</details>
 <p class="small">固定 22,248 对，按整图选择掩膜。小响应指预测面积大于零且不超过图幅 1%。原专家与筛选专家分别指 CPU 原始结果和区域、像素联合筛选结果。选择时只使用预测面积。点击方案查看规则。</p>
 <label>方案 <select id="mpPolicy"></select></label>
 <p id="mpDispatchRule" class="small"></p>
@@ -370,7 +381,48 @@ if(d.scaleChange){
     if(d.calibration){
      const c=d.calibration;
      step('变化专家 · 独立训练样本对照',c.n,c.total,c.stage==='features'?'已提取训练影像对':'已验证影像对');
-     $('Calibration').textContent='后续对照使用两组各 13,200 对的训练样本。第一组曾用于训练变化专家，第二组与第一组不重复。两组按影像尺寸和变化占比匹配，检验筛选器能否减少误删。';
+     $('Calibration').textContent='固定变化专家，分别用两组各 13,200 对的训练样本拟合筛选器。原组参与过变化专家训练，独立组与原组不重叠。两组按尺寸和变化占比匹配。';
+     if(c.audit){
+      const {base,rows:{seen,fresh}}=c.audit;
+      const modes={
+       region:['专家 · 按区域筛选','只保留区域分类器通过的连通域。'],
+       pixel:['专家 · 按像素筛选','只保留像素分类器通过的像素。'],
+       joint:['专家 · 两者均通过','取区域和像素筛选结果的交集。'],
+       union:['专家 · 至少一种通过','取区域和像素筛选结果的并集。'],
+       joint_agree:rules.joint_agree,rescue:rules.rescue,combined:rules.combined,veto:rules.veto,
+       union_agree:['千问 · 小响应换并集','千问和筛选并集均有小响应时，采用并集。'],
+       union_trim:['千问 · 只换更小的并集','千问和筛选并集均有小响应，且并集面积更小时，采用并集。']
+      };
+      const menu=$('CalMode'),direct=['region','pixel','joint','union'];
+      $('CalReview').hidden=false;
+      for(const [k,def] of Object.entries(modes))menu.add(new Option(def[0],k));
+      const z=fresh.rescue;
+      const merged=fresh.union_agree;
+      $('CalResult').textContent='专家取区域和像素交集时，原组误删 '+num(seen.joint.vs_raw.loss[0])+' 对已命中的小变化，独立组误删 '+num(fresh.joint.vs_raw.loss[0])+' 对。千问预测为空时用独立组补图，找回 '+num(z.vs_qwen.gain[0])+' 对，空标注中新增 '+num(z.any_empty-base.any_empty)+' 对响应。双方均预测小变化时改用并集，IoU 达到 50% 的小变化由 '+num(base.areas.small.half)+' 对增加到 '+num(merged.areas.small.half)+' 对，全漏也从 '+num(base.small_miss)+' 对增加到 '+num(merged.small_miss)+' 对。';
+      menu.onchange=()=>{
+       const k=menu.value,standalone=direct.includes(k),x=fresh[k],h=standalone?x.vs_raw:x.vs_qwen;
+       const items=[['查询解码 4B',base],['原专家',seen.raw]];
+       if(!standalone)items.push(['小响应换原专家',seen.raw_agree]);
+       items.push(['原组',seen[k]],['独立组',x]);
+       $('CalRule').textContent=modes[k][1]+(standalone?'原组和独立组均只使用专家。':'小响应指预测非空且面积不超过 1%。仅并集方案使用并集，其他筛选结果取交集。未命中规则时保留千问结果。');
+       grid('CalTable',['方案','变化 IoU','小变化 IoU','小变化精确率','小变化召回率','小变化全漏','极小全漏','小变化 IoU ≥50% / 对','原限制','六项不超查询解码'],items.map(([label,v])=>{
+        const a=v.areas.small;
+        return [label,pct(v.cd),pct(v.small),pct(a.precision),pct(a.recall),num(v.small_miss),num(v.tiny_miss),num(a.half),v.passed?'通过':'未通过',v===base?'参照':v.fp_no_increase?'是':'否'];
+       }));
+       $('CalRecovery').textContent='独立组相对'+(standalone?'原专家':'查询解码 4B')+'，找回 '+num(h.gain[0])+' 对小变化，其中 '+num(h.gain[1])+' 对达到 10% IoU。另有 '+num(h.loss[0])+' 对变为全漏，其中 '+num(h.loss[1])+' 对原本达到 10% IoU。';
+       fpTable('CalFP',items);
+       const t=x.effects.vs_seen;
+       $('CalEffect').textContent='独立组减原组，按影像对计算 95% 配对区间，单位为百分点。整体 IoU '+ci(t.all)+'，小变化 IoU '+ci(t.small)+'，较大变化 IoU '+ci(t.large)+'。';
+      };
+      menu.value='union_agree';
+      menu.onchange();
+      if(c.component){
+       const w=c.component;
+       step('变化专家 · 按候选面积调整训练权重',w.n,w.total,'三路验证 '+w.parts.map(num).join(' / '));
+       $('CalNext').hidden=false;
+       $('CalNext').textContent='后续试验固定正负样本总权重。面积不超过 256 像素的候选占训练正像素权重的比例由 1.33% 提至 9.45% 或 39.68%。完整验证进度 '+num(w.n)+' / '+num(w.total)+' 对。';
+      }
+     }
     }
     grid('DispatchScores',['方案','变化 IoU','小变化 IoU','小变化全漏','极小全漏','通过原限制','六项不超查询解码'],data.map(([label,v],i)=>[label,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),i?(v.passed?'是':'否'):(s.audit.rows.adapt_query.passed?'是':'否'),i?(v.fp_no_increase?'是':'否'):'参照']));
     fpTable('DispatchErrors',data);

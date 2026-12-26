@@ -564,6 +564,87 @@ fi
                         $completedN+=$v.n
                     }
                     $d.calibration=@{stage=$progress[2];n=$completedN;total=$targetN}
+                    $calFile=Join-Path $PSScriptRoot '../docs/CHANGE_CALIBRATION_AUDIT.json'
+                    $unionFile=Join-Path $PSScriptRoot '../docs/CHANGE_UNION_AUDIT.json'
+                    if($progress[2] -eq 'validation' -and $completedN -eq 22248 -and
+                        (Test-Path -LiteralPath $calFile) -and (Test-Path -LiteralPath $unionFile)){
+                        $list=@((& $Connect -Command 'cd work/runs/maps-v1 && sha256sum cd-calibration/{frozen,scores}.json cd-union/{plan,scores}.json') -split '\r?\n'|Where-Object {$_})
+                        $cal=[IO.File]::ReadAllText($calFile)|ConvertFrom-Json -AsHashtable
+                        $votes=[IO.File]::ReadAllText($unionFile)|ConvertFrom-Json -AsHashtable
+                        $frozen='75dfd1ac982fb9a2d720f5ec9d82a1fb419e30d4c9df4bd096134943e166defa'
+                        $reviewPlan='bdb3342f5ae9b4fdf5d4d1cbd261240abee8849bd16562da4dea574f72477a46'
+                        $calHash=(Get-FileHash -LiteralPath $calFile).Hash.ToLower()
+                        $unionHash=(Get-FileHash -LiteralPath $unionFile).Hash.ToLower()
+                        if($list.Count -ne 4 -or $list[0] -ne "$frozen  cd-calibration/frozen.json" -or
+                           $list[1] -ne "$calHash  cd-calibration/scores.json" -or
+                           $list[2] -ne "$reviewPlan  cd-union/plan.json" -or $list[3] -ne "$unionHash  cd-union/scores.json" -or
+                           $cal.plan -ne $calPlan -or $cal.inference -ne $frozen -or $cal.n -ne 22248 -or
+                           $cal.ref -ne 'adapt_query' -or $cal.shards.Count -ne 3 -or $votes.plan -ne $reviewPlan -or
+                           $votes.calibration -ne $calHash -or $votes.n -ne 22248 -or $votes.val -ne $d.scaleChange.val){
+                            throw 'Unverified calibration or union report'
+                        }
+                        $columns=$limits+@('cd','small','small_miss','tiny_miss')
+                        foreach($f in $columns){
+                            if($votes.base[$f] -ne $run.ref[$f] -or $cal.base[$f] -ne $run.ref[$f]){
+                                throw "Different calibration reference $f"
+                            }
+                        }
+                        foreach($batch in 'seen','fresh'){
+                            $answers=$votes.rows[$batch]
+                            $registered=$cal.rows[$batch]
+                            if($answers.Count -ne 12 -or $registered.Count -ne 9){throw 'Incomplete calibration arms'}
+                            foreach($arm in 'raw','region','pixel','joint','union','raw_agree','joint_agree','rescue','combined','veto','union_agree','union_trim'){
+                                $metric=$answers[$arm]
+                                if($arm -notlike 'union*'){
+                                    foreach($f in $columns){
+                                        if($metric[$f] -ne $registered[$arm][$f]){throw "Calibration score drift $batch $arm $f"}
+                                    }
+                                }
+                                $eligible=$metric.small_miss -lt 875
+                                $none=$true
+                                foreach($f in $limits){
+                                    $eligible=$eligible -and ($metric[$f] -le $d.joint.tiles[$f])
+                                    $none=$none -and ($metric[$f] -le $run.ref[$f])
+                                }
+                                if($metric.areas.small.n -ne 3964 -or $metric.areas.tiny.n -ne 803 -or
+                                   $metric.areas.large.n -ne 5681 -or $metric.fp -ne $metric.empty_fp+$metric.small_fp+$metric.areas.large.fp -or
+                                   $metric.passed -ne $eligible -or $metric.fp_no_increase -ne $none -or
+                                   $metric.small_miss -ne $run.ref.small_miss+$metric.vs_qwen.loss[0]-$metric.vs_qwen.gain[0] -or
+                                   $metric.small_miss -ne $answers.raw.small_miss+$metric.vs_raw.loss[0]-$metric.vs_raw.gain[0]){
+                                    throw "Inconsistent calibration accounting $batch $arm"
+                                }
+                            }
+                        }
+                        $d.calibration.audit=$votes
+                        $component=@((& $Connect -Command @'
+cd work/runs/maps-v1/cd-component 2>/dev/null || exit 0
+if test -s frozen.json; then
+    sha256sum plan.json smoke.json frozen.json
+    for i in 0 1 2; do
+        file="progress$i.json"
+        if test -s "$file"; then base64 -w0 "$file"; else printf waiting; fi
+        printf '\n'
+    done
+fi
+'@) -split '\r?\n'|Where-Object {$_})
+                        if($component.Count){
+                            $sizePlan='57e797a0483d69bf4970aebc12889f9c10b2eda93b7e57632af0a9dd15389edc'
+                            if($component.Count -ne 6 -or $component[0] -ne "$sizePlan  plan.json" -or
+                               $component[1] -ne '86b7e017880363f8415dfd0dfbc467c609de73651ea6d70e194c26f1c38c3a56  smoke.json' -or
+                               $component[2] -ne '295b3732f27fb0b4fae3fe3a51c7ddc60752f7acabf74d5a5abb0998a8e506b1  frozen.json'){
+                                throw 'Wrong component weighting study'
+                            }
+                            $parts=@(foreach($item in $component[3..5]){
+                                if($item -eq 'waiting'){0;continue}
+                                $value=ConvertFrom-MapPanelPayload $item
+                                if($value.plan -ne $sizePlan -or $value.n -lt 0 -or $value.n -gt 7416){
+                                    throw 'Invalid component validation progress'
+                                }
+                                $value.n
+                            })
+                            $d.calibration.component=@{parts=$parts;n=($parts|Measure-Object -Sum).Sum;total=22248}
+                        }
+                    }
                 }
             }
         }
