@@ -8,6 +8,28 @@ function ConvertFrom-MapPanelPayload([string]$Value) {
     $strict=[Text.UTF8Encoding]::new($false,$true)
     $strict.GetString([Convert]::FromBase64String($Value)) | ConvertFrom-Json -AsHashtable
 }
+function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields) {
+    $score=$Row.change
+    $passes=$score.small_miss -lt 875
+    if($score.areas.small.n -ne 3964 -or $score.areas.tiny.n -ne 803 -or $score.areas.large.n -ne 5681 -or
+       $score.small_miss -ne $score.blank+$score.disjoint -or
+       $score.fp -ne $score.empty_fp+$score.small_fp+$score.areas.large.fp){throw 'Wrong change split'}
+    foreach($field in $Fields){$passes=$passes -and ($score[$field] -le $Historical[$field])}
+    if($score.passed -ne $passes){throw 'Incorrect historical comparison'}
+    foreach($name in 'vs_control','vs_qwen'){
+        $ref=if($name -eq 'vs_control'){$Prior}else{$Query}
+        $effect=$Row[$name]
+        $none=$true
+        foreach($field in $Fields){
+            if($score[$field] -ne $ref[$field]+$effect.fp_delta[$field]){throw "Change delta mismatch $name $field"}
+            $none=$none -and ($score[$field] -le $ref[$field])
+        }
+        if($none -ne $effect.fp_no_increase -or
+           $score.small_miss -ne $ref.small_miss+$effect.transition.loss[0]-$effect.transition.gain[0] -or
+           [Math]::Abs(($score.small-$ref.small)*100-$effect.small[0]) -gt 1e-8 -or
+           [Math]::Abs(($score.cd-$ref.cd)*100-$effect.all[0]) -gt 1e-8){throw "Change effect mismatch $name"}
+    }
+}
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
     if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
@@ -643,6 +665,47 @@ fi
                                 $value.n
                             })
                             $d.calibration.component=@{parts=$parts;n=($parts|Measure-Object -Sum).Sum;total=22248}
+                            $areaFile=Join-Path $PSScriptRoot '../docs/CHANGE_COMPONENT_AUDIT.json'
+                            if($d.calibration.component.n -eq 22248 -and (Test-Path -LiteralPath $areaFile)){
+                                $areaHash='a4dead935190a74e040563c5f42bf933973e93721c266881ac08270d5369c696'
+                                $area=[IO.File]::ReadAllText($areaFile)|ConvertFrom-Json -AsHashtable
+                                $evidence=@((& $Connect -Command 'cd work/runs/maps-v1/cd-component && sha256sum scores.json worker{0,1,2}.json') -split '\r?\n'|Where-Object {$_})
+                                if((Get-FileHash -LiteralPath $areaFile).Hash -ne $areaHash -or
+                                   $evidence.Count -ne 4 -or $evidence[0] -ne "$areaHash  scores.json" -or
+                                   $component[2] -ne "$($area.binding)  frozen.json" -or $area.plan -ne $sizePlan -or
+                                   $area.control -ne $unionHash -or $area.val -ne $votes.val -or $area.n -ne 22248 -or
+                                   $area.rows.Count -ne 2 -or $area.shards.Count -ne 3){throw 'Unverified area report'}
+                                foreach($i in 0..2){
+                                    if($evidence[$i+1] -ne "$($area.shards[$i])  worker$i.json"){throw 'Changed area shard'}
+                                }
+                                foreach($mode in 'sqrt','equal'){
+                                    if($area.rows[$mode].Count -ne 6){throw 'Incomplete area report'}
+                                    foreach($arm in 'pixel','joint','union','rescue','union_agree','union_trim'){
+                                        Test-ChangeComparison $area.rows[$mode][$arm] $votes.rows.fresh[$arm] $run.ref $d.joint.tiles $limits
+                                    }
+                                }
+                                $d.calibration.component.audit=$area
+                                $bandFile=Join-Path $PSScriptRoot '../docs/CHANGE_BAND_AUDIT.json'
+                                if(Test-Path -LiteralPath $bandFile){
+                                    $bandHash='e405241e15929f6ca26fe6a002ce938f4cb4fd1aa2cbd8a719d09f8a0d4b05fc'
+                                    $bandPlan='2d292f32a9bc1f4ce4e13080785f594c7a7f326137e2f30fc2b0ae95ca6a9677'
+                                    $bands=[IO.File]::ReadAllText($bandFile)|ConvertFrom-Json -AsHashtable
+                                    $evidence=@((& $Connect -Command 'cd work/runs/maps-v1/cd-band && sha256sum plan.json scores.json') -split '\r?\n'|Where-Object {$_})
+                                    if((Get-FileHash -LiteralPath $bandFile).Hash -ne $bandHash -or $evidence.Count -ne 2 -or
+                                       $evidence[0] -ne "$bandPlan  plan.json" -or $evidence[1] -ne "$bandHash  scores.json" -or
+                                       $bands.component -ne $areaHash -or $bands.plan -ne $bandPlan -or $bands.val -ne $area.val -or
+                                       $bands.n -ne 22248 -or $bands.rows.Count -ne 3){throw 'Unverified area band report'}
+                                    foreach($arm in 'raw_band','vote_band','tiny_raw'){
+                                        $b=$bands.rows[$arm]
+                                        Test-ChangeComparison $b $area.rows.equal.union_agree.change $run.ref $d.joint.tiles $limits
+                                        if(($b.sources|Measure-Object -Sum).Sum -ne 22248 -or $b.vs_qwen.fp_delta.any_empty -ne 0 -or
+                                           $b.vs_qwen.fp_delta.medium_empty -gt 0 -or $b.vs_qwen.fp_delta.large_empty -gt 0){
+                                            throw 'Unexpected area band dispatch'
+                                        }
+                                    }
+                                    $d.calibration.component.bands=$bands
+                                }
+                            }
                         }
                     }
                 }

@@ -140,6 +140,23 @@
 <p id="mpCalEffect" class="small"></p>
 <p class="small">按相同 22,248 对计分。全漏以小变化 3,964 对中预测与真值完全错开的对数计，极小变化 803 对包含在内。原限制要求少于 875 对全漏且六项误报均不超过历史上限。下方五组原始调度对照沿用原筛选器。</p>
 </details>
+<details id="mpComponentStudy" open hidden><summary>小候选权重与小变化漏检</summary>
+<p id="mpComponentResult"></p>
+<div class="flex"><label>方案 <select id="mpComponentPick"></select></label></div>
+<p id="mpComponentRule" class="small"></p>
+<div class="scroll" id="mpComponentRows"></div>
+<p id="mpComponentHits" class="small"></p>
+<div class="scroll" id="mpComponentFP"></div>
+<p id="mpComponentCI" class="small"></p>
+<div id="mpBandStudy" hidden>
+<h4>限制替换前后的预测面积差异</h4>
+<p id="mpBandResult"></p>
+<p class="small">同档要求两张掩膜均非空、均不超过图幅 1%，且在 0.1% 和 1% 两条分界线的同一侧。恰好等于分界线时归入较高一档。最后一行在千问有小响应且原专家预测大于零、小于 0.1% 时优先使用原专家。其余沿用同档换并集。均按整图切换。</p>
+<div class="scroll" id="mpBandRows"></div>
+<div class="scroll" id="mpBandFP"></div>
+<p id="mpBandEffect" class="small"></p>
+</div>
+</details>
 <p class="small">固定 22,248 对，按整图选择掩膜。小响应指预测面积大于零且不超过图幅 1%。原专家与筛选专家分别指 CPU 原始结果和区域、像素联合筛选结果。选择时只使用预测面积。点击方案查看规则。</p>
 <label>方案 <select id="mpPolicy"></select></label>
 <p id="mpDispatchRule" class="small"></p>
@@ -425,7 +442,36 @@ if(d.scaleChange){
        const w=c.component;
        step('变化专家 · 按候选面积调整训练权重',w.n,w.total,'三路验证 '+w.parts.map(num).join(' / '));
        $('CalNext').hidden=false;
-       $('CalNext').textContent='后续试验固定正负样本总权重。面积不超过 256 像素的候选占训练正像素权重的比例由 1.33% 提至 9.45% 或 39.68%。完整验证进度 '+num(w.n)+' / '+num(w.total)+' 对。';
+       $('CalNext').textContent='面积权重实验固定正负样本各自的总权重。面积不超过 256 像素的候选占训练正像素权重的比例由 1.33% 提至 9.45% 或 39.68%。完整验证进度 '+num(w.n)+' / '+num(w.total)+' 对。';
+       if(w.audit){
+        const {sqrt,equal}=w.audit.rows, control=equal.union_agree.change, select=$('ComponentPick');
+        const compare=(id,rows)=>grid(id,['方案','变化 IoU','小变化 IoU','小变化全漏','极小全漏','小变化 IoU ≥50% / 对','原限制','六项不超查询解码'],rows.map(([label,x,ok])=>[label,pct(x.cd),pct(x.small),num(x.small_miss),num(x.tiny_miss),num(x.areas.small.half),x.passed?'通过':'未通过',x===base?'参照':ok?'是':'否']));
+        $('ComponentStudy').hidden=false;
+        $('ComponentResult').textContent='固定同一组 13,200 对训练样本。用候选面积的倒数加权，千问和专家均预测小变化时换用筛选并集。相对查询解码 4B，小变化 IoU 从 '+pct(base.small)+' 提至 '+pct(control.small)+'，达到 50% IoU 的从 '+num(base.areas.small.half)+' 对增至 '+num(control.areas.small.half)+' 对，六项误报均未增加。同时，全漏从 '+num(base.small_miss)+' 对增至 '+num(control.small_miss)+' 对，保留默认输出。';
+        for(const k of ['pixel','joint','union','rescue','union_agree','union_trim'])select.add(new Option(modes[k][0],k));
+        select.onchange=()=>{
+         const k=select.value, x=equal[k], h=x.vs_qwen.transition, t=x.vs_control;
+         const rows=[['查询解码 4B',base],['不加面积权重',fresh[k],fresh[k].fp_no_increase],['除以面积平方根',sqrt[k].change,sqrt[k].vs_qwen.fp_no_increase],['除以面积',x.change,x.vs_qwen.fp_no_increase]];
+         $('ComponentRule').textContent=modes[k][1]+(direct.includes(k)?'三组只运行专家。':'小响应指预测非空且占比不超过 1%。未命中调度规则时保留千问。');
+         compare('ComponentRows',rows);
+         fpTable('ComponentFP',rows);
+         $('ComponentHits').textContent='除以面积后，相对查询解码，找回 '+num(h.gain[0])+' 对小变化，其中 '+num(h.gain[1])+' 对达到 10% IoU。另有 '+num(h.loss[0])+' 对变为全漏，其中 '+num(h.loss[1])+' 对原本达到 10% IoU。';
+         $('ComponentCI').textContent='除以面积相对同方案未加权组，整体 IoU '+ci(t.all)+'，小变化 IoU '+ci(t.small)+'。相对查询解码，小变化 IoU '+ci(x.vs_qwen.small)+'。单位为百分点，方括号内是按影像对估算的 95% 区间。';
+        };
+        select.value='union_agree';
+        select.onchange();
+        if(w.bands){
+         const {raw_band:raw,vote_band:vote,tiny_raw:tiny}=w.bands.rows;
+         const x=vote.change,t=vote.vs_qwen;
+         const rows=[['查询解码 4B',base],['小响应换并集',control,equal.union_agree.vs_qwen.fp_no_increase],
+          ...[['同档换原专家',raw],['同档换并集',vote],['极小响应优先用原专家',tiny]].map(([label,v])=>[label,v.change,v.vs_qwen.fp_no_increase])];
+         $('BandStudy').hidden=false;
+         $('BandResult').textContent='限制在同一面积档后，换并集的全漏从 '+num(control.small_miss)+' 对降至 '+num(x.small_miss)+' 对，仍比查询解码多 '+num(x.small_miss-base.small_miss)+' 对。同档换原专家可降至 '+num(raw.change.small_miss)+' 对，但空图误报像素增加 '+num(raw.vs_qwen.fp_delta.empty_fp)+' 个。';
+         compare('BandRows',rows);
+         fpTable('BandFP',rows);
+         $('BandEffect').textContent='同档换并集在 '+num(vote.sources[2])+' 对中采用专家结果。相对查询解码，找回 '+num(t.transition.gain[0])+' 对小变化，另有 '+num(t.transition.loss[0])+' 对变为全漏。小变化 IoU 差值为 '+ci(t.small)+' 个百分点，相对不限档换并集为 '+ci(vote.vs_control.small)+' 个百分点。探索性复算使用同一验证集，未重新训练。';
+        }
+       }
       }
      }
     }
