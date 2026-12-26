@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-latent','latent-projection' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-latent'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-latent'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -804,6 +804,7 @@ fi
         $sc=ConvertFrom-MapPanelPayload $lines[5]
         $a=ConvertFrom-MapPanelPayload $lines[6]
         $pairs=($Arms.Count+2)*($Arms.Count+1)/2
+        if($Study -eq 'land-latent'){$pairs=7}
         if($st.stage -ne 'complete' -or $st.n -ne 1000 -or $st.scores -ne $a.scores -or $sc.plan -ne $Plan -or
            $lines[2] -ne "$($a.scores)  scores.json" -or $lines[3] -ne "$($sc.index)  predictions.json" -or
            $lines[4] -ne "$($a.weights)  epoch.pt" -or $a.weights -ne $sc.weights -or $a.val -ne $st.val -or
@@ -814,6 +815,14 @@ fi
         }
         $digest=$Matches[1]
         if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
+           ($Key -eq 'points' -and ($digest -ne '976cf50986ee13f0596bbba7eb42923e09b6e0e68a1dab711a5d91e67f481d89' -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_POINTS_AUDIT.json')).Hash -ne $digest)) -or
+           ($Key -eq 'latentDecoded' -and (!$d.support.audit -or !$a.rows.both -or $a.plan -ne $Plan -or
+              $digest -ne $latentDigest -or $digest -ne '3acf887c6ba2749f0d01432b7d54f97f34404c50b61b9e84ffa260f0b22a62c9' -or
+              (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_LATENT_AUDIT.json')).Hash -ne $digest -or
+              $a.cache.index -ne $binding.index -or $a.cache.n -ne 9100 -or
+              $a.cache.plan -ne $targetPlan -or $a.edits.Count -ne 3 -or
+              $lines[7] -ne "$($a.gallery)  private-gallery.json")) -or
            ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge -or $digest -ne $supportAudit)) -or
            ($Key -eq 'registration' -and $a.offsets -ne $offsetAudit) -or
            ($Key -in 'points','registration' -and (!$d.samFeatures.audit -or !$a.rows.dual -or $a.plan -ne $Plan -or
@@ -1149,7 +1158,65 @@ if($latentLines.Count){
     if($latentLines.Count -eq 8){
         if($d.latent.stage -ne 'complete' -or $d.latent.n -ne 1000 -or
            $latentLines[7] -cnotmatch '^([0-9a-f]{64})  audit\.json$'){throw 'Incomplete latent map audit'}
+        $latentDigest=$Matches[1]
+        Add-MapDecoderStudy 'land-latent' 'latentDecoded' $latentPlan $supportAudit @('semantic','palette','generated','rotated') 4552
+        if(!$d.latentDecoded.audit){throw 'Unverified latent maps'}
         $d.latent.verified=$true
+        $pLines=@((& $Connect -Command @'
+cd work/runs/maps-v1/latent-projection 2>/dev/null || exit 0
+test -s plan.json || exit 0
+sha256sum plan.json
+if test -s verified.sha256;then
+    sha256sum --check --status verified.sha256 || exit 1
+    sha256sum index.json scores.json private-gallery.json private-raw.json audit.json
+    base64 -w0 audit.json
+    printf '\n'
+fi
+'@) -split '\r?\n' |Where-Object {$_})
+        $pPlan='89251b3025ad41d795459bc0217e0bf341d5ff355819e8e1f873c50d8a7d1d07'
+        if($pLines.Count){
+            if($pLines.Count -notin 1,7 -or $pLines[0] -ne "$pPlan  plan.json"){throw 'Invalid projection plan'}
+            $d.latent.projection='pending'
+        }
+        if($pLines.Count -eq 7){
+            $review=ConvertFrom-MapPanelPayload $pLines[6]
+            $parent=$d.latentDecoded.audit
+            if($pLines[1] -ne "$($review.index)  index.json" -or $pLines[2] -ne "$($review.scores)  scores.json" -or
+               $pLines[3] -ne "$($review.gallery)  private-gallery.json" -or $pLines[4] -ne "$($review.raw)  private-raw.json" -or
+               $pLines[5] -cne '65c6bb29b2be250df3ceec9a4c8c25405cafb58ce478dc7474f6bd5af8a5448e  audit.json' -or
+               $pLines[5] -ne "$((Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LATENT_PROJECTION_AUDIT.json')).Hash)  audit.json" -or
+               $review.plan -ne $pPlan -or
+               $review.val -ne $parent.val -or $review.train -ne $d.train -or $review.reference -ne $latentDigest -or
+               $review.parent_scores -ne $parent.scores -or $review.weights -ne $parent.weights -or
+               $review.rows.Count -ne 7 -or $review.effects.Count -ne 10 -or $review.n -ne 1000 -or
+               $review.unique -ne 500 -or $review.groups -ne 79){throw 'Incomplete map projection comparison'}
+            $projectedArms=@('supported','projected','strict','rotated_strict')
+            foreach($arm in $projectedArms){
+                if($review.rows[$arm].counts.Count -ne 10){throw 'Missing projected classes'}
+            }
+            Import-VerifiedMapGallery 'latent-projection' $review.gallery $review.scores $projectedArms
+            $f=Join-Path $Dir 'private-latent-raw.json'
+            if(!(Test-Path -LiteralPath $f) -or (Get-FileHash -LiteralPath $f).Hash -ne $review.raw){
+                $tmp="$f.$PID.tmp"
+                try {
+                    & $Connect -Download 'work/runs/maps-v1/latent-projection/private-raw.json' -Destination $tmp
+                    if((Get-FileHash -LiteralPath $tmp).Hash -ne $review.raw){throw 'Changed raw maps'}
+                    [IO.File]::Move($tmp,$f,$true)
+                } finally {
+                    if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+                }
+            }
+            $previews=[IO.File]::ReadAllText($f)|ConvertFrom-Json -AsHashtable
+            if($previews.source -ne $parent.gallery -or $previews['items'].Count -ne 10){throw 'Wrong map examples'}
+            foreach($record in $previews['items']){
+                foreach($arm in 'palette','generated','rotated'){
+                    if($record[$arm] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid generated image'}
+                }
+            }
+            $d.latent.projection='verified'
+            $d.latentDecoded.raw=$previews['items']
+            $d.latentDecoded.projection=$review
+        }
     }
 }
 $transfer=(& $Connect -Command @'

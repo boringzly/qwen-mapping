@@ -20,6 +20,8 @@
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
 <button id="mpSeeSupport" type="button" hidden>看联合监督前后</button>
 <button id="mpSeeOffsets" type="button" hidden>核对训练图的标注位置</button>
+<button id="mpSeePoints" type="button" hidden>看像素细化结果</button>
+<button id="mpSeeLatent" type="button" hidden>看影像生成地图</button>
 <button id="mpSeeEdge" type="button" hidden>看高分辨率边界对照</button>
 <button id="mpSeeMasks" type="button">看投票掩膜与分歧区</button></div>
 <p id="mpConclusion"></p>
@@ -75,6 +77,15 @@
 </details>
 <p id="mpPointProgress" class="small" hidden></p>
 <div class="scroll" id="mpPointScores"></div>
+<details id="mpPointReview" hidden>
+<summary>像素细化对各地类、道路和边界的影响</summary>
+<p id="mpPointFinding"></p>
+<div class="flex"><label>细化方案 <select id="mpPointPick"></select></label>
+<label>同图对比 <select id="mpPointClass"></select></label>
+<button id="mpPointMasks" type="button">查看原图、真值与掩膜</button></div>
+<p id="mpPointCI" class="small"></p>
+<div class="scroll" id="mpPointClasses"></div>
+</details>
 <details id="mpOffsets" hidden>
 <summary>训练数据核对 · 地类边界是否与卫星图相符</summary>
 <p id="mpOffsetFinding"></p>
@@ -262,7 +273,20 @@
 <details id="mpLatentStudy" hidden open><summary>千问视觉与 FLUX.2 编解码器 · 从影像生成分类地图</summary>
 <p id="mpLatentProgress"></p>
 <p class="small">用训练集人工标注学习每个位置的颜色与地块轮廓。推理只读 RGB 影像。固定验证 500 张影像、1,000 条指令，和上方 178 张生成试验分开统计。</p>
-<div id="mpLatentArms" class="scroll"></div>
+<details><summary>五组方案与比较目的</summary><div id="mpLatentArms" class="scroll"></div></details>
+<div id="mpLatentReview" hidden>
+<p id="mpLatentFinding"></p>
+<div class="scroll" id="mpLatentScores"></div>
+<p class="small">地图解码只使用冻结的 FLUX.2 VAE。仅混合色表时未预测出道路，精确率无定义。下表按 500 幅整图的全部有效像素统计相对分类分支的改对、改错，不按指令重复计数。颜色距离超过 48 的像素也按最近色参与评价。</p>
+<div class="scroll" id="mpLatentEdits"></div>
+<p class="small" id="mpProjectionNote"></p>
+<div class="scroll" id="mpProjectionScores"></div>
+<div class="flex"><label>比较方案 <select id="mpLatentMode"></select></label>
+<label>指令 <select id="mpLatentExample"></select></label></div>
+<p class="small" id="mpLatentCI"></p>
+<div class="mp-grid" id="mpLatentGallery"></div>
+<p class="small">白色为命中，橙色为误报，蓝色为漏检。点击任一图放大。十条样例沿用此前固定的地类和影像。</p>
+</div>
 </details>
 <div id="mpAlignmentRows" class="scroll"></div>
 <details id="mpAreaAudit" hidden>
@@ -609,11 +633,21 @@ const emptyPixels=v=>Object.values(v.counts).reduce((s,c)=>s+c.empty_fp,0);
 const supportNames={resume:'原损失续训',absent:'抑制缺席类别',sparse:'逐图逐类 Dice',both:'两项联合'};
 const denseNames={detector:'SAM 检测分支特征',interactive:'SAM 交互分支特征',dual:'SAM 双分支特征'};
 const pointNames={context_only:'仅用类别分数和邻域',native_rgb:'增加原图像素',uncertain_rgb:'原图加低置信度像素采样'};
+function jumpTo(id,button){
+ const panel=$(id),jump=$(button);
+ jump.hidden=false;
+ jump.onclick=()=>{panel.open=true;panel.scrollIntoView({block:'start'})};
+ const follow=()=>{if(location.hash==='#'+panel.id)jump.click()};
+ addEventListener('hashchange',follow);follow();
+}
+const signedPP=x=>(x>=0?'+':'')+x.toFixed(3);
+const rangePP=x=>signedPP(x[0])+' ['+signedPP(x[1])+', '+signedPP(x[2])+']';
+const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edge)+'。差值按百分点计，方括号为按 79 个空间组配对估算的 95% 区间。';
 const registrationNames={same_area:'原位标注 · 同一有效区',to_rgb:'按影像边缘对齐',to_center:'仅校正相对偏差'};
 function decoderScores(id,a,names){
  grid(id,['融合地图','七类 mIoU','边界 F1','十类 mIoU','道路 IoU','道路召回','道路精确率','裸地错分为草地','空标误报像素','其中草地'],Object.entries(names).map(([k,label])=>{
   const v=a.rows[k],r=v.counts['道路'],bare=v.matrix[a.labels.indexOf('裸地')];
-  return [label,...v.seven.map(pct),pct(v.ten[0]),pct(v.classes['道路'][0]),pct(r.tp/(r.tp+r.fn)),pct(r.tp/(r.tp+r.fp)),pct(bare[a.labels.indexOf('草地')]/bare.reduce((s,x)=>s+x,0)),num(emptyPixels(v)),num(v.counts['草地'].empty_fp)];
+  return [label,...v.seven.map(pct),pct(v.ten[0]),pct(v.classes['道路'][0]),pct(r.tp/(r.tp+r.fn)),r.tp+r.fp?pct(r.tp/(r.tp+r.fp)):'—',pct(bare[a.labels.indexOf('草地')]/bare.reduce((s,x)=>s+x,0)),num(emptyPixels(v)),num(v.counts['草地'].empty_fp)];
  }));
 }
 if(d.pyramid){
@@ -673,7 +707,24 @@ if(d.points){
  step('SAM 双分支 · 原图逐像素细化',p.n,p.total,stage);
  $('PointProgress').hidden=false;
  $('PointProgress').textContent='固定双分支地图专家，训练三个小型分类头。比较只用类别分数与邻域、增加原始 RGB 细节、再增加低置信度像素采样。'+stage+' '+num(p.n)+' / '+num(p.total)+'。';
- if(p.audit)decoderScores('PointScores',p.audit,{dual:'SAM 双分支对照',...pointNames});
+ if(p.audit){
+  const a=p.audit,b=a.rows.dual,t=a.rows.native_rgb;
+  decoderScores('PointScores',a,{dual:'SAM 双分支对照',...pointNames});
+  $('PointReview').hidden=false;jumpTo('PointReview','SeePoints');
+  $('PointFinding').textContent='原图 RGB 组七类 mIoU 从 '+pct(b.seven[0])+' 到 '+pct(t.seven[0])+'，增幅区间跨零。边界 F1 从 '+pct(b.seven[1])+' 降到 '+pct(t.seven[1])+'。空标误报少 '+num(emptyPixels(b)-emptyPixels(t))+' 像素，但道路漏掉的像素增多。保留双分支原图作为参照。';
+  const pick=$('PointPick'),cls=$('PointClass');
+  for(const [k,label] of Object.entries(pointNames))pick.add(new Option(label,k));
+  for(const c of a.seven)cls.add(new Option(c,a.labels.indexOf(c)-1));
+  cls.value=String(a.labels.indexOf('道路')-1);
+  pick.onchange=()=>{
+   const w=a.rows[pick.value],effect=a.effects[pick.value+' − dual'];
+   $('PointCI').textContent='相对双分支原输出，'+comparePP(effect);
+   grid('PointClasses',['地类','原 IoU','细化 IoU','原边界 F1','细化边界 F1','原空标误报像素','细化空标误报像素'],a.seven.map(c=>[
+    c,pct(b.classes[c][0]),pct(w.classes[c][0]),pct(b.classes[c][1]),pct(w.classes[c][1]),num(b.counts[c].empty_fp),num(w.counts[c].empty_fp)
+   ]));
+  };
+  pick.value='native_rgb';pick.onchange();
+ }
 }
 if(d.offsets){
  const a=d.offsets,s=a.audit,pick=$('OffsetPick'),alpha=$('OffsetAlpha'),toggle=$('OffsetToggle');
@@ -1023,7 +1074,7 @@ if(d.latent){
  const unit={encode:'张',checked:'张',train:'步',validation:'张',complete:'条'}[v.stage];
  $('LatentStudy').hidden=false;
  step('监督生成分类地图',v.n,v.total,stage);
- $('LatentProgress').textContent=stage+' · '+num(v.n)+' / '+num(v.total)+' '+unit+'。'+(v.verified?'服务器复算完成，等待归档。':'进度仅代表当前阶段，待完整复算后报告精度。');
+ $('LatentProgress').textContent=stage+' · '+num(v.n)+' / '+num(v.total)+' '+unit+'。'+(v.verified?'完整验证与复算均已通过。':'进度仅代表当前阶段，待完整复算后报告精度。');
  grid('LatentArms',['对照','输出方式','检验的问题'],[
   ['既有分割专家','相同起点和训练步数的分类结果','原来的分割水平'],
   ['联合训练的分类结果','直接取最高分地类','地图监督能否改善分割'],
@@ -1033,6 +1084,51 @@ if(d.latent){
  ]);
 }
 const cases=JSON.parse($('Cases').textContent);
+if(d.latentDecoded?.audit){
+ const data=d.latentDecoded,a=data.audit,p=data.projection;
+ const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
+ const more={supported:'拒绝邻域外类别',projected:'邻域内最近色',strict:'邻域和色距双重检查',rotated_strict:'旋转后双重检查'};
+ const labels=p?{...names,...more}:names,sel=$('LatentMode'),example=$('LatentExample');
+ $('LatentReview').hidden=false;jumpTo('LatentStudy','SeeLatent');
+ const b=a.rows.both,c=a.rows.semantic,g=a.rows.generated;
+ $('LatentFinding').textContent='七类 mIoU 依次为既有分割专家 '+pct(b.seven[0])+'、联合训练的分类分支 '+pct(c.seven[0])+'、局部修正生成图 '+pct(g.seven[0])+'。生成图相对只旋转修正量，'+comparePP(a.effects['generated − rotated']);
+ decoderScores('LatentScores',a,{both:'原联合监督',...names});
+ grid('LatentEdits',['生成方案','接近色表的比例','改变像素','改对','改错','净增错分像素'],['palette','generated','rotated'].map(k=>{
+  const e=a.edits[k];return [names[k],pct(e.near/e.valid),num(e.changed),num(e.corrected),num(e.damaged),num(e.damaged-e.corrected)];
+ }));
+ if(p){
+  decoderScores('ProjectionScores',p,{generated:names.generated,...more});
+  $('ProjectionNote').textContent='邻域检查只保留分类分支在周围 9 × 9 内预测过的地类。双重检查还要求到色表的距离不超过 48。组合后七类 mIoU 为 '+pct(p.rows.strict.seven[0])+'，边界 F1 为 '+pct(p.rows.strict.seven[1])+'。和单用分类分支的差值区间均跨零，暂不替换默认模型。';
+ }else if(d.latent.projection==='pending')$('ProjectionNote').textContent='已排好邻域与色距对照，等待逐图重放及核验。';
+ for(const [k,label] of Object.entries(labels))sel.add(new Option(label,k));
+ d.fusionGallery.forEach((v,i)=>example.add(new Option(v.prompt,i)));
+ function showLatent(){
+  const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i],aligned=k==='semantic'?'both':'semantic';
+  const compare=v.arms[aligned],effect=(more[k]?p:a).effects[k+' − '+aligned];
+  const reference=aligned==='both'?'原联合监督':'分类分支';
+  const panels=[['遥感原图',row.image],['人工地图标签',row.label],[reference+'地图',compare.map],[labels[k],out.map],
+    ['指令真值',row.truth],[reference+'掩膜',compare.mask],['本组掩膜',out.mask],['本组误差',out.errors]];
+  const raw=data.raw?.[i]?.[k];
+  if(raw)panels.push(['按色表转换前的原图',raw]);
+  $('LatentCI').textContent=effect?'相对'+reference+'，'+comparePP(effect):'此组为旋转对照。主要配对结果见上表。';
+  if(k==='generated')$('LatentCI').textContent+=' 道路召回率由 '+pct(c.counts['道路'].tp/(c.counts['道路'].tp+c.counts['道路'].fn))+' 降至 '+pct(g.counts['道路'].tp/(g.counts['道路'].tp+g.counts['道路'].fn))+'。';
+  const box=$('LatentGallery');box.replaceChildren();
+  for(const [title,src] of panels){
+   const card=document.createElement('article'),img=new Image();
+   img.src=src;img.alt=title;img.tabIndex=0;img.style.cursor='zoom-in';
+   img.onclick=()=>{
+    $('DraftTitle').textContent=v.prompt+' · '+title;
+    $('DraftLarge').src=src;$('DraftLarge').alt=title;
+    $('DraftLarge').style.imageRendering=src===row.image||src===raw?'auto':'pixelated';
+    $('DraftZoom').showModal();
+   };
+   img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+   card.append(title,img);box.append(card);
+  }
+ }
+ $('DraftClose').onclick=()=>$('DraftZoom').close();
+ sel.value='generated';sel.onchange=example.onchange=showLatent;showLatent();
+}
 if(d.fluxDraft?.gallery){
  const q=$('DraftPicker'),g=$('DraftGallery');
  const popup=$('DraftZoom'),large=$('DraftLarge');
@@ -1118,6 +1214,12 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
    showDecoder($('DensePick').value);
   };
  }
+  if(d.points?.audit){
+   $('PointMasks').onclick=()=>{
+    $('AlignedImage').value=$('PointClass').value;
+    showDecoder($('PointPick').value);
+   };
+  }
  if(d.pyramid?.audit&&$('Decoder').querySelector('option[value="edge"]')){
   $('SeeEdge').hidden=false;
   $('SeeEdge').onclick=()=>showDecoder('edge');
