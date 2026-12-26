@@ -392,16 +392,19 @@ if test -s status.json; then
             if test -s progress$i.json; then base64 -w0 progress$i.json; else printf '%s' waiting; fi
             printf '\n'
         done
+        sha256sum precision.json
         if test -s scores.json; then
             sha256sum worker{0,1,2}.json
             base64 -w0 scores.json
+            printf '\n'
+            base64 -w0 precision-report.json
             printf '\n'
         fi
     fi
 fi
 '@
     $lsScreen=@((& $Connect -Command $cmdScreen) -split '\r?\n' | Where-Object {$_})
-    if($lsScreen.Count -notin 2,4,8,12 -or $lsScreen[0] -ne "$scaleHash  scale-change-full.json" -or
+    if($lsScreen.Count -notin 2,4,9,14 -or $lsScreen[0] -ne "$scaleHash  scale-change-full.json" -or
        $lsScreen[1] -ne "$teacherHash  specialist-audit.json" -or
        (Get-FileHash -LiteralPath $scaleChanges).Hash -ne $scaleHash -or
        (Get-FileHash -LiteralPath $specialists).Hash -ne $teacherHash){throw 'Changed scale or specialist reference'}
@@ -469,29 +472,37 @@ fi
         if($lsScreen[2] -ne "$screenPlan  plan.json" -or $s.plan -ne $screenPlan -or $s.total -ne 13200 -or
            $s.n -lt 0 -or $s.n -gt 13200){throw 'Different change filter'}
         $d.screen=@{stage='train';n=$s.n;total=$s.total}
-        if($lsScreen.Count -ge 8){
-            if($lsScreen[4] -cnotmatch '^([a-f0-9]{64})  inference\.json$'){throw 'Missing filter models'}
-            $inference=$Matches[1]
-            $n=0
+        if($lsScreen.Count -ge 9){
+            $inference='4e6695441b27f41a314f4540152416b7d00d8ab0aeb6e4c5b7b90f28cde860ba'
+            $precision='3a5421206b2aa0a57ffa952502694bf0a5968a6167872deb7888bbf697d10276'
+            if($lsScreen[4] -ne "$inference  inference.json" -or $lsScreen[8] -ne "$precision  precision.json"){
+                throw 'Changed filter weights or rounding correction'
+            }
+            $parts=@(0,0,0)
             foreach($i in 5..7){
                 if($lsScreen[$i] -eq 'waiting'){continue}
                 $part=ConvertFrom-MapPanelPayload $lsScreen[$i]
                 if($part.inference -ne $inference -or $part.n -lt 0 -or $part.n -gt 7416){throw 'Different shard'}
-                $n+=$part.n
+                $parts[$i-5]=$part.n
             }
-            $d.screen=@{stage='validation';n=$n;total=22248}
+            $d.screen=@{stage='validation';n=($parts | Measure-Object -Sum).Sum;total=22248;parts=$parts}
         }
-        if($lsScreen.Count -eq 12){
-            $v=ConvertFrom-MapPanelPayload $lsScreen[11]
+        if($lsScreen.Count -eq 14){
+            $v=ConvertFrom-MapPanelPayload $lsScreen[12]
+            $fix=ConvertFrom-MapPanelPayload $lsScreen[13]
+            if($fix.precision -ne $precision -or $fix.inference -ne $inference -or $fix.prior+$fix.new -ne 22248 -or
+               $fix.ties -lt 0 -or $fix.shards.Count -ne 3){throw 'Unverified rounding correction'}
             if($v.plan -ne $screenPlan -or $v.inference -ne $inference -or $v.val -ne $a.val -or $v.train -ne $d.train -or
                $v.source -ne $teacherHash -or $v.n -ne 22248 -or $v.rows.Count -ne 6 -or $v.contrasts.Count -ne 11 -or
                $v.rows.tiles.small_miss -ne 875 -or $v.rows.adapt_query.cd -ne $a.rows.adapt_query.recovery.cd){
                 throw 'Unmatched temporal filter scores'
             }
             foreach($i in 0..2){
-                if($lsScreen[8+$i] -ne "$($v.shards[$i])  worker$i.json"){throw 'Different filter scores'}
+                if($lsScreen[9+$i] -ne "$($v.shards[$i])  worker$i.json" -or $v.shards[$i] -ne $fix.shards[$i]){
+                    throw 'Different filter scores'
+                }
             }
-            $d.screen=@{stage='complete';n=22248;total=22248;audit=$v}
+            $d.screen=@{stage='complete';n=22248;total=22248;audit=$v;precision=$fix}
         }
     }
 }
@@ -717,6 +728,82 @@ if($draft){
             }
             $d.fluxDraft.gallery=$views
         }
+    }
+}
+$alignPath=Join-Path $PSScriptRoot '../docs/FLUX_ALIGNMENT_AUDIT.json'
+$alignPlan='ff44854c1ae93519e21b85cbee1239caa843028f169c9bf5198503d195bb6faf'
+$readAlign=@'
+cd work/runs/maps-v1/flux-alignment 2>/dev/null || exit 0
+if test -s plan.json; then
+    sha256sum plan.json
+    if test -s status.json; then
+        sha256sum ../flux-draft/audit.json
+        base64 -w0 status.json
+        printf '\n'
+        if test -s verified.json; then
+            sha256sum audit.json index.json private-gallery.json
+            base64 -w0 verified.json
+            printf '\n'
+        fi
+    fi
+fi
+'@
+$lines=@((& $Connect -Command $readAlign) -split '\r?\n'|Where-Object {$_})
+if($lines.Count){
+    if($lines[0] -ne "$alignPlan  plan.json" -or $lines.Count -notin 1,3,7){
+        throw 'Unexpected generated map correction plan'
+    }
+    $d.alignment=@{stage='waiting';n=0;total=178}
+    if($lines.Count -ge 3){
+        $st=ConvertFrom-MapPanelPayload $lines[2]
+        if($st.config.plan -ne $alignPlan -or $st.n -lt 1 -or $st.n -gt 178 -or $st.total -ne 178 -or
+           $lines[1] -ne "$($st.config.source)  ../flux-draft/audit.json"){
+            throw 'Unmatched alignment inputs'
+        }
+        $d.alignment.n=$st.n
+        $d.alignment.stage=if($st.n -eq 178){'review'}else{'running'}
+    }
+    if($lines.Count -eq 7 -and $d.fluxDraft.audit -and (Test-Path -LiteralPath $alignPath)){
+        $verified=ConvertFrom-MapPanelPayload $lines[6]
+        $v=[IO.File]::ReadAllText($alignPath)|ConvertFrom-Json -AsHashtable
+        if($v.config.source -ne $st.config.source -or $v.config.plan -ne $alignPlan -or
+           $v.config.source -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/FLUX_DRAFT_AUDIT.json')).Hash -or
+           $verified.config.source -ne $v.config.source -or $verified.config.plan -ne $alignPlan -or
+           $verified.audit -ne (Get-FileHash -LiteralPath $alignPath).Hash -or $verified.gallery -ne $v.gallery -or
+           $verified.index -ne $v.index -or $lines[3] -ne "$($verified.audit)  audit.json" -or
+           $lines[4] -ne "$($v.index)  index.json" -or $lines[5] -ne "$($v.gallery)  private-gallery.json" -or
+           $v.val -ne $d.fluxDraft.audit.val -or $v.n -ne 200 -or $v.unique -ne 178 -or $st.n -ne 178 -or
+           $v.stats.overlap+$v.stats.outside -ne 46661632 -or $v.effects.Count -ne 10 -or $v.rows.Count -ne 10){
+            throw 'Invalid map alignment audit'
+        }
+        foreach($k in 'edge','raw','guarded','local'){
+            if($v.rows[$k].seven[0] -ne $d.fluxDraft.audit.rows[$k].seven[0] -or
+               $v.rows[$k].seven[1] -ne $d.fluxDraft.audit.rows[$k].seven[1]){
+                throw 'Changed map alignment baseline'
+            }
+        }
+        $cache=Join-Path $Dir 'private-flux-alignment.json'
+        if(!(Test-Path -LiteralPath $cache) -or (Get-FileHash -LiteralPath $cache).Hash -ne $v.gallery){
+            $tmp="$cache.$PID.tmp"
+            try {
+                & $Connect -Download 'work/runs/maps-v1/flux-alignment/private-gallery.json' -Destination $tmp
+                if((Get-FileHash -LiteralPath $tmp).Hash -ne $v.gallery){throw 'Unverified map registration gallery'}
+                [IO.File]::Move($tmp,$cache,$true)
+            } finally {
+                if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+            }
+        }
+        $views=[IO.File]::ReadAllText($cache)|ConvertFrom-Json -AsHashtable
+        if($views.Count -ne 10){throw 'Missing alignment views'}
+        foreach($i in 0..9){
+            $item=$views[$i]
+            if($item.prompt -ne $d.fluxDraft.gallery[$i].prompt -or $item.shift.Count -ne 2 -or
+               [Math]::Abs($item.shift[0]) -gt 16 -or [Math]::Abs($item.shift[1]) -gt 16){throw 'Different example'}
+            foreach($field in 'registered','semantic','corrected'){
+                if($item[$field] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Missing corrected map'}
+            }
+        }
+        $d.alignment=@{stage='complete';n=178;total=178;audit=$v;gallery=$views}
     }
 }
 $transfer=(& $Connect -Command @'

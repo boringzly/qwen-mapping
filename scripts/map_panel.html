@@ -152,10 +152,17 @@
 <div class="scroll" id="mpScores"></div>
 <p id="mpDraftNote" class="small"></p>
 <div class="scroll" id="mpDraftScores"></div>
+<p id="mpAlignmentNote" class="small"></p>
+<div id="mpAlignmentRows" class="scroll"></div>
+<details id="mpAlignmentPairs" hidden><summary>查看配准和色码校核的成对差值</summary>
+<p id="mpAlignmentDiff" class="small"></p>
+<div id="mpAlignmentEffects" class="scroll"></div>
+</details>
 <details id="mpDraftViews" hidden>
 <summary>查看同图生成地图与专家初稿</summary>
 <p class="small">下图使用同一组预先选择的十张影像。生成原图保留所有偏色，按色表转换后再比较局部约束。</p>
 <label>地类指令 <select id="mpDraftPicker"></select></label>
+<p id="mpShiftRecord" class="small"></p>
 <div id="mpDraftGallery" class="mp-grid"></div>
 </details>
 <div id="mpMapErrors" hidden>
@@ -265,6 +272,8 @@ if(d.scaleChange){
   const s=d.screen;
   step('变化专家 · 误报抑制',s.n,s.total,{train:'已提取训练影像对',validation:'已验证独立影像对',complete:'已核对影像对'}[s.stage]);
   $('ScreenNote').textContent='仅用训练集拟合区域和像素两种误报筛选器。对同一冻结模型在 CPU 上重跑原预测和三个筛选方案，单独比对计算精度差异。筛选只能剔除已有响应，不能找回原预测未命中的变化。';
+  if(s.parts)$('ScreenNote').textContent+=' 三个验证分片各有 7,416 对，已完成 '+s.parts.map(num).join('、')+' 对。';
+  if(s.precision)$('ScreenNote').textContent+=' '+num(s.precision.ties)+' 个微小负值的概率舍入为 0.5，已按原始分数的正负保留背景。';
   if(s.audit){
    const methods={raw:'CPU 原始',region:'区域筛选',pixel:'像素筛选',joint:'两项联合'};
    const rows=Object.entries(methods).map(([k,label])=>[label,s.audit.rows[k]]);
@@ -611,6 +620,27 @@ if(d.fluxDraft){
   }));
  }
 }
+if(d.alignment){
+ const a=d.alignment;
+ step('FLUX.2 · 配准与色表检查',a.n,a.total,{waiting:'等待全部生成图核验',running:'已处理独立影像',review:'复核中',complete:'已复算独立影像'}[a.stage]);
+ $('AlignmentNote').textContent='根据预测分界线估计整图平移，再检查色偏与地类颜色互换。最多平移 16 像素，其他区域不能验证平移效果时保持原位。所有修改只参考预测，验证标签只参与计分。';
+ if(a.audit){
+  const r=a.audit,t=r.stats;
+  $('AlignmentNote').textContent+=' 共 '+num(t.moved)+' 张接受平移，'+num(t.swatched)+' 张修正颜色中心，'+num(t.exchanged)+' 张检测到成对色码互换。净增错误以初稿为基准，负数表示减少。';
+  const names={edge:'高分辨率初稿',raw:'原生成图',registered:'平移配准',recolor:'再校准颜色中心',semantic:'再校核地类色码',local:'仅邻域约束',guarded:'生成图加局部约束',shift_guard:'配准后加约束',corrected:'配准和色码校核后加约束',rotated:'证据转 180° 对照'};
+  grid('AlignmentRows',['同图方案','七类 mIoU','边界 F1','十类 mIoU','内部错分率','净增错误像素'],Object.entries(names).map(([k,title])=>{
+   const v=r.rows[k],e=v.edits;
+   return [title,...v.seven.map(pct),pct(v.ten[0]),pct(e.interior_wrong/e.interior),num(e.damaged-e.corrected)];
+  }));
+  const ci=v=>(v[0]>0?'+':'')+v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']';
+  $('AlignmentPairs').hidden=false;
+  $('AlignmentDiff').textContent='正数代表改善。按 '+num(r.groups)+' 个空间组配对，报告 95% 区间，单位为百分点。';
+  grid('AlignmentEffects',['本组','参照组','七类 mIoU 差值','边界 F1 差值'],Object.entries(r.effects).map(([key,v])=>{
+   const [x,y]=key.split(' − ');
+   return [names[x],names[y],ci(v.macro),ci(v.edge)];
+  }));
+ }
+}
 const cases=JSON.parse($('Cases').textContent);
 if(d.fluxDraft?.gallery){
  const q=$('DraftPicker'),g=$('DraftGallery');
@@ -619,7 +649,13 @@ if(d.fluxDraft?.gallery){
  q.onchange=()=>{
   const i=+q.value,a=cases[i],v=d.fluxDraft.gallery[i];
   g.replaceChildren();
-  for(const [title,src] of [['遥感原图',a.image],['人工地图标签',a.label],['高分辨率初稿',d.fusionGallery[i].arms.edge.map],['FLUX 生成原图',v.raw],['按色表转换',v.mapped],['生成图加局部约束',v.guarded]]){
+  const panels=[['遥感原图',a.image],['人工地图标签',a.label],['高分辨率初稿',d.fusionGallery[i].arms.edge.map],['FLUX 生成原图',v.raw],['按色表转换',v.mapped],['生成图加局部约束',v.guarded]];
+   const fix=d.alignment?.gallery?.[i];
+   if(fix){
+    $('ShiftRecord').textContent='配准平移量为纵向 '+fix.shift[0]+'、横向 '+fix.shift[1]+' 像素，正数指向下或向右。校核 '+num(fix.swaps)+' 对互换色码。';
+    panels.push(['平移配准',fix.registered],['再校准颜色与地类',fix.semantic],['配准、色码校核和局部约束',fix.corrected]);
+   }
+   for(const [title,src] of panels){
    const card=document.createElement('article'),img=new Image();
    img.src=src;img.alt=title;card.append(title,img);g.append(card);
   }

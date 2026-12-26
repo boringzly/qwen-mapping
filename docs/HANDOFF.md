@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 10:46（北京时间）。** 两条 GPU 队列继续运行，最近报告 p_land、q_change 分别为 4,220、4,000 / 6,792 步。GPU 0 仍间歇出现软件温控，未见新增 Xid 或硬件温控。剩余磁盘 755 GB。原变化专家验证 7,888 / 22,248，双时相千问特征 8,724 / 13,200，SAM 3.1 训练特征 2,838 / 9,100。下列实验均在进行，先查标记和进程。
+
+- [变化误报筛选](SPECIALIST.md)已接续到 10,656 / 22,248。原 40 版分片 0、2 因浮点舍入触发保护，43 版已保留原阈值、权重和旧记录接续验证。分片 1 仍由 40 版运行，原控制器之后退出非零符合预期。先看 `logs/maps-cd-precision-43.log`、`logs/maps-cd-precision-{0,2}.log` 和 `logs/maps-cd-screen-1.log`。43 版等待分片 1 结束，若其失败会接续。不要重跑训练。待 `cd-screen/scores.json` 和 `precision-report.json` 齐备，改用 `bash tools/maps-1226-43/scripts/flux_container.sh python -m scripts.change_screen_precision publish` 复核两份摘要、三路记录和修正像素数。下方 09:46 的旧复核命令已由此替代。
+- FLUX.2 同图生成 122 / 178，[配准与色码校核](FLUX_ALIGNMENT.md)控制器已在等待上游核验。看 `logs/maps-flux-alignment-45.log`。上游完成后自动核对原图、处理地图、计分并重放，等 `flux-alignment/verified.json`。按链接中的指令独立复核后只归档两份汇总，图库留在本机。看板已显示等待状态和筛选分片进度。
+
 **12 月 26 日 09:46（北京时间）。** [四组 4B 扩量对照](SCALE_CHANGE_FULL.md)均完成分割、变化和检测。完整复算通过。uniform 整体变化 IoU 36.85%，adapt 全漏最少 735 对，adapt_query 七类 mIoU 45.76%、小变化 IoU 20.54%。[独立专业模型](SPECIALIST.md)已完成训练、验证和训练集概率导出。变化模型小变化全漏 569 对，有响应空图达 6,718 对，不能直接替换。变更已加入[本机看板](http://127.0.0.1:17869/#maps)。同图判读多了三对双时相案例和放大视图。`--experts temporal` 仅提供对比图，保留千问输出。真实 1024×1024 样例的三个输出逐像素复核通过。
 
 - GPU 0、1 已移交原 transfer 队列，首两组 p_land、q_change 正在训练，约 925 和 875 / 6,792 步。不要重复启动。看 `work/runs/maps-v1/progress.json`、`work/runs/transfer-v1/*.state`、完成标记和实际进程。仍有软件温控，GPU 0 一度 87°C，未见硬件温控或新增 Xid。未改硬件设置。保持分钟监测。

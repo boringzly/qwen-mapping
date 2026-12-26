@@ -58,4 +58,14 @@ bash tools/maps-1226-42/scripts/flux_container.sh python -m scripts.temporal_exa
 
 输入包括区域面积、紧凑程度、置信度、邻域概率、双时相颜色差和允许局部偏移的灰度差。训练概率来自同一专业模型在自己的训练集上的输出，存在训练内预测偏乐观的风险。每对最多均匀抽取 128 个候选像素，用抽样概率倒数校正权重。两个直方图梯度提升分类器均固定 80 轮，最多 15 个叶节点，预测阈值均为 0.5。固定训练后才对 22,248 对影像评测。CPU 与原 GPU 在精度和批量上有差异，主比较始终用同一 CPU 原始对照。不得把候选试跑算成正式结果。
 
-在服务器查看 `logs/maps-cd-screen-40.log` 和三个 `logs/maps-cd-screen-{0,1,2}.log`。计划摘要为 `e94ddd1680a105495a3852305491b433c517e632c64f36f15212f3915b8a6fec`。独立目录 `work/runs/maps-v1/cd-screen`，在训练特征块、模型和验证分片上均检查来源。确认控制器退出且需要接续时使用 `bash tools/maps-1226-40/scripts/run_change_screen.sh`。结束后通过 `python -m scripts.change_screen publish` 在同一 CPU 镜像内重算六项误报、全漏、小变化、较大变化和 11 组配对对比。
+在服务器查看 `logs/maps-cd-screen-40.log` 和三个 `logs/maps-cd-screen-{0,1,2}.log`。原计划摘要为 `e94ddd1680a105495a3852305491b433c517e632c64f36f15212f3915b8a6fec`，目录为 `work/runs/maps-v1/cd-screen`。训练、权重、数据分区和验证阈值均保持原样。
+
+### 12 月 26 日 10:35 · 处理接近零的预测值
+
+原先的 CPU 验证中，分片 0 和 2 在 1,264 和 848 对之后各遇到一个像素，原始分数约为 −8.94×10⁻⁸ 和 −1.19×10⁻⁷。float32 的 sigmoid 恰好舍入到 0.5，再量化就变成 128，与原始负分数对应的背景不一致。原检查发现这类差异时停止，所以已经保存的结果满足原始分数与量化判定完全一致的要求。
+
+[修复版](../scripts/change_screen_precision.py)只把这一种接近零的负值舍入冲突修正为 127。零分和正分仍为前景，掩膜逐像素等于原始分数大于等于零的判定。未放宽任何检查。核验了两个分片之前已完成的 2,112 对，重放两个触发问题的输入，原始掩膜与未量化路径完全一致，四组逐对计数也一致。分片 1 继续原进程。若其结束时缺少完成标记，控制器会取得同一把分片锁再接续。
+
+控制器为 `tools/maps-1226-43/scripts/run_change_screen_precision.sh`。查看 `logs/maps-cd-precision-43.log` 和 `logs/maps-cd-precision-{0,1,2}.log`。修复记录摘要 `3a5421206b2aa0a57ffa952502694bf0a5968a6167872deb7888bbf697d10276`，冻结模型索引摘要 `4e6695441b27f41a314f4540152416b7d00d8ab0aeb6e4c5b7b90f28cde860ba`。原 40 版控制器结束时可能因两个早前退出的分片而返回失败，应结合 43 版进程、分片编号与进度判断。确认修复版也已退出且需要接续时，用原 43 版脚本启动。不要重训。
+
+待三个分片完成后，用 `bash tools/maps-1226-43/scripts/flux_container.sh python -m scripts.change_screen_precision publish` 复算，核对 `scores.json`、`precision-report.json`、三个分片摘要和原始模型索引，再归档。报告区分旧版与修复版处理的对数和实际舍入冲突像素数。
