@@ -29,10 +29,15 @@
 <div class="scroll" id="mpScalePairs"></div>
 </div>
 <div id="mpScaleChange" hidden>
-<b>4B 单模型 · 小变化漏检与误报</b>
+<b>4B 单模型 · 三任务联合表现</b>
 <p id="mpScaleOutcome"></p>
+<div class="scroll" id="mpScaleJoint"></div>
+<details><summary>查看小变化漏检和相邻方案的精度差异</summary>
+<p class="small" id="mpScaleCompare"></p>
+<div class="scroll" id="mpScaleEffects"></div>
 <div class="scroll" id="mpScaleSmall"></div>
 <p class="small" id="mpScaleCommon"></p>
+</details>
 <details><summary>查看六项误报、较大变化召回率与检测回归</summary>
 <div class="scroll" id="mpScaleFalse"></div>
 <div class="scroll" id="mpScaleTrade"></div>
@@ -94,7 +99,20 @@
 <p class="small">按指令统计时，同一边界可对两个类别分别起作用。覆盖率受地类数量、正负样本比例、标注边界和 SAM 候选共同影响，不代表精度。</p>
 </details>
 <details open><summary>专业模型 · 固定任务对照</summary>
+<p id="mpSpecialResult"></p>
 <div class="scroll" id="mpTeachers"></div>
+<div class="scroll" id="mpSpecialErrors"></div>
+<details id="mpTemporalPhotos" hidden open>
+<summary>同图判读 · 千问、SAM 3.1 和变化专家</summary>
+<div class="flex"><label>固定样例 <select id="mpTemporalPick"></select></label><b id="mpTemporalPrompt"></b></div>
+<p class="small">与 SAM 面板共用三对预先固定的样例。千问使用原 tiles 权重。专家单独运行。分歧图中白色为两者都检出，蓝色仅千问检出，橙色仅专家检出。可点击图片放大。</p>
+<div class="mp-grid" id="mpTemporalImages"></div>
+<p class="small" id="mpTemporalCaption"></p>
+<dialog id="mpTemporalZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpTemporalTitle"></b><button type="button" id="mpTemporalClose">关闭</button></div><img id="mpTemporalLarge" style="display:block;max-width:90vw;max-height:80vh;object-fit:contain" alt=""></dialog>
+</details>
+<p class="small" id="mpScreenNote"></p>
+<div class="scroll" id="mpScreenScores"></div>
+<div class="scroll" id="mpScreenErrors"></div>
 <p class="small">只做指定任务，无须识别自然语言指令。教师只向训练分区输出软标签。千问训练后仍可单独运行。</p>
 <p id="mpAligned" class="small"></p>
 <div class="scroll" id="mpPaired"></div>
@@ -211,20 +229,75 @@ if(d.scaleSegment){
  }));
 }
 if(d.scaleChange){
- const a=d.scaleChange,r=a.rows,keys=['tiles','adapt','adapt_query'],names=['原 4B','常规解码','查询解码'];
+ const a=d.scaleChange,r=a.rows,keys=Object.keys(scaleTitles).filter(k=>r[k]),names=keys.map(k=>scaleTitles[k]);
  $('ScaleChange').hidden=false;
- const m=r.adapt.recovery,q=r.adapt_query.recovery;
- $('ScaleOutcome').textContent='完整验证 22,248 对。3,964 对小变化中，全漏从 '+num(r.tiles.recovery.small_miss)+' 对降到常规解码的 '+num(m.small_miss)+' 对、查询解码的 '+num(q.small_miss)+' 对。两组六项误报都下降。常规解码漏检更少，查询解码的变化 IoU 更高。';
- grid('ScaleSmall',['单份权重','变化 IoU','小变化 IoU','小变化全漏','极小全漏','找回','新增全漏','找回且 IoU ≥10%','小变化 IoU ≥50%'],keys.map((k,i)=>{
+ const m=r.adapt.recovery,q=r.adapt_query.recovery,u=r.uniform.recovery;
+ const base=r.tiles.recovery;
+ const count=keys.filter(k=>r[k].passed).length;
+ $('ScaleOutcome').textContent='同一行使用同一份权重，自动路由三项任务。完整验证 22,248 对变化影像，'+count+' 组比原 4B 少漏小变化且六项误报均未增加。等权组整体变化 IoU 最高（'+pct(u.cd)+'），提高学习率后全漏最少（'+num(m.small_miss)+' 对），追加查询解码后小变化 IoU 最高（'+pct(q.small)+'）。';
+ grid('ScaleJoint',['4B 单模型','七类 mIoU','七类边界 F1','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],keys.map(k=>{
   const v=r[k].recovery;
-  return [names[i],pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),...[v.gained,v.lost,v.usable].map(x=>i?num(x):'—'),num(v.half)];
+  return [scaleTitles[k],...d.scaleSegment.rows[k].satellite.seven.map(pct),pct(v.cd),pct(v.small),num(v.small_miss),pct(v.det)];
  }));
- $('ScaleCommon').textContent='找回按至少重合一个像素统计。此前 31 个模型共同漏掉的 707 对里，常规解码命中 '+m.common.common.hit+' 对，其中 '+m.common.common.reached+' 对达到 10% IoU。查询解码命中 '+q.common.common.hit+' 对，其中 '+q.common.common.reached+' 对达到 10% IoU。两组都没命中的还有 '+num(a.common_still_missed)+' 对。';
- grid('ScaleFalse',['单份权重','有响应空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],keys.map((k,i)=>[names[i],...['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(f=>num(r[k].recovery[f]))]));
+ const ci=arr=>(arr[0]>0?'+':'')+arr[0].toFixed(3)+' ['+arr[1].toFixed(3)+', '+arr[2].toFixed(3)+']';
+ $('ScaleCompare').textContent='与前一行配对，按同一批影像对重采样。IoU 差值和 95% 区间均为百分点。全漏增减按对计，负数表示漏得更少。';
+ grid('ScaleEffects',['相对上一行','全部变化','小变化','较大变化','全漏增减'],keys.slice(1).map((k,i)=>{
+  const v=a.contrasts[k+' - '+keys[i]],delta=r[k].recovery.small_miss-r[keys[i]].recovery.small_miss;
+  return [names[i+1],...[v.all,v.small,v.large].map(ci),(delta>0?'+':'')+num(delta)];
+ }));
+ grid('ScaleSmall',['相对原 4B','小变化全漏','极小全漏','找回','新增全漏','找回且 IoU ≥10%','小变化 IoU ≥50%'],keys.map((k,i)=>{
+  const v=r[k].recovery;
+  return [names[i],num(v.small_miss),num(v.tiny_miss),...[v.gained,v.lost,v.usable].map(x=>i?num(x):'—'),num(v.half)];
+ }));
+ $('ScaleCommon').textContent='小变化共 3,964 对，占图幅不超过 1%，其中 803 对不超过 0.1%。相对原 4B 的 '+num(base.small_miss)+' 对全漏，找回按至少重合一个像素统计。此前 31 个模型都漏掉的 707 对中，四个新模型仍共同漏掉 '+num(a.common_still_missed)+' 对。提高学习率的常规解码命中 '+m.common.common.hit+' 对，其中 '+m.common.common.reached+' 对达到 10% IoU。查询解码命中 '+q.common.common.hit+' 对，其中 '+q.common.common.reached+' 对达到 10% IoU。';
+ const fields=['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'];
+ const fpTable=(id,rows)=>grid(id,['方案','有响应空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],rows.map(([label,v])=>[label,...fields.map(f=>num(v[f]))]));
+ fpTable('ScaleFalse',keys.map(k=>[scaleTitles[k],r[k].recovery]));
  grid('ScaleTrade',['单份权重','变化精确率','变化召回率','较大变化 IoU','较大变化召回率','目标检测 F1@50'],keys.map((k,i)=>{
   const v=r[k];return [names[i],...[v.precision,v.recall,v.areas.large.iou,v.areas.large.recall,v.detector.f1].map(pct)];
  }));
+ if(d.specialists){
+  const c=d.specialists.change.metrics,l=d.specialists.land.metrics;
+  $('SpecialResult').textContent='两个独立的 ResNet34 专业模型分开评测。分割七类 mIoU 为 '+pct(l.seven[0])+'。变化模型漏掉 '+num(c.small_miss)+' 对小变化，少于千问常规解码的 '+num(m.small_miss)+' 对，但有响应的空图从 '+num(m.any_empty)+' 对增到 '+num(c.any_empty)+' 对，四项误报超过原 4B。迁移训练只对齐与人工标注一致的高置信像素。';
+  fpTable('SpecialErrors',[['原 4B',base],['提高学习率',m],['查询解码',q],['独立变化模型',c]]);
+ }
+ if(d.screen){
+  const s=d.screen;
+  step('变化专家 · 误报抑制',s.n,s.total,{train:'已提取训练影像对',validation:'已验证独立影像对',complete:'已核对影像对'}[s.stage]);
+  $('ScreenNote').textContent='仅用训练集拟合区域和像素两种误报筛选器。对同一冻结模型在 CPU 上重跑原预测和三个筛选方案，单独比对计算精度差异。筛选只能剔除已有响应，不能找回原预测未命中的变化。';
+  if(s.audit){
+   const methods={raw:'CPU 原始',region:'区域筛选',pixel:'像素筛选',joint:'两项联合'};
+   const rows=Object.entries(methods).map(([k,label])=>[label,s.audit.rows[k]]);
+   grid('ScreenScores',['CPU 对照','变化 IoU','小变化 IoU','小变化全漏','极小全漏','符合六项限制且全漏 <875'],rows.map(([label,v])=>[label,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),v.passed?'是':'否']));
+   fpTable('ScreenErrors',rows);
+  }
+ }
 }
+function changePhotos(){
+ const data=document.getElementById('samData'),photos=document.getElementById('samSamples');
+ if(!d.changeGallery||!photos||!data||JSON.parse(data.textContent).gallery!==d.changeGallery.gallery)return;
+ const prior=JSON.parse(photos.textContent).slice(10),cases=d.changeGallery.items;
+ if(prior.length!==3||!prior.every((p,i)=>p.images.length===2&&p.prompt===cases[i].prompt&&p.masks.fused))return;
+ const box=$('TemporalImages'),pick=$('TemporalPick'),popup=$('TemporalZoom');
+ ['空标注','极小变化 · 不超过 0.1%','小变化 · 0.1% 至 1%'].forEach((name,i)=>pick.add(new Option(name,i)));
+ $('TemporalClose').onclick=()=>popup.close();
+ function draw(){
+  const i=+pick.value,a=prior[i],v=cases[i];
+  $('TemporalPrompt').textContent=a.prompt;
+  $('TemporalCaption').textContent='共同检出 '+num(v.overlap)+' 像素，仅千问 '+num(v.qwen_only)+' 像素，仅变化专家 '+num(v.specialist_only)+' 像素。分歧需要结合真值核查。示例采用 CPU 推理，不计入上表 GPU 成绩。';
+  box.replaceChildren();
+  for(const [title,src] of [['前期影像',a.images[0]],['后期影像',a.images[1]],['人工标注',a.truth],['千问 4B',a.masks.base],['千问加 SAM 3.1',a.masks.fused],['变化专家',v.mask],['千问与专家分歧',v.comparison]]){
+   const card=document.createElement('article'),img=new Image();
+   img.src=src;img.alt=title;img.tabIndex=0;img.style.cursor='zoom-in';img.setAttribute('role','button');
+   img.onclick=()=>{$('TemporalTitle').textContent=title;$('TemporalLarge').src=src;$('TemporalLarge').alt=title;popup.showModal()};
+   img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+   card.append(title,img);box.append(card);
+  }
+ }
+ $('TemporalPhotos').hidden=false;pick.value='1';pick.onchange=draw;draw();
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',changePhotos,{once:true});
+else changePhotos();
 if(d.fusionSam){
  const p=d.fusionSam;
  step('SAM 3.1 · 融合地图修边',p.n,p.total,p.audit?'已核验卫星图':'已处理卫星图');

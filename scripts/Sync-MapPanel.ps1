@@ -372,18 +372,52 @@ if($d.scaleSegment -and (Test-Path -LiteralPath $expandedPath)){
     }
     $d.scaleSegment=$a
 }
-$scaleChanges=Join-Path $PSScriptRoot '../docs/SCALE_CHANGE_ADAPT.json'
-if($d.scaleSegment -and (Test-Path -LiteralPath $scaleChanges)){
+$scaleChanges=Join-Path $PSScriptRoot '../docs/SCALE_CHANGE_FULL.json'
+$specialists=Join-Path $PSScriptRoot '../docs/SPECIALIST_AUDIT.json'
+if($d.scaleSegment -and (Test-Path -LiteralPath $scaleChanges) -and (Test-Path -LiteralPath $specialists)){
+    $scaleHash='a53b838f1889bbf48ebc6058ca294812a77e4f1fc3d6151c63b9f3beeb721001'
+    $teacherHash='0651b8468aaedb151f1aaa0fb9c0e5c68fa46b7cd108d31f0527b484478171e1'
+    $screenPlan='e94ddd1680a105495a3852305491b433c517e632c64f36f15212f3915b8a6fec'
+    $cmdScreen=@'
+cd work/runs/maps-v1
+sha256sum scale-change-full.json specialist-audit.json
+cd cd-screen 2>/dev/null || exit 0
+if test -s status.json; then
+    sha256sum plan.json
+    base64 -w0 status.json
+    printf '\n'
+    if test -s inference.json; then
+        sha256sum inference.json
+        for i in 0 1 2; do
+            if test -s progress$i.json; then base64 -w0 progress$i.json; else printf '%s' waiting; fi
+            printf '\n'
+        done
+        if test -s scores.json; then
+            sha256sum worker{0,1,2}.json
+            base64 -w0 scores.json
+            printf '\n'
+        fi
+    fi
+fi
+'@
+    $lsScreen=@((& $Connect -Command $cmdScreen) -split '\r?\n' | Where-Object {$_})
+    if($lsScreen.Count -notin 2,4,8,12 -or $lsScreen[0] -ne "$scaleHash  scale-change-full.json" -or
+       $lsScreen[1] -ne "$teacherHash  specialist-audit.json" -or
+       (Get-FileHash -LiteralPath $scaleChanges).Hash -ne $scaleHash -or
+       (Get-FileHash -LiteralPath $specialists).Hash -ne $teacherHash){throw 'Changed scale or specialist reference'}
     $a=[IO.File]::ReadAllText($scaleChanges)|ConvertFrom-Json -AsHashtable
-    if((Get-FileHash -LiteralPath $scaleChanges).Hash -ne '06ec274997fc58263cdbdff9c5829a0eb5870f6d5cd39aa3cf77d1cd375902f4' -or
-       $a.train_scale -ne $d.train -or $a.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
-       $a.job -ne 'adapt' -or $a.n -ne 22248 -or $a.rows.Count -ne 3){throw 'Different full change audit'}
-    foreach($k in 'tiles','adapt','adapt_query'){
+    $experts=[IO.File]::ReadAllText($specialists)|ConvertFrom-Json -AsHashtable
+    if($a.train_scale -ne $d.train -or $a.val -ne '1f3f64b8d8269c786d6bc650acb1314b254dc8b26ff40ddd1b28e7fe659ade83' -or
+       $a.job -ne 'full' -or $a.n -ne 22248 -or $a.rows.Count -ne 5 -or $a.contrasts.Count -ne 10){
+        throw 'Different full change audit'
+    }
+    foreach($k in 'tiles','expanded','uniform','adapt','adapt_query'){
         $row=$a.rows[$k]
         $r=$row.recovery
         $h=$r.common.common
         if($r.weight -ne $d.scaleSegment.rows[$k].weights -or $h.n -ne 707 -or $h.hit+$h.blank+$h.disjoint -ne 707 -or
            $r.small_miss -ne 875+$r.lost-$r.gained -or $row.areas.small.n -ne 3964 -or $r.det -ne $row.detector.f1 -or
+           $row.detector.n -ne 2784 -or $row.detector.tp+$row.detector.fn -ne 3736 -or
            $r.fp -ne $r.larger_fp+$r.empty_fp+$r.small_fp){throw 'Unmatched expanded change statistics'}
         if($d.joint[$k] -and $d.joint[$k].state -eq 'complete'){
             foreach($field in 'small_miss','any_empty','medium_empty','large_empty','fp','small_fp','empty_fp','det'){
@@ -392,6 +426,74 @@ if($d.scaleSegment -and (Test-Path -LiteralPath $scaleChanges)){
         }
     }
     $d.scaleChange=$a
+    foreach($task in 'land','change'){
+        $e=$experts[$task]
+        $live=$d.teachers[$task]
+        if($live.state -ne 'complete' -or $e.plan.train -ne $d.train -or $e.export.teacher -ne $e.weights -or
+           $live.step -ne $e.steps -or $live.total -ne $live.step){throw 'Unexpected specialist state'}
+        if($task -eq 'change'){
+            if($e.n -ne 22248 -or $e.plan.val -ne $a.val -or $e.export.n -ne 13200){throw 'Wrong temporal split'}
+            foreach($k in $e.metrics.Keys){
+                if($live[$k] -ne $e.metrics[$k]){throw 'Changed temporal reference'}
+            }
+        }elseif($e.n -ne 1000 -or $e.plan.val -ne $d.scaleSegment.val -or $e.export.n -ne 9100 -or
+                $live.seven[0] -ne $e.metrics.seven[0] -or $live.seven[1] -ne $e.metrics.seven[1]){
+            throw 'Changed land reference'
+        }
+    }
+    $d.specialists=$experts
+    $private=Join-Path $Dir 'private-change-examples.json'
+    $exampleHash='a66b46bbd107bc37e0c8a810b465ffb9abaa03df729522c9b3ec1f3bd9221431'
+    if(!(Test-Path -LiteralPath $private) -or (Get-FileHash -LiteralPath $private).Hash -ne $exampleHash){
+        $tmp=$private+'.'+[guid]::NewGuid().ToString('N')
+        try {
+            & $Connect -Download 'work/runs/maps-v1/private-change-examples.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $exampleHash){throw 'Different change examples'}
+            [IO.File]::Move($tmp,$private,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $galleryCD=[IO.File]::ReadAllText($private)|ConvertFrom-Json -AsHashtable
+    if($galleryCD.weight -ne $experts.change.weights -or $galleryCD['items'].Count -ne 3 -or
+       $galleryCD.gallery -ne '4eaa65317af96577c63fecdce6e265188beed43e59574ce809b288f15e76be7b'){
+        throw 'Unverified specialist examples'
+    }
+    foreach($case in $galleryCD['items']){
+        if($case.mask -cnotmatch '^data:image/png;base64,iVBORw0KGgo' -or
+           $case.comparison -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Missing change example'}
+    }
+    $d.changeGallery=$galleryCD
+    if($lsScreen.Count -ge 4){
+        $s=ConvertFrom-MapPanelPayload $lsScreen[3]
+        if($lsScreen[2] -ne "$screenPlan  plan.json" -or $s.plan -ne $screenPlan -or $s.total -ne 13200 -or
+           $s.n -lt 0 -or $s.n -gt 13200){throw 'Different change filter'}
+        $d.screen=@{stage='train';n=$s.n;total=$s.total}
+        if($lsScreen.Count -ge 8){
+            if($lsScreen[4] -cnotmatch '^([a-f0-9]{64})  inference\.json$'){throw 'Missing filter models'}
+            $inference=$Matches[1]
+            $n=0
+            foreach($i in 5..7){
+                if($lsScreen[$i] -eq 'waiting'){continue}
+                $part=ConvertFrom-MapPanelPayload $lsScreen[$i]
+                if($part.inference -ne $inference -or $part.n -lt 0 -or $part.n -gt 7416){throw 'Different shard'}
+                $n+=$part.n
+            }
+            $d.screen=@{stage='validation';n=$n;total=22248}
+        }
+        if($lsScreen.Count -eq 12){
+            $v=ConvertFrom-MapPanelPayload $lsScreen[11]
+            if($v.plan -ne $screenPlan -or $v.inference -ne $inference -or $v.val -ne $a.val -or $v.train -ne $d.train -or
+               $v.source -ne $teacherHash -or $v.n -ne 22248 -or $v.rows.Count -ne 6 -or $v.contrasts.Count -ne 11 -or
+               $v.rows.tiles.small_miss -ne 875 -or $v.rows.adapt_query.cd -ne $a.rows.adapt_query.recovery.cd){
+                throw 'Unmatched temporal filter scores'
+            }
+            foreach($i in 0..2){
+                if($lsScreen[8+$i] -ne "$($v.shards[$i])  worker$i.json"){throw 'Different filter scores'}
+            }
+            $d.screen=@{stage='complete';n=22248;total=22248;audit=$v}
+        }
+    }
 }
 $repair=(& $Connect -Command @'
 cd work/runs/maps-v1/fusion-sam 2>/dev/null || exit 0

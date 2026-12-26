@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 26 日 09:46（北京时间）。** [四组 4B 扩量对照](SCALE_CHANGE_FULL.md)均完成分割、变化和检测。完整复算通过。uniform 整体变化 IoU 36.85%，adapt 全漏最少 735 对，adapt_query 七类 mIoU 45.76%、小变化 IoU 20.54%。[独立专业模型](SPECIALIST.md)已完成训练、验证和训练集概率导出。变化模型小变化全漏 569 对，有响应空图达 6,718 对，不能直接替换。变更已加入[本机看板](http://127.0.0.1:17869/#maps)。同图判读多了三对双时相案例和放大视图。`--experts temporal` 仅提供对比图，保留千问输出。真实 1024×1024 样例的三个输出逐像素复核通过。
+
+- GPU 0、1 已移交原 transfer 队列，首两组 p_land、q_change 正在训练，约 925 和 875 / 6,792 步。不要重复启动。看 `work/runs/maps-v1/progress.json`、`work/runs/transfer-v1/*.state`、完成标记和实际进程。仍有软件温控，GPU 0 一度 87°C，未见硬件温控或新增 Xid。未改硬件设置。保持分钟监测。
+- 原 GPU 专业模型的两份汇总和训练导出已由 `tools/maps-1226-39` 中的 `scripts.specialist_audit` 核验。另有 CPU 误报筛选对照运行于 `tools/maps-1226-40/scripts/run_change_screen.sh`，独立目录 `work/runs/maps-v1/cd-screen`。13,200 对训练特征完成，74,723 个区域、1,143,660 个像素样本已用于拟合，权重已冻结，三路分片进入 22,248 对验证。查 `logs/maps-cd-screen-40.log` 和 `logs/maps-cd-screen-{0,1,2}.log`。完成后用同镜像复算 `python -m scripts.change_screen publish` 再归档 scores.json。区分 CPU 原始对照和原 GPU 成绩。
+- 独立的原变化专家验证约 5,632 / 22,248 对，双时相千问特征约 7,332 / 13,200，SAM 训练图特征约 1,511 / 9,100。FLUX.2 同图纠错约 84 / 178。各自有控制器和锁，等待完整后按原计划复核。当前部署的推理和看板代码在 `tools/maps-1226-42`，训练使用启动时的固定版本。
+
 **12 月 26 日 08:52（北京时间）。** [外接融合专家四组续训](LAND_SUPPORT.md)已完成。用 `tools/maps-1226-38/scripts/land_trial_replay.py` 在临时目录复算，通过 2,000 张预测图、15 组比较和私有图库核验。七类 mIoU 54.71%，相比同预算续训只高 0.06 个百分点，边界 F1 高 0.53 个百分点。按需选 `--experts support`，保留原 4B 默认行为。道路、草地两条真实指令的输出和原始预测均逐像素一致。本机 [地图看板](http://127.0.0.1:17869/#maps) 已核对 16 个选项和十个样例，所有图片可解码。
 
 - [SAM 3.1 整图特征三组](MAP_WEEKEND.md)已通过试跑。三个 CPU 分片已处理 319 / 9,100。提取使用 `tools/maps-1226-32`。控制器 `tools/maps-1226-37/scripts/run_land_sam_features.sh` 正在等待完整训练缓存。仅跟进 `land-sam-features-v4`，前三个目录均为试跑，禁止并行重开。后续用 `tools/maps-1226-38` 内的 `python -m scripts.land_trial_replay sam` 做结果核验。

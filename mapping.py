@@ -108,8 +108,8 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
-    r.add_argument("--experts", choices=("sam","joint","aligned","fusion","vote","pyramid","support"),
-                   help="SAM, joint review, or a 512 RGB land expert (aligned, fusion, vote, pyramid, support)")
+    r.add_argument("--experts", choices=("sam","joint","aligned","fusion","vote","pyramid","support","temporal"),
+                   help="SAM, joint review, 512 RGB land experts, or temporal change review (512 or 1024)")
     r.add_argument("--compare-masks", action="store_true",
                    help="Also write experimental mask variants for a native RGB checkpoint")
     r.add_argument("--images", type=Path, required=True, nargs="+")
