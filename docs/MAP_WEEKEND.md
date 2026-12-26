@@ -2,6 +2,14 @@
 
 [地图专家看板](http://127.0.0.1:17869/#maps) · [SAM 同图对照](http://127.0.0.1:17869/#sam) · [原扩量对照](SCALE.md) · [交接](HANDOFF.md)
 
+## 12 月 26 日 08:51 · 外接专家续训完成，SAM 3.1 整图特征对照已排队
+
+[四组续训结果和下一组结构](LAND_SUPPORT.md)。逐图监督主要改善边界。道路召回与精确率仍有取舍。复用无 SAM 的 both，对比 SAM 检测分支、交互分支、两分支联合，继续按完整卫星验证集的七类、十类、边界、道路、空标误报和整图混淆检查。不改变 GPU 两通道、Qwen 默认权重或 FLUX 直接生成实验。
+
+- 训练特征使用 `tools/maps-1226-32/scripts/run_sam_land_cache.sh`，三个 CPU 分片，日志 `logs/maps-sam-land-cache-{0,1,2}.log`，计划 `8f48f7c2797e0772d0cb8e55eab57e10c5c821b3860277aa535daa634634a27f`。要求 9,100 个训练输入和网格逐一验证，完成后读取 `work/runs/maps-v1/sam-land-cache/checked.json`。不接受验证图。
+- 三组共用 `tools/maps-1226-37/scripts/run_land_sam_features.sh` 和 `work/runs/maps-v1/land-sam-features-v4`，计划 `b6fcfd01464896009f8cd4914cb87f10c8d91814df29eb10edc22adb74fea767`。检查 `logs/maps-sam-features-37.log`、run.lock、进程和完成标记，正常等待缓存时不要重启。训练从完成的轮次接续，验证按图核对权重与掩膜摘要。完成后用 `bash tools/maps-1226-38/scripts/flux_container.sh python -m scripts.land_trial_replay sam` 做只读复算，再归档汇总。
+- 前三个目录保留试跑记录，没有训练检查点。先分开千问与 SAM 的索引。原始 BF16 VAE 按两张编码训练集、逐张处理验证集，直接比较两个批量会造成数值差异。按原方式分别复算，要求训练图特征与同一批量重编码完全一致。两个探针按单张、成对计算时最大差异分别为 0.0546875 和 0.0625。另一次试跑在创建 SAM 位置编码时触发进程崩溃。v4 仅在构造 SAM 时用单线程，提取仍用八线程。16 张训练图的两步更新、两张单图的三个分支掩膜、SAM 与千问特征、成对 VAE 回放均已通过。
+
 ## 12 月 26 日 07:49 · 局部修边与区域识别分开评估
 
 [SAM 3.1 两种整图修边结果](FUSION_SAM.md)已由 `tools/maps-1226-31/scripts/fusion_sam_review.py` 独立复算。500 张卫星图上的七类边界 F1 从 20.75% 提至 21.19%，七类区域 mIoU 仍为 53.78%。仅允许从周围 4 像素已有类别选择时，原融合图有 85.80% 的漏检道路像素无法找回。继续关注完整地物的召回与内部错分，优先检查四组续训的道路、裸地、草地和空标误报。SAM 训练辅助和专家迁移队列保留。

@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 26 日 08:52（北京时间）。** [外接融合专家四组续训](LAND_SUPPORT.md)已完成。用 `tools/maps-1226-38/scripts/land_trial_replay.py` 在临时目录复算，通过 2,000 张预测图、15 组比较和私有图库核验。七类 mIoU 54.71%，相比同预算续训只高 0.06 个百分点，边界 F1 高 0.53 个百分点。按需选 `--experts support`，保留原 4B 默认行为。道路、草地两条真实指令的输出和原始预测均逐像素一致。本机 [地图看板](http://127.0.0.1:17869/#maps) 已核对 16 个选项和十个样例，所有图片可解码。
+
+- [SAM 3.1 整图特征三组](MAP_WEEKEND.md)已通过试跑。三个 CPU 分片已处理 319 / 9,100。提取使用 `tools/maps-1226-32`。控制器 `tools/maps-1226-37/scripts/run_land_sam_features.sh` 正在等待完整训练缓存。仅跟进 `land-sam-features-v4`，前三个目录均为试跑，禁止并行重开。后续用 `tools/maps-1226-38` 内的 `python -m scripts.land_trial_replay sam` 做结果核验。
+- GPU 上 expanded 验证变化、uniform 验证检测。等待 `logs/maps-scale-review-28.log` 及完整 `scale-change-full.json`，查两路 transfer 交接。CPU 变化专家已验证 3,616 / 22,248 对，双时相特征约 6,060 / 13,200，三组融合继续等待。FLUX.2 已生成 50 / 178 张纠错图。仍在进行的项目不发布阶段精度。
+
 **12 月 26 日 07:50（北京时间）。** [四组 4B 分割](SCALE_SEGMENT_FULL.md)和 [SAM 整图修边](FUSION_SAM.md)已归档，旧实验无需重跑。四组分割中最大增益出现在主学习率和视觉学习率一起提高时。两侧确认修边改善轮廓，对区域 mIoU 影响很小。保留当前默认设置。
 
 - expanded、uniform 已完成训练与分割，正在验证变化，接着评测检测。CPU 控制器 `tools/maps-1226-28/scripts/run_scale_review.sh` 等待 legacy。查看 `logs/maps-scale-review-28.log`，不要重复启动 change_recovery 或 coverage。等 `work/runs/maps-v1/scale-change-full.json` 生成后再按 22,248 对和六项误报复核五份权重，加入完整三任务对照。原 transfer 两通道各自等待 GPU 交接。两卡此时均为 79°C，未见新增 Xid，保留监测。

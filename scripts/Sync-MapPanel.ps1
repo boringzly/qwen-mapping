@@ -9,7 +9,7 @@ function ConvertFrom-MapPanelPayload([string]$Value) {
     $strict.GetString([Convert]::FromBase64String($Value)) | ConvertFrom-Json -AsHashtable
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -450,7 +450,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -490,7 +490,10 @@ fi
         }
         $digest=$Matches[1]
         if(($Key -eq 'pyramid' -and $digest -ne $pyramidAudit) -or
-           ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge))){
+           ($Key -eq 'support' -and (!$d.pyramid.audit -or !$a.rows.edge -or $digest -ne $supportAudit)) -or
+           ($Key -eq 'samFeatures' -and (!$d.support.audit -or !$a.rows.both -or !$d.samLand.ready -or
+              $a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100 -or
+              $lines[7] -ne "$($a.gallery)  private-gallery.json"))){
             throw "Unexpected reference $Study"
         }
         foreach($arm in $Arms){
@@ -506,8 +509,43 @@ fi
 $pyramidAudit='9c4e62f6d124999267b3eeccfc1f20a719bc7f319da3aee7645d184ceca8a667'
 Add-MapDecoderStudy 'land-pyramid-v2' 'pyramid' '5dae719d55aa6d2269f4049564cd26e0dd62f3d9e053a2770bc13b3bc5f37928' `
     'cdd489fecf2799a25599d9de4bab012345d8ced4a0acfdbf83425a5e2cb22493' @('fine','edge','focal') 9104
+$supportAudit='5aa8a96f59c443af23a05729a447fb0ad0cf9794a580d50cdd565375eb963ab9'
 Add-MapDecoderStudy 'land-support-v2' 'support' '5a5779922e14d0b7a3890cd0a1b151ac26a3e4ffe31001856de93b3676cff01c' `
     $pyramidAudit @('resume','absent','sparse','both') 4552
+$samCache='8f48f7c2797e0772d0cb8e55eab57e10c5c821b3860277aa535daa634634a27f'
+$cmdSam=@'
+cd work/runs/maps-v1/sam-land-cache 2>/dev/null || exit 0
+for i in 0 1 2; do test -s progress$i.json || exit 0; done
+sha256sum plan.json
+for i in 0 1 2; do base64 -w0 progress$i.json; printf '\n'; done
+if test -s checked.json; then
+    sha256sum index.json
+    base64 -w0 checked.json
+    printf '\n'
+fi
+'@
+$samLines=@((& $Connect -Command $cmdSam) -split '\r?\n'|Where-Object { $_ })
+if($samLines.Count){
+    if($samLines[0] -ne "$samCache  plan.json" -or $samLines.Count -notin 4,6){throw 'Unexpected SAM training cache'}
+    $count=0
+    foreach($i in 0..2){
+        $v=ConvertFrom-MapPanelPayload $samLines[$i+1]
+        if($v.plan -ne $samCache -or $v.total -ne @(3034,3033,3033)[$i] -or $v.n -lt 0 -or $v.n -gt $v.total){
+            throw 'Different SAM training shards'
+        }
+        $count+=$v.n
+    }
+    $d.samLand=@{n=$count;total=9100;ready=$false}
+    if($samLines.Count -eq 6){
+        $stamp=ConvertFrom-MapPanelPayload $samLines[5]
+        if($stamp.plan -ne $samCache -or $stamp.n -ne 9100 -or $samLines[4] -ne "$($stamp.index)  index.json"){
+            throw 'Wrong SAM training index'
+        }
+        $d.samLand=@{n=$stamp.n;total=9100;ready=$true;index=$stamp.index}
+    }
+}
+Add-MapDecoderStudy 'land-sam-features-v4' 'samFeatures' 'b6fcfd01464896009f8cd4914cb87f10c8d91814df29eb10edc22adb74fea767' `
+    $supportAudit @('detector','interactive','dual') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
