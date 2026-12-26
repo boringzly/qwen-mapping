@@ -64,7 +64,7 @@ def cli():
     t.add_argument("--parcel-positive", type=float, default=0., help="Override foreground weight for parcel lines")
     t.add_argument("--land-d4", action="store_true", help="Synchronized flips and quarter turns for broad land-cover queries")
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
-    t.add_argument("--map-teacher", choices=("land","change","sam","both","all"), help="Verified training-only spatial guidance")
+    t.add_argument("--map-teacher", choices=("land","change","sam","both","all","land_sam"), help="Verified training-only spatial guidance")
     t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
     t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")

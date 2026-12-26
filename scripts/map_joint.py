@@ -34,10 +34,10 @@ def enabled(name):
     return scale.enabled(JOBS[name][0])
 
 
-def args(name,resume=None):
-    base,mode,weight,vision=JOBS[name]
+def args(name,resume=None,*,root=ROOT,jobs=JOBS):
+    base,mode,weight,vision=jobs[name]
     cmd=scale.args(base,resume)
-    cmd[cmd.index("--out")+1]=str(ROOT/name)
+    cmd[cmd.index("--out")+1]=str(root/name)
     cmd[cmd.index("--vision-lr")+1]=vision
     if mode:
         cmd.extend(["--map-teacher",mode,"--map-source",str(MAP),"--map-weight",str(weight)])
@@ -49,14 +49,14 @@ def expected():
                 lanes=[list(x) for x in LANES],plans={n:args(n) for n in JOBS})
 
 
-def verified(name):
-    from qwen_rs.map_supervision import MapSupervision
-    _,mode,weight,vision=JOBS[name]
-    rec=atlas.verify_run(name,ROOT,args(name),"fresh",enabled(name),scale.WEIGHTS,PARAMS,
+def verified(name,*,root=ROOT,jobs=JOBS):
+    from qwen_rs.land_guidance import build_supervision
+    base,mode,weight,vision=jobs[name]
+    rec=atlas.verify_run(name,root,args(name,root=root,jobs=jobs),"fresh",scale.enabled(base),scale.WEIGHTS,PARAMS,
             digest_train=DIGEST,steps=STEPS,units=scale.UNITS,pairs=scale.PAIRS_TRAIN,
             land=scale.LAND,overrides=dict(balance_sources=False,lr=5e-5,vision_lr=float(vision)))
-    actual=parse(ROOT/name/"final"/"rs.json").get("map_supervision")
-    require(actual==(MapSupervision(MAP,mode,DIGEST,weight).meta if mode else None),"Teacher mismatch")
+    actual=parse(root/name/"final"/"rs.json").get("map_supervision")
+    require(actual==(build_supervision(MAP,mode,DIGEST,weight).meta if mode else None),"Teacher mismatch")
     return rec
 
 
@@ -70,24 +70,24 @@ def prepare():
     write(ROOT/"ready.json",expected())
 
 
-def run(name,phase):
+def run(name,phase,*,root=ROOT,jobs=JOBS):
     import torch
     torch.set_num_threads(2)
-    require(name in JOBS and phase in zoom.PHASES and torch.cuda.device_count()==1,"Unknown job or device")
-    folder=ROOT/name
+    require(name in jobs and phase in zoom.PHASES and torch.cuda.device_count()==1,"Unknown job or device")
+    folder=root/name
     if phase=="train":
         scale.validate()
-        train_run(folder,DIGEST,lambda resume:args(name,resume),init_hash=zoom.SHA,timeout=28800)
-        record=verified(name)
+        train_run(folder,DIGEST,lambda resume:args(name,resume,root=root,jobs=jobs),init_hash=zoom.SHA,timeout=28800)
+        record=verified(name,root=root,jobs=jobs)
         write(folder/"checked.json",record)
     else:
-        record=verified(name)
+        record=verified(name,root=root,jobs=jobs)
         require(parse(folder/"checked.json")==record,"Model changed")
         if phase=="segment":
             from scripts.extension_eval import run as segment
-            segment(name,base=folder,results_root=ROOT,digest=record["sha256"],probe_masks=True)
+            segment(name,base=folder,results_root=root,digest=record["sha256"],probe_masks=True)
         else:
-            evaluate(name,phase,root=ROOT,diagnostics=True,probe_masks=phase=="change")
+            evaluate(name,phase,root=root,diagnostics=True,probe_masks=phase=="change")
 
 
 if __name__=="__main__":

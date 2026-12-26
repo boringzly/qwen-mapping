@@ -1477,6 +1477,68 @@ if($d.scaleChange -and (Test-Path -LiteralPath $verifiedJobs)){
         $d.transfers[$name].agreement=$trial.rows
     }
 }
+$pairFile=Join-Path $PSScriptRoot '../docs/CHANGE_EXPERT_AUDIT.json'
+if($d.changeExpert.stage -eq 'complete' -and $d.transfers.q_land -and $d.transfers.p_change.agreement -and
+   $d.transfers.q_change.agreement -and (Test-Path -LiteralPath $pairFile)){
+    $pair=[IO.File]::ReadAllText($pairFile)|ConvertFrom-Json -AsHashtable
+    $pairHash=(Get-FileHash -LiteralPath $pairFile).Hash.ToLower()
+    $evidence=@((& $Connect -Command 'cd work/runs/maps-v1 && sha256sum cd-expert/{scores,inference}.json cd-encoding/index.json cd-expert-audit/{plan,scores}.json') -split '\r?\n'|Where-Object {$_})
+    if($pair.plan -ne '5ccf8c7d163e6630841393f406af475d4c16e6c61fbcf809f5c293db37007bbc' -or
+       $pair.source -ne 'b83d725d8d66cee428f4dd6953ae3e0d4e14c2355df593f7222e6d6485d64ad6' -or
+       $pair.n -ne 22248 -or $pair.val -ne $d.scaleChange.val -or $pair.routing.Count -ne 4 -or
+       $evidence.Count -ne 5 -or $evidence[0] -ne "$($pair.source)  cd-expert/scores.json" -or
+       $evidence[1] -ne "$($pair.inference)  cd-expert/inference.json" -or
+       $evidence[2] -ne "$($pair.index)  cd-encoding/index.json" -or
+       $evidence[3] -ne "$($pair.plan)  cd-expert-audit/plan.json" -or
+       $evidence[4] -ne "$pairHash  cd-expert-audit/scores.json"){throw 'Changed paired change evidence'}
+    $fields=$limits+@('cd','small','small_miss','tiny_miss')
+    foreach($mode in 'rgb','rgb_vae'){
+        foreach($field in $fields){
+            if($pair.rows[$mode][$field] -ne $d.changeExpert.rows[$mode][$field]){throw "Different expert score $field"}
+        }
+    }
+    $query=$d.transfers.q_land.rows.adapt_query.change
+    $item=@{change=$pair.rows.rgb_vae;vs_control=$pair.paired;vs_qwen=$pair.vs_query}
+    Test-ChangeComparison $item $pair.rows.rgb $query $d.joint.tiles $limits
+    foreach($job in 'adapt_query','q_land','q_change','p_change'){
+        $row=$pair.routing[$job]
+        $before=if($job -eq 'adapt_query'){$query}else{$d.transfers[$job].rows[$job].change}
+        foreach($field in $fields){
+            if($row.original[$field] -ne $before[$field]){throw "Different 4B result $job $field"}
+            if($job -in 'q_change','p_change' -and $row.resnet[$field] -ne $d.transfers[$job].agreement.both.change[$field]){
+                throw "Changed original review $job $field"
+            }
+        }
+        $item=@{change=$row.rgb_vae;vs_control=$row.vs_resnet;vs_qwen=$row.vs_qwen}
+        Test-ChangeComparison $item $row.resnet $before $d.joint.tiles $limits
+        foreach($field in 'any_empty','medium_empty','large_empty','empty_fp'){
+            if($row.rgb_vae[$field] -gt $before[$field]){throw "Added empty-scene area $job $field"}
+        }
+        if($row.n_vae -lt 0 -or $row.n_vae -gt 22248){
+            throw "Bad area selection $job"
+        }
+    }
+    $d.changeExpert.audit=$pair
+}
+$extra=@((& $Connect -Command @'
+root=work/runs/land-transfer-v1
+test -s "$root/ready.json" || exit 0
+sha256sum "$root/ready.json"
+for g in 0 1;do
+    state=waiting
+    if test -s "$root/lane$g.state";then state=$(cat "$root/lane$g.state");fi
+    if [[ "$state" == waiting || "$state" == running ]] && test -f "logs/land-transfer-$g.lock" && flock -n "logs/land-transfer-$g.lock" true;then state=inactive;fi
+    echo "$state"
+done
+for k in q_land_sam q_land_sam_strong q_land_strong q_land_light;do
+    if test -s "$root/$k.state";then cat "$root/$k.state";else echo pending;fi
+done
+'@) -split '\r?\n'|Where-Object {$_})
+if($extra.Count){
+    if($extra.Count -ne 7 -or $extra[0] -ne 'ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88  work/runs/land-transfer-v1/ready.json' -or
+       @($extra[1..6]|Where-Object {$_ -cnotmatch '^[a-z-]+$'}).Count){throw 'Unexpected land transfer status'}
+    $d.reserve=@{lanes=$extra[1..2];jobs=$extra[3..6]}
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){

@@ -64,6 +64,7 @@
 <label>查看 <select id="mpView"><option value="main">完整验证</option><option value="queue">训练队列</option><option value="fp">小变化与六项误报</option><option value="compare">与同结构基准配对</option></select></label></div>
 <div class="scroll" id="mpResults"></div>
 <p class="small" id="mpNote"></p>
+<p class="small" id="mpReserve" hidden></p>
 <details id="mpTransferReview" hidden open><summary>专家监督后的 4B · 分割与变化同组对比</summary>
 <div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
 <p id="mpTransferSummary" class="small"></p>
@@ -184,6 +185,17 @@
 <p class="small" id="mpTemporalStage"></p>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
+<details id="mpPairComparison" open hidden>
+<summary>冻结 FLUX.2 编码对变化检测的影响</summary>
+<p id="mpPairEffect"></p>
+<p id="mpPairTrade" class="small"></p>
+<div class="flex"><label>千问主模型 <select id="mpPairPick"></select></label></div>
+<p class="small">固定同一条复核规则。千问预测非空且占比不超过 1% 时，采用专家面积更小的整张掩膜，包括空掩膜。其他情况保留千问。下表在同一批 22,248 对上离线复算，只使用预测面积做选择。</p>
+<div class="scroll" id="mpPairRoute"></div>
+<p id="mpPairRouteEffect" class="small"></p>
+<div class="scroll" id="mpPairRouteFP"></div>
+<p class="small">小变化有 3,964 对。历史限制要求全漏少于 875 对且六项误报均不超过历史上限。两种专家单独运行时的误报可查上表。这里使用冻结的图像编码器，未生成地图或伪标签，也未更换默认推理。</p>
+</details>
 <div id="mpAlignedPicker" hidden>
 <label>同图对照 <select id="mpAlignedImage"></select></label>
 <label id="mpDecoderLabel" hidden>地图解码器 <select id="mpDecoder"><option value="rgb_vae">原编码地图</option><option value="context">多尺度</option><option value="boundary">多尺度加边界监督</option></select></label>
@@ -286,6 +298,12 @@ $('Stamp').textContent=d.updated+' · 北京时间';
 step('SAM 3.1 训练边界',d.evidence,4096,d.confirmed?'有边界证据 '+num(d.confirmed.nonempty)+' 张':'仅采纳与人工标签吻合的边缘');
 step('FLUX.2 生成标签',d.maps,200,'先核验 20 条，再汇总 200 条');
 const order=d.queue[0].flatMap((k,i)=>[k,d.queue[1][i]]);
+if(d.reserve){
+ const names=['分割加 SAM 边界 0.3','分割加 SAM 边界 0.8','仅分割监督 0.8','仅分割监督 0.1'];
+ const state=k=>({inactive:'未运行',cutoff:'已截止',waiting:'等待原队列',pending:'未启动',paused:'暂停',blocked:'受阻',running:'运行中',complete:'完成',legacy:'检测评测',change:'变化评测',segment:'分割评测',train:'训练中'}[k]||st(k));
+ $('Reserve').hidden=false;
+ $('Reserve').textContent='查询解码后备实验按卡接续。12 月 28 日 08 时后不再开新组。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])).join('、')).join('。')+'。';
+}
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
 const scaleTitles={tiles:'原 4B',expanded:'扩量 · 来源平衡',uniform:'扩量 · 等权',adapt:'等权 · 提高学习率',adapt_query:'提高学习率 · 查询解码'};
 if(d.scaleSegment){
@@ -332,7 +350,7 @@ if(d.scaleChange){
   $('TransferReview').hidden=false;
   const pick=$('TransferPick');
   checked.forEach(k=>pick.add(new Option(title(k)+' ('+k+')',k)));
-  pick.value=checked.includes('q_change')?'q_change':checked[0];
+  pick.value=checked.includes('q_land')?'q_land':checked.includes('q_change')?'q_change':checked[0];
   pick.onchange=()=>{
    const k=pick.value,t=d.transfers[k],b=t.rows[t.base],v=t.rows[k],e=t.effects;
    const pair=[['同结构基准',b],['本次 4B',v]],transition=e.change.transition;
@@ -356,6 +374,24 @@ if(d.scaleChange){
    fpTable('TransferErrors',[['历史上限',d.joint.tiles],...rows.map(([label,x])=>[label,x.change])]);
   };
   pick.onchange();
+ }
+ if(d.changeExpert?.audit){
+  const v=d.changeExpert.audit, c=v.paired, x=v.rows.rgb_vae, a=v.rows.rgb;
+  const names={adapt_query:'查询解码基准',q_land:'查询解码加分割监督',p_change:'常规解码加变化监督',q_change:'查询解码加变化监督'};
+  const menu=$('PairPick');
+  $('PairComparison').hidden=false;
+  $('PairEffect').textContent='固定相同的 72.9 万参数解码器、13,200 对训练样本和初始化。加入 FLUX.2 图像编码后，整体变化 IoU 从 '+pct(a.cd)+' 升至 '+pct(x.cd)+'，小变化 IoU 从 '+pct(a.small)+' 升至 '+pct(x.small)+'。两者差值分别为 '+ci(c.all)+' 和 '+ci(c.small)+' 个百分点，方括号为按影像对估算的 95% 区间。';
+  $('PairTrade').textContent='与局部 RGB 相比，找回 '+num(c.transition.gain[0])+' 对小变化，原已命中的 '+num(c.transition.loss[0])+' 对变为全漏。加入编码后，12,603 对空标注中仍有 '+num(x.any_empty)+' 对误报。单独使用未通过历史限制。';
+  for(const [k,name] of Object.entries(names))menu.add(new Option(name+' ('+k+')',k));
+  menu.onchange=()=>{
+   const o=v.routing[menu.value],e=o.vs_resnet,t=o.vs_qwen.transition;
+   const rows=[['千问单模型',o.original,0],['复核 · ResNet34',o.resnet,o.n_resnet],['复核 · RGB 加 FLUX.2 编码',o.rgb_vae,o.n_vae]];
+   grid('PairRoute',['方案','换图 / 对','变化 IoU','小变化 IoU','小变化全漏','极小全漏','小变化 IoU ≥50% / 对','历史限制','高于单模型的误报项'],rows.map(([label,m,n])=>[label,num(n),pct(m.cd),pct(m.small),num(m.small_miss),num(m.tiny_miss),num(m.areas.small.half),m.passed?'通过':'未通过',m===o.original?'参照':fields.filter(f=>m[f]>o.original[f]).length+' / 6']));
+   $('PairRouteEffect').textContent='采用带 FLUX.2 编码的专家复核，较千问单模型找回 '+num(t.gain[0])+' 对小变化，另有 '+num(t.loss[0])+' 对变为全漏。相对 ResNet34 复核，整体 IoU 差值为 '+ci(e.all)+' 个百分点，小变化 IoU 差值为 '+ci(e.small)+' 个百分点。';
+   fpTable('PairRouteFP',[['历史上限',d.joint.tiles],...rows]);
+  };
+  menu.value='q_land';
+  menu.onchange();
  }
  fpTable('ScaleFalse',keys.map(k=>[scaleTitles[k],r[k].recovery]));
  grid('ScaleTrade',['单份权重','变化精确率','变化召回率','较大变化 IoU','较大变化召回率','目标检测 F1@50'],keys.map((k,i)=>{

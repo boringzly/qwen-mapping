@@ -314,10 +314,11 @@ def train(a):
         adam_epsilon=1e-6, resume_from_checkpoint=a.resume)
     train_set, valid, _ = datasets(a.data, a.size, tuning.native_fusion)
     if getattr(a,"map_teacher",None):
-        from .map_supervision import MapSupervision, digest
+        from .land_guidance import build_supervision
+        from .map_supervision import digest
         if getattr(a,"zoom_land",False) or getattr(a,"zoom_change",False):
             raise ValueError("Use aligned unzoomed grids for map supervision")
-        train_set.map_teacher=MapSupervision(a.map_source,a.map_teacher,
+        train_set.map_teacher=build_supervision(a.map_source,a.map_teacher,
                                      digest(Path(a.data)/"instructions_train.jsonl"),a.map_weight)
         settings["map_supervision"]=train_set.map_teacher.meta
     settings["nir_mode"] = a.nir_mode
