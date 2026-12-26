@@ -26,6 +26,9 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 
 
 def route(task,prompt,shape,mode):
+    if mode=="auto":
+        from qwen_rs.auto_experts import decide
+        return decide(task,prompt,[shape]*(2 if task=="change" else 1))[:2]
     if task=="detect":
         return "boxes",None
     if mode in ("temporal","temporal-small"):
@@ -53,6 +56,22 @@ def route(task,prompt,shape,mode):
 
 @torch.inference_mode()
 def experts(pred,inputs,prompt,folder,mode):
+    if mode=="auto":
+        from qwen_rs.auto_experts import LAND, TEMPORAL, decide
+        shapes = [tuple(image.shape[-2:]) for image in inputs.get("native",())]
+        choice,label,reason = decide(pred["task"],prompt,shapes)
+        if choice in (LAND,TEMPORAL):
+            images = [v.permute(1,2,0).contiguous().cpu().numpy() for v in inputs["native"]]
+            if choice==LAND:
+                from scripts.code_predict import predict
+                info = predict(images[0],label,folder,choice)
+            else:
+                from scripts.temporal_predict import predict
+                info = predict(images,folder,select_small=True)
+        else:
+            info = dict(route=choice,selected="boxes" if choice=="boxes" else "mask.png")
+        info.update(requested="auto",reason=reason,original="boxes" if pred["task"]=="detect" else "mask.png")
+        return info
     if pred["task"]=="detect":
         return dict(route="boxes",selected="boxes")
     images=[v.permute(1,2,0).contiguous().cpu().numpy() for v in inputs["native"]]

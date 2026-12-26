@@ -18,6 +18,7 @@
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
 <div id="mpHighlights" hidden>
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
+<button id="mpSeeAuto" type="button" hidden>看三任务统一调度</button>
 <button id="mpSeeSampling" type="button" hidden>看局部偏移掩膜</button>
 <button id="mpSeeSupport" type="button" hidden>看联合监督前后</button>
 <button id="mpSeeOffsets" type="button" hidden>核对训练图的标注位置</button>
@@ -149,6 +150,19 @@
 <div class="scroll" id="mpResults"></div>
 <p class="small" id="mpNote"></p>
 <p class="small" id="mpReserve" hidden></p>
+<details id="mpAuto" hidden open><summary>千问自动调用专家 · 同一份 4B 权重的三任务对照</summary>
+<div class="flex"><label>4B 检查点 <select id="mpAutoPick"></select></label>
+<button id="mpAutoGallery" type="button">查看所用分割专家的地图和掩膜</button></div>
+<p id="mpAutoNote"></p>
+<div class="scroll" id="mpAutoResults"></div>
+<p id="mpAutoTrade"></p><div class="scroll" id="mpAutoFp"></div>
+<div class="scroll" id="mpAutoDelta"></div>
+<details><summary>小变化漏检来自清空还是替换</summary>
+<div class="scroll" id="mpAutoActions"></div>
+<p class="small">千问预测面积在 (0, 1%] 且专家面积更小时，自动模式采用专家整图。前两行分别只允许一种操作，最后一行合用。找回与新增全漏均相对当前 4B 原始掩膜。</p>
+</details>
+<p class="small">固定预测重放。500 张卫星图的两套问法各 1,000 条，22,248 对双时相影像，2,784 张检测图。主表使用原问法。两种问法都能识别到同一地类，三个起点调用相同地图专家。此项使用额外权重，不能视为单模型得分或开放问法测试。只在显式开启 --experts auto 时调用。</p>
+</details>
 <details id="mpTransferReview" hidden open><summary>专家监督后的 4B · 分割与变化同组对比</summary>
 <div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
 <details id="mpTransferSet" hidden open><summary>同一解码器下，额外监督对召回和定位的影响</summary>
@@ -544,6 +558,32 @@ if(d.scaleChange){
    fpTable('TransferErrors',[['历史上限',d.joint.tiles],...rows.map(([label,x])=>[label,x.change])]);
   };
   pick.onchange();
+ }
+ if(d.autoExperts){
+  const s=d.autoExperts,pick=$('AutoPick'),segments=s.segment;
+  $('Auto').hidden=false;
+  jumpTo('Auto','SeeAuto');
+  for(const job of ['q_all','p_all','q_change'])pick.add(new Option(title(job)+' ('+job+')',job));
+  pick.onchange=()=>{
+   const k=pick.value,r=d.transfers[k].rows[k],m=s.rows[k],g=m.effects.change,a=r.change,b=m.change;
+   const show=(label,seg,v,det)=>[label,...seg.seven.map(pct),pct(v.cd),pct(v.small),num(v.small_miss),num(v.areas.small.half),pct(det.f1)];
+   grid('AutoResults',['推理方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','IoU ≥50% / 对','检测 F1@50'],[
+    show('原 4B',r.satellite,a,r.detector),show('自动调用专家',segments,b,m.detector)]);
+   $('AutoNote').textContent='用同一份 '+k+' 权重，分割调用千问视觉、SAM 3.1 和 FLUX.2 VAE。变化检测有 '+num(m.selected)+' 对采用专家结果，其中 '+num(m.cleared)+' 对改为空掩膜。检测保留 4B 的框。';
+   $('AutoTrade').textContent='相比原 4B，减少 '+num(g.empty.removed)+' 对空图误报，新增 '+num(g.empty.added)+' 对。小变化找回 '+num(g.transition.gain[0])+' 对，另有 '+num(g.transition.loss[0])+' 对转为全漏。'+(b.passed?'通过':'未通过')+'历史漏检与六项误报约束。';
+   grid('AutoDelta',['调整后减原 4B','七类 mIoU','边界 F1','变化 IoU','小变化 IoU'],[['百分点 [95% 区间]',...[m.effects.satellite.macro,m.effects.satellite.edge,g.all,g.small].map(ci)]]);
+   fpTable('AutoFp',[['历史上限',d.joint.tiles],['原 4B',a],['自动调用专家',b]]);
+   grid('AutoActions',['变化复核','替换 / 对','找回','新增全漏','其中原 IoU ≥50%','减少空图误报','小变化 IoU','小变化 IoU ≥50% / 对','通过历史约束'],
+    [['confirm','专家为空时清空'],['smaller','仅换用更小的非空掩膜'],['both','自动模式 · 两者合用']].map(([key,label])=>{
+     const x=d.transfers[k].agreement[key],f=x.from_qwen;
+     return [label,num(x.n_expert),num(f.transition.gain[0]),num(f.transition.loss[0]),num(f.transition.loss[3]),num(f.empty.removed),pct(x.change.small),num(x.change.areas.small.half),x.change.passed?'是':'否'];
+    }));
+  };
+  pick.onchange();
+  $('AutoGallery').onclick=()=>{
+   $('SamColorPick').value='to_center_boundary';
+   $('SamColorExample').click();
+  };
  }
  if(d.transferControls){
   const panel=$('Controls'),pick=$('ControlsPick'),pairs=[];

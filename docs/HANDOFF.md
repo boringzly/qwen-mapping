@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 27 日 06:10（北京时间）。** p_all、q_all 三项任务均验证完成，68 版原始结果、81 版配对对照和 85 版变化专家选择复算均已独立复核并归档。[自动调度](AUTO_EXPERTS.md)使用 83 版固定预测重放，84 版在镜像内真实执行三个任务各一组开关对照，结果均符合预期。服务器命令入口用 `tools/maps-1227-84`。q_all 的七类 mIoU 与边界 F1 升至 55.45%、25.93%，变化 IoU 为 36.92%，空图误报少 302 对，同时小变化全漏从 539 到 682 对。仍须显式传 `--experts auto`。本机[看板](http://127.0.0.1:17869/#mpAuto)对照三份 4B 检查点、清空与非空换图各自的影响。
+
+- p_strong、q_strong 于 05:52 接续训练，06:09 约 845、850 / 6,792 步。两项均完成后，先查四个 `train/segment/change/legacy` 完成标记、状态 complete、报告，再用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_strong q_strong` 及 `--check`，然后用 `tools/maps-1227-81` 的 `scripts.transfer_controls p_strong q_strong` 及 `--check`。仅归档 SHA-256 一致的汇总。85 版 `scripts.transfer_agreement` 只用于 change、both、all 配置。后备控制器依赖原 `mapping.py` 摘要，保留 `tools/maps-1226-59` 原部署和原锁。
+- 80 版 land-group 正在验证，06:09 已到 200 / 500。完成并释放锁后，先查六项摘要并独立复算。22 版双时相 cd-fusion 六个分片仍在验证，73 版等待。两张卡有软件温控，近期未见硬件温控或 Xid，磁盘剩余约 634 GB。运行中的作业无需重启。
+
+## 上次位置对照与监督核查
+
 **12 月 27 日 05:09（北京时间）。** [74 版交叉对照](LAND_MIXER.md)六项摘要与额外独立复算一致，已归档。联合校正七类 mIoU 55.44%、边界 F1 26.25%，属于给定地类的地图专家。看板按显示方向换算相反方向的配对差值和区间。原预测与权重不变。05:10 用浏览器核对了四组单项改动、训练专家统计、五项交叉比较、同图掩膜、8 组 4B 和 18 种地图方案，未见页面异常。
 
 - 两张 GPU 的 p_all、q_all 训练和分割标记齐全，正在验证变化，检测尚未完成。待四个标记、状态 complete、报告更新后，先用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_all q_all` 及 `--check`。再用 `tools/maps-1227-81` 的 `scripts.transfer_controls p_all q_all` 及 `--check`，区别于只支持 change 和 both 的 `transfer_agreement`。把前者位于 `work/runs/maps-v1/transfer-audit` 的同名汇总和后者位于 `work/runs/maps-v1/transfer-controls` 的同名汇总，按 SHA-256 核对后分别归档为 `docs/TRANSFER_AUDITS/模型名.json` 与 `模型名-controls.json`。先归档前者。看板按两种文件名识别。

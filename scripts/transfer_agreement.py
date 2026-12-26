@@ -13,7 +13,7 @@ from scripts.scale_change_audit import counts_by_id
 
 SOURCE = "93e284e951782a6b48cd7273d7e8eb72c3fe098a8c12bd11130557bb46b6abce"
 
-TEACHERS = {prefix+"_"+mode:mode for prefix in ("p","q") for mode in ("change","both")}
+TEACHERS = {prefix+"_"+mode:mode for prefix in ("p","q") for mode in ("change","both","all")}
 
 
 def replay(job):

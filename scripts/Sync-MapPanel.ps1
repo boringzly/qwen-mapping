@@ -1826,6 +1826,55 @@ if($d.scaleChange -and (Test-Path -LiteralPath $verifiedJobs)){
             $d.transferControls[$job]=$report.controls
         }
     }
+    $autoPath=Join-Path $PSScriptRoot '../docs/AUTO_EXPERTS_AUDIT.json'
+    if($d.samCodeCheck -and (Test-Path -LiteralPath $autoPath)){
+        $proof=@((& $Connect -Command 'cd work/runs/maps-v1/auto-experts && sha256sum audit.json && base64 -w0 checked.json') -split '\r?\n'|Where-Object {$_})
+        $autoDigest='24e7c8c77379a81ec0f897a7485501530ccbc2148739dbf1b8a79da56c49116f'
+        $dispatch=[IO.File]::ReadAllText($autoPath)|ConvertFrom-Json -AsHashtable
+        $inputs=$dispatch.plan
+        if($proof.Count -ne 2 -or $proof[0] -ne "$autoDigest  audit.json" -or
+           (ConvertFrom-MapPanelPayload $proof[1]).sha -ne $autoDigest -or
+           (Get-FileHash -LiteralPath $autoPath).Hash -ne $autoDigest -or
+           $inputs.train -ne $d.train -or $inputs.sat -ne $d.scaleSegment.val -or $inputs.cd -ne $d.scaleChange.val -or
+           $inputs.arm -ne 'to_center_boundary' -or $inputs.policy -ne 'both' -or
+           $inputs.land -ne (Get-FileHash -LiteralPath $joinedFile).Hash -or
+           $dispatch.segment.unique -ne 500 -or $dispatch.segment.groups -ne 79 -or
+           $dispatch.segment.n -ne 1000 -or $dispatch.segment.wordings -ne 2 -or $dispatch.rows.Count -ne 3){
+            throw 'Wrong joint expert comparison'
+        }
+        foreach($i in 0,1){
+            if($dispatch.segment.seven[$i] -ne $d.samCodeCheck.rows.to_center_boundary.seven[$i]){
+                throw 'Different dispatched land scores'
+            }
+        }
+        foreach($name in 'q_change','p_all','q_all'){
+            $prior=$d.transfers[$name].rows[$name]
+            $v=$dispatch.rows[$name]
+            $e=$v.effects.change
+            if(!$prior -or $prior.weights -ne $v.weights -or $hashes[$name] -ne $inputs.sources[$name] -or
+               $prior.detector.f1 -ne $v.detector.f1 -or $prior.satellite.routed -ne 1000 -or
+               $prior.satellite_alt.routed -ne 1000 -or $v.change.areas.small.n -ne 3964 -or
+               $v.selected -lt $v.cleared -or $v.selected -gt 22248 -or
+               $v.change.small_miss -ne $prior.change.small_miss+$e.transition.loss[0]-$e.transition.gain[0]){
+                throw "Wrong frozen model in expert replay $name"
+            }
+            $replay=$d.transfers[$name].agreement
+            if(!$replay -or $replay.both.change.cd -ne $v.change.cd -or $replay.both.change.small -ne $v.change.small -or
+               $replay.both.change.small_miss -ne $v.change.small_miss -or $replay.both.n_expert -ne $v.selected -or
+               $replay.confirm.n_expert+$replay.smaller.n_expert -ne $v.selected -or $replay.confirm.n_expert -ne $v.cleared -or
+               $replay.confirm.from_qwen.transition.loss[0]+$replay.smaller.from_qwen.transition.loss[0] -ne $e.transition.loss[0] -or
+               $replay.confirm.from_qwen.transition.gain[0]+$replay.smaller.from_qwen.transition.gain[0] -ne $e.transition.gain[0]){
+                throw "Mismatch with expert policy replay $name"
+            }
+            $passes=$v.change.small_miss -lt 875
+            foreach($f in $limits){
+                if($v.change[$f] -ne $prior.change[$f]+$e.fp_delta[$f]){throw 'Wrong expert error delta'}
+                $passes=$passes -and $v.change[$f] -le $d.joint.tiles[$f]
+            }
+            if($passes -ne $v.change.passed){throw 'Incorrect historical error constraints'}
+        }
+        $d.autoExperts=$dispatch
+    }
 }
 $pairFile=Join-Path $PSScriptRoot '../docs/CHANGE_EXPERT_AUDIT.json'
 if($d.changeExpert.stage -eq 'complete' -and $d.transfers.q_land -and $d.transfers.p_change.agreement -and

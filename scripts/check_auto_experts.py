@@ -1,0 +1,75 @@
+"""Run real native RGB inference with and without dispatch, without reading any validation mask."""
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from PIL import Image
+import torch
+
+from qwen_rs.data import records
+from qwen_rs.auto_experts import LAND, TEMPORAL
+from qwen_rs.change_agreement import select
+from scripts import auto_expert_audit as replay
+from scripts.map_data import CD, CD_SHA, SAT, SAT_SHA, key
+from scripts.night import EVAL, check_val, checksum, parse, require
+
+
+def read_mask(root,name):
+    with Image.open(root/name) as image:
+        a = np.array(image)
+    require(np.isin(a,[0,255]).all(),"Not a binary mask")
+    return a>0
+
+
+def run():
+    require(__debug__ and not torch.cuda.is_available(),"Use CPU image")
+    ckpt = replay.trial.map_joint.ROOT/"q_all"/"final"
+    path = replay.trial.OUT/"q_all.json"
+    require(checksum(path)==replay.JOBS["q_all"] and
+            checksum(ckpt/"rs.safetensors")==parse(path)["rows"]["q_all"]["weights"],"Wrong 4B checkpoint")
+    legacy,sha,_ = EVAL["legacy"]
+    for task,root,digest in (("segment",SAT,SAT_SHA),("change",CD,CD_SHA),("detect",legacy,sha)):
+        check_val(root,digest)
+        row,_,_,prompts = next(v for v in records(root,"val") if v[1]==task and v[2]=="default")
+        cmd = [sys.executable,"mapping.py","predict","--checkpoint",str(ckpt),"--prompt",prompts[-1],
+               "--threshold","0.3","--images",*[str(root/f) for f in row["images"]]]
+        with TemporaryDirectory() as tmp:
+            old,auto = Path(tmp)/"baseline",Path(tmp)/"automatic"
+            for dest,args in ((old,[]),(auto,["--experts","auto"])):
+                result = subprocess.run([*cmd,*args,"--out",str(dest)],stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.PIPE)
+                if result.returncode:
+                    kind = result.stderr.decode(errors="replace").strip().splitlines()
+                    raise RuntimeError("Inference failed for "+task+": "+(kind[-1].split(":")[0] if kind else "unknown"))
+            before,after = (parse(f/"result.json") for f in (old,auto))
+            info = after.pop("experts")
+            require(after==before and after["task"]==task and info["requested"]=="auto","Changed Qwen output")
+            if task=="detect":
+                require(info["route"]==info["selected"]=="boxes" and "boxes" in after,"Wrong box routing")
+            else:
+                require(checksum(old/"mask.png")==checksum(auto/"mask.png"),"Changed original mask")
+                chosen = read_mask(auto,info["selected"])
+                if task=="segment":
+                    tile = key(row)
+                    folder = replay.maps.OUT
+                    meta = parse(folder/"audit.json")
+                    require(checksum(folder/"audit.json")==replay.MAP and
+                            checksum(folder/"index.json")==meta["index"] and
+                            checksum(folder/(tile+".npz"))==parse(folder/"index.json")[tile],"Changed map")
+                    with np.load(folder/(tile+".npz"),allow_pickle=False) as f:
+                        reference = f[replay.ARM]
+                    require(info["route"]==LAND and info["label"]==row["foreground"] and
+                            np.array_equal(chosen,reference==info["label"]) and
+                            np.array_equal(np.asarray(Image.open(auto/info["class_ids"])),reference),
+                            "Mismatch with sealed segmentation")
+                else:
+                    q,expert = read_mask(auto,"mask.png"), read_mask(auto,info["proposal"])
+                    require(info["route"]==TEMPORAL and np.array_equal(chosen,select("both",q,expert)),
+                            "Incorrect temporal selection")
+            print("Verified",task,info["route"],info["selected"],flush=True)
+
+
+if __name__ == "__main__":
+    run()
