@@ -100,6 +100,8 @@
 <p id="mpPeerStage"></p>
 <div class="scroll" id="mpPeerScores"></div>
 <div class="scroll" id="mpPeerEffects"></div>
+<p id="mpPeerFinding"></p>
+<button id="mpPeerShow" type="button" hidden>查看同一幅图校正前后的地图、掩膜与误差</button>
 </section>
 <p class="small">只看训练图。每张图用两个不重叠区域分别估计位移，再互换检查。黄色线表示人工标注的类别边界。相同影像并排显示，拖动滑块可隐藏边线。边缘相符仅提供位置线索，不能证明标签有误。</p>
 <div class="flex"><label>训练样例 <select id="mpOffsetPick"></select></label>
@@ -349,6 +351,15 @@
 </details>
 <details id="mpLatentStudy" hidden open><summary>千问视觉与 FLUX.2 编解码器 · 从影像生成分类地图</summary>
 <p id="mpLatentProgress"></p>
+<section id="mpPalette" hidden>
+<b>生成地图前，先用 SAM 3.1 提供地类位置</b>
+<p id="mpPaletteState"></p>
+<p class="small">四组共用一套图例和 FLUX.2 VAE。分别使用原分类分支或经相对校正训练的 SAM 融合分支，生成前保留地类概率或加大候选类别之间的差距。原分支未锐化组复用已封存的边界加权结果。只训练另三组的地图修正层。</p>
+<div class="scroll" id="mpPaletteScores"></div><div class="scroll" id="mpPaletteEffects"></div>
+<div class="scroll" id="mpPaletteEdits"></div>
+<div id="mpPalettePrompt" hidden><label>对照方案 <select id="mpPalettePick"></select></label>
+<button id="mpPaletteShow" type="button">查看当前地类的地图和掩膜</button></div>
+</section>
 <details id="mpCodeLossStudy" hidden open><summary>地图生成对照 · 怎样保留地类和细边界</summary>
 <p id="mpCodeLossState"></p>
 <p class="small">冻结原分类分支，四组从同一生成权重出发。比较普通续训、强调跨地类单元、增加单元内类别监督和两者合用。推理均由 FLUX.2 VAE 解码，按固定图例取最近颜色，偏色像素全部计分。</p>
@@ -1027,6 +1038,10 @@ if(d.offsets?.peers){
   step('同组切片相对偏移对照',c.n,c.total,stage);
   $('PeerStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。三组在同一有效区，分别额外调整 0、'+num(t.moved)+'、'+num(w.moved)+' 张训练标注副本。验证图与标签保留原位。';
   if(c.audit){
+   const base=c.audit.rows.own_only,all=c.audit.rows.peer_all;
+   $('PeerFinding').textContent='与同一有效区的单图校正相比，增加全部候选后，七类边界 F1 从 '+pct(base.seven[1])+' 到 '+pct(all.seven[1])+'，道路边界 F1 从 '+pct(base.classes['道路'][1])+' 到 '+pct(all.classes['道路'][1])+'。七类 mIoU 的差值区间跨零，暂时保留原模型。';
+   $('PeerShow').hidden=false;
+   $('PeerShow').onclick=()=>{$('MixSelect').value='peer_all';$('SeeMix').click()};
    decoderScores('PeerScores',c.audit,{to_center:'原相对校正',...peerNames});
    samplingEffects('PeerEffects',c.audit,[['仅改变有效区','own_only − to_center'],['增加高一致性同组估计','peer_tight − own_only'],['增加全部符合条件的同组估计','peer_all − own_only'],['扩展到其余同组估计','peer_all − peer_tight']]);
   }
@@ -1391,6 +1406,24 @@ if(d.guidance){
   };
  }
 }
+const paletteNames={original_sharp:'原分类分支 · 锐化',center_soft:'SAM 引导 · 原概率',center_sharp:'SAM 引导 · 锐化'};
+if(d.paletteGuide){
+ const p=d.paletteGuide,stage={train:'三组同步训练步数',validation:'已解码影像',complete:p.audit?'已核验指令':'等待复核'}[p.stage];
+ $('Palette').hidden=false;
+ step('FLUX.2 · 调整地类概率和空间引导',p.n,p.total,stage);
+ $('PaletteState').textContent=stage+' '+num(p.n)+' / '+num(p.total)+'。'+(p.audit?'按原始地理位置和固定图例计分。':'完整验证和复算通过后显示精度。');
+ if(p.audit){
+  const a=p.audit;
+  decoderScores('PaletteScores',a,{to_center:'SAM 分类图',code_boundary:'原分类分支 · 原概率',...paletteNames});
+  samplingEffects('PaletteEffects',a,[['原分类分支下锐化','original_sharp − code_boundary'],['SAM 引导下锐化','center_sharp − center_soft'],['原概率下改用 SAM','center_soft − code_boundary'],['锐化后改用 SAM','center_sharp − original_sharp'],['同时改用 SAM 和锐化','center_sharp − code_boundary']]);
+  grid('PaletteEdits',['相对原边界加权组','接近图例','边界带错分率','改对像素','改错像素','净减少错分像素'],Object.entries(paletteNames).map(([k,label])=>{
+   const v=a.edits[k];
+   $('PalettePick').add(new Option(label,k));
+   return [label,pct(v.near/v.valid),pct(v.band_wrong/v.band),num(v.corrected),num(v.damaged),num(v.corrected-v.damaged)];
+  }));
+  $('PalettePrompt').hidden=false;
+ }
+}
 if(d.codeLoss){
  const p=d.codeLoss,stage={train:'四组同步训练',validation:'生成验证图',complete:p.audit?'已复算指令':'等待复算'}[p.stage];
  step('FLUX.2 · 边界和地类监督',p.n,p.total,stage);
@@ -1462,8 +1495,8 @@ if(d.latentDecoded?.audit){
  const data=d.latentDecoded,a=data.audit,p=data.projection;
  const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
  const more={supported:'拒绝邻域外类别',projected:'邻域内最近色',strict:'邻域和色距双重检查',rotated_strict:'旋转后双重检查'};
- const learned=d.codeLoss?.audit;
- const labels={...names,...(p?more:{}),...(learned?codeNames:{}),...(d.codeCheck?guardedNames:{}),...(d.samCodeCheck?otherChecks:{})},sel=$('LatentMode'),example=$('LatentExample');
+ const learned=d.codeLoss?.audit,guide=d.paletteGuide?.audit;
+ const labels={...names,...(p?more:{}),...(learned?codeNames:{}),...(d.codeCheck?guardedNames:{}),...(d.samCodeCheck?otherChecks:{}),...(guide?paletteNames:{})},sel=$('LatentMode'),example=$('LatentExample');
  $('LatentReview').hidden=false;jumpTo('LatentStudy','SeeLatent');
  const b=a.rows.both,c=a.rows.semantic,g=a.rows.generated;
  $('LatentFinding').textContent='七类 mIoU 依次为既有分割专家 '+pct(b.seven[0])+'、联合训练的分类分支 '+pct(c.seven[0])+'、局部修正生成图 '+pct(g.seven[0])+'。生成图相对只旋转修正量，'+comparePP(a.effects['generated − rotated']);
@@ -1479,8 +1512,8 @@ if(d.latentDecoded?.audit){
  d.fusionGallery.forEach((v,i)=>example.add(new Option(v.prompt,i)));
  function showLatent(){
   const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i];
-  const aligned=otherChecks[k]?k.slice(0,k.lastIndexOf('_')):guardedNames[k]?k.replace('checked_','code_'):codeNames[k]?'generated':k==='semantic'?'both':'semantic';
-  const compare=v.arms[aligned],effect=(otherChecks[k]?d.samCodeCheck:guardedNames[k]?d.codeCheck:codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
+  const aligned=paletteNames[k]?'code_boundary':otherChecks[k]?k.slice(0,k.lastIndexOf('_')):guardedNames[k]?k.replace('checked_','code_'):codeNames[k]?'generated':k==='semantic'?'both':'semantic';
+  const compare=v.arms[aligned],effect=(paletteNames[k]?guide:otherChecks[k]?d.samCodeCheck:guardedNames[k]?d.codeCheck:codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
   const reference=codeNames[aligned]||({to_center:'相对校正',mix_local:'局部偏移'})[aligned]||(aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支');
   const panels=[['遥感原图',row.image],['人工地图标签',row.label],[reference+'地图',compare.map],[labels[k],out.map],
     ['指令真值',row.truth],[reference+'掩膜',compare.mask],['本组掩膜',out.mask],['本组误差',out.errors]];
@@ -1508,6 +1541,7 @@ if(d.latentDecoded?.audit){
   sel.value=k;example.value=$('CodePick').value;showLatent();
   $('LatentGallery').scrollIntoView({block:'center'});
  };
+ if(guide)$('PaletteShow').onclick=()=>openTrial($('PalettePick').value);
  if(learned)$('CodeExample').onclick=()=>openTrial('code_boundary');
  if(d.codeCheck)$('ColorExample').onclick=()=>openTrial('checked_boundary');
  if(d.samCodeCheck)$('SamColorExample').onclick=()=>openTrial($('SamColorPick').value);

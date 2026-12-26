@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 27 日 07:04（北京时间）。** [80 版同组校正](LAND_OFFSETS.md)完成。控制器已退出，6 项摘要与独立复算通过，[汇总](LAND_GROUP_AUDIT.json)已归档。同一有效区内增加 3,318 张训练标注位置校正后，七类边界 F1 增加 0.295 个百分点，七类 mIoU 差值区间跨零，保留原调用方式。看板的同组校正入口、10 种同图对照、18 种地图模式、三组自动调度和 88 版训练进度均通过浏览器实测。
+
+- [88 版地图生成](LAND_CODE_LOSS.md)于 07:00 正式启动，07:04 到 600 / 4,552 步。仅使用 `tools/maps-1227-88`、`work/runs/maps-v1/palette-guidance-v3` 和 `logs/maps-palette-guidance-88.log`。86、87 版在试跑时发现 SAM 缓存来源及与千问索引同名的问题，未启动正式训练。88 版分别核验两个索引，15 项测试、训练图两步试跑和原生 RGB 三路解码均通过。原生 RGB 测试使用旧生成层和临时目录。训练、逐图验证、汇总与复算由一个控制器顺序执行。等待锁释放和七项摘要齐全后，按文档独立复算，再按 SHA-256 归档 `docs/PALETTE_GUIDANCE_AUDIT.json`。看板在此之前只显示进度。
+- 22 版双时相 cd-fusion 六分片合计 16,848 / 22,248 对，73 版已排好，等待完整结果与原锁释放。按[双时相复核](TEMPORAL_FUSION.md)接续。p_strong、q_strong 正常运行，07:03 进度 3,545、3,595 / 6,792，完成后的复核步骤见下节。两卡后面各有五组和两组后备，勿重启。当前磁盘剩约 633 GB，两卡仍有软件温控，未见近期 Xid 或硬件温控。
+
+## 统一调度与上次队列状态
+
 **12 月 27 日 06:10（北京时间）。** p_all、q_all 三项任务均验证完成，68 版原始结果、81 版配对对照和 85 版变化专家选择复算均已独立复核并归档。[自动调度](AUTO_EXPERTS.md)使用 83 版固定预测重放，84 版在镜像内真实执行三个任务各一组开关对照，结果均符合预期。服务器命令入口用 `tools/maps-1227-84`。q_all 的七类 mIoU 与边界 F1 升至 55.45%、25.93%，变化 IoU 为 36.92%，空图误报少 302 对，同时小变化全漏从 539 到 682 对。仍须显式传 `--experts auto`。本机[看板](http://127.0.0.1:17869/#mpAuto)对照三份 4B 检查点、清空与非空换图各自的影响。
 
 - p_strong、q_strong 于 05:52 接续训练，06:09 约 845、850 / 6,792 步。两项均完成后，先查四个 `train/segment/change/legacy` 完成标记、状态 complete、报告，再用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_strong q_strong` 及 `--check`，然后用 `tools/maps-1227-81` 的 `scripts.transfer_controls p_strong q_strong` 及 `--check`。仅归档 SHA-256 一致的汇总。85 版 `scripts.transfer_agreement` 只用于 change、both、all 配置。后备控制器依赖原 `mapping.py` 摘要，保留 `tools/maps-1226-59` 原部署和原锁。
