@@ -18,7 +18,8 @@
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
 <div id="mpHighlights" hidden>
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
-<button id="mpSeeAuto" type="button" hidden>看三任务统一调度</button>
+<button id="mpSeeAutoFusion" type="button" hidden>看双时相融合与三任务结果</button>
+<button id="mpSeeAuto" type="button" hidden>看原有三任务调度</button>
 <button id="mpSeeSampling" type="button" hidden>看局部偏移掩膜</button>
 <button id="mpSeeSupport" type="button" hidden>看联合监督前后</button>
 <button id="mpSeeOffsets" type="button" hidden>核对训练图的标注位置</button>
@@ -161,6 +162,24 @@
 <div class="scroll" id="mpResults"></div>
 <p class="small" id="mpNote"></p>
 <p class="small" id="mpReserve" hidden></p>
+<details id="mpAutoFusion" hidden open>
+<summary>千问调用双时相融合专家 · 三任务同一入口</summary>
+<div class="flex"><label>4B 检查点 <select id="mpAutoFusionPick"></select></label><code>--experts auto-fusion</code></div>
+<p id="mpAutoFusionFinding"></p>
+<div class="scroll" id="mpAutoFusionScores"></div>
+<p id="mpAutoFusionDelta"></p>
+<div class="scroll" id="mpAutoFusionErrors"></div>
+<p class="small">预测面积超过图幅 1% 时用双时相融合专家。其余取前景面积更小的掩膜，面积相同则保留千问。分割沿用 SAM 与 FLUX.2 地图专家，检测框由千问输出。七类为固定卫星验证，变化为 22,248 对，检测为 2,784 张。点击下方对照可查看其余调度方式。</p>
+<button id="mpGotoFusion" type="button">查看双时相专家与六项误报</button>
+<details id="mpFusionGallery" hidden open><summary>同图看收益与损失 · q_land</summary>
+<div class="flex"><label>固定样例 <select id="mpFusionExample"></select></label><b id="mpFusionPrompt"></b></div>
+<p id="mpFusionDetail"></p>
+<div class="mp-grid" id="mpFusionImages"></div>
+<p class="small" id="mpFusionCaption"></p>
+<p class="small">先按固定预测的结果分组，每组取验证清单中首对 512 像素样例。较大变化按是否达到 50% IoU 分组，小变化按是否完全漏检分组。样例用于对照，不能代表各组的平均效果。白色为命中，橙色为误报，蓝色为漏检。点击图片可放大。</p>
+<dialog id="mpFusionZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpFusionTitle"></b><button type="button" id="mpFusionClose">关闭</button></div><img id="mpFusionLarge" style="display:block;max-width:90vw;max-height:80vh;object-fit:contain" alt=""></dialog>
+</details>
+</details>
 <details id="mpAuto" hidden open><summary>千问自动调用专家 · 同一份 4B 权重的三任务对照</summary>
 <div class="flex"><label>4B 检查点 <select id="mpAutoPick"></select></label>
 <button id="mpAutoGallery" type="button">查看所用分割专家的地图和掩膜</button></div>
@@ -330,6 +349,26 @@
 <p class="small" id="mpPairStage"></p>
 <p class="small" id="mpPairVision"></p>
 <p class="small" id="mpTemporalStage"></p>
+<details open hidden id="mpFusionCD">
+<summary>双时相专家与千问联合调度 · 22,248 对</summary>
+<p id="mpFusionFinding"></p>
+<div class="scroll" id="mpFusionStandalone"></div>
+<div class="scroll" id="mpFusionEffects"></div>
+<div class="scroll" id="mpFusionErrors"></div>
+<p class="small">历史限制要求 3,964 对小变化中全漏少于 875 对，六项误报均不超限。原 31 个模型共同漏掉的 707 对单列统计。找回按至少重叠一个像素计算。差值与 95% 配对区间的单位为百分点。</p>
+<div class="flex"><label>千问检查点 <select id="mpFusionPick"></select></label></div>
+<p class="small">小范围复核沿用此前规则。当千问预测面积非零且不超过全图 1%，并且专家预测面积更小时，使用专家整张掩膜。只使用预测面积进行选择。</p>
+<div class="scroll" id="mpFusionRoutes"></div>
+<div class="scroll" id="mpFusionRouteFP"></div>
+<div id="mpSelectLarge" hidden>
+<div class="flex"><b>较大预测区域的调度对照</b><label>双时相专家 <select id="mpLargePick"></select></label></div>
+<p class="small">千问预测超过图幅 1% 时，双侧确认要求专家预测也超过 1%，单侧判断只看千问。同时复核小范围时沿用上表规则。图幅与预测均用原始分辨率，未修改判定阈值。</p>
+<div class="scroll" id="mpLargeScores"></div>
+<div class="scroll" id="mpLargeErrors"></div>
+<div class="scroll" id="mpLargeEffects"></div>
+<p id="mpLargeFinding"></p>
+</div>
+</details>
 <div class="scroll" id="mpPairScores"></div>
 <div class="scroll" id="mpPairErrors"></div>
 <details id="mpPairComparison" open hidden>
@@ -605,6 +644,51 @@ if(d.scaleChange){
   };
   pick.onchange();
  }
+ if(d.autoFusion){
+  const a=d.autoFusion,menu=$('AutoFusionPick');
+  $('AutoFusion').hidden=false;
+  jumpTo('AutoFusion','SeeAutoFusion');
+  for(const k of ['q_land','q_all','q_change','p_all'])menu.add(new Option(title(k)+' ('+k+')',k));
+  menu.onchange=()=>{
+   const k=menu.value,v=a.rows[k],raw=d.transfers[k].rows[k],prior=d.autoExperts.rows[k],e=v.effects.change;
+   const rows=[['千问单模型',raw.satellite,raw.change,raw.detector]];
+   if(prior)rows.push(['原自动方式',d.autoExperts.segment,prior.change,prior.detector]);
+   rows.push(['自动调用融合专家',a.segment,v.change,v.detector]);
+   grid('AutoFusionScores',['推理方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','小变化全漏','小变化 IoU ≥50%','检测 F1@50','历史限制'],rows.map(([name,seg,x,det])=>[name,...seg.seven.map(pct),pct(x.cd),pct(x.small),num(x.small_miss),num(x.areas.small.half),pct(det.f1),x.passed?'通过':'未通过']));
+   fpTable('AutoFusionErrors',[['历史上限',d.joint.tiles],...rows.map(([label,,x])=>[label,x])]);
+   $('AutoFusionFinding').textContent=k+' 在 '+num(v.selected)+' 对影像上换用融合专家。相对千问单模型，变化 IoU 从 '+pct(raw.change.cd)+' 到 '+pct(v.change.cd)+'，小变化找回 '+num(e.transition.gain[0])+' 对，另有 '+num(e.transition.loss[0])+' 对转为全漏。';
+   const worse=fields.filter(f=>v.change[f]>raw.change[f]).length;
+   $('AutoFusionDelta').textContent='变化 IoU 配对差值为 '+ci(e.all)+' 个百分点，小变化为 '+ci(e.small)+' 个百分点。相对所选单模型，六项误报中有 '+worse+' 项增加。总误报像素从 '+num(raw.change.fp)+' 到 '+num(v.change.fp)+'。';
+   $('FusionGallery').hidden=!(k==='q_land'&&d.fusionExamples);
+  };
+  menu.value='q_land';menu.onchange();
+  $('GotoFusion').onclick=()=>{
+   $('FusionCD').open=true;
+   if(d.temporalFusion.audit.routing[menu.value]){$('FusionPick').value=menu.value;$('FusionPick').onchange()}
+   $('FusionCD').scrollIntoView({block:'start'});
+  };
+  if(d.fusionExamples){
+   const pick=$('FusionExample'),box=$('FusionImages'),zoom=$('FusionZoom'),large=$('FusionLarge');
+   ['较大变化 · 达到 50% IoU','较大变化 · 跌破 50% IoU','小变化 · 找回','小变化 · 新增全漏'].forEach((name,i)=>pick.add(new Option(name,i)));
+   $('FusionClose').onclick=()=>zoom.close();
+   pick.onchange=()=>{
+    const t=d.fusionExamples[+pick.value],score=x=>pct(x[0]/(x[0]+x[1]+x[2]));
+    $('FusionPrompt').textContent=t.prompt;
+    $('FusionDetail').textContent='全量验证中同类结果 '+num(t.total)+' 对。该样例的封存 IoU 从 '+score(t.reference[0])+' 到 '+score(t.reference[1])+'。';
+    $('FusionCaption').textContent='下图为 CPU 实际重跑，千问 IoU '+score(t.counts[0])+'，专家 IoU '+score(t.counts[1])+'。本次选用'+(t.used?'专家':'千问')+'掩膜。'+(t.counts[0].every((x,i)=>x===t.reference[0][i])?'像素统计与封存记录一致。':'千问像素统计与原 GPU 记录有差异，汇总采用封存结果。');
+    const photos=[['前期影像',t.images[0]],['后期影像',t.images[1]],['人工标注',t.truth],['最终掩膜',t.masks[+t.used]],['千问掩膜',t.masks[0]],['千问误差',t.errors[0]],['融合专家掩膜',t.masks[1]],['融合专家误差',t.errors[1]]];
+    box.replaceChildren();
+    for(const [name,src] of photos){
+     const card=document.createElement('article'),img=new Image();
+     img.alt=name;img.src=src;img.tabIndex=0;img.style.cursor='zoom-in';
+     img.onclick=()=>{large.src=src;large.alt=name;$('FusionTitle').textContent=t.prompt+' · '+name;zoom.showModal()};
+     img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+     card.append(name,img);box.append(card);
+    }
+   };
+   pick.onchange();
+  }
+ }
  if(d.autoExperts){
   const s=d.autoExperts,pick=$('AutoPick'),segments=s.segment;
   $('Auto').hidden=false;
@@ -719,6 +803,40 @@ if(d.scaleChange){
     return [label,num(r.n),r.area?num(r.no_pos):'—',r.area?pct(r.pos/r.area):'—',pct(r.neg/r.background),r.both?num(Math.round(r.ratio_q10_q50_q90[1])):'—'];
    }));
   }
+ }
+ if(d.temporalFusion?.audit){
+  const t=d.temporalFusion.audit,p=d.changeExpert.audit,sel=$('FusionPick'),branch=$('LargePick');
+  const names={qwen:'千问视觉和 RGB',joint:'再加 FLUX.2 编码',match:'再加局部匹配'};
+  const jobs={adapt_query:'查询解码基准',q_land:'查询解码加分割监督',p_change:'常规解码加变化监督',q_change:'查询解码加变化监督'};
+  const labels={large_confirmed:'大范围双侧确认',large_open:'大范围单侧判断',both_confirmed:'双侧确认并复核小范围',both_open:'单侧判断并复核小范围'};
+  const show=(id,err,rows,base)=>{
+   grid(id,['方案','换用专家 / 对','变化 IoU','小变化 IoU','较大变化 IoU','小变化全漏','极小全漏','小变化 IoU ≥50%','空图误报','历史限制','比千问增加的误报项'],rows.map(([name,x,n])=>[name,num(n),pct(x.cd),pct(x.small),pct(x.areas.large.iou),num(x.small_miss),num(x.tiny_miss),num(x.areas.small.half),num(x.any_empty),x.passed?'通过':'未通过',x===base?'—':fields.filter(f=>x[f]>base[f]).length+' / 6']));
+   fpTable(err,[['历史上限',d.joint.tiles],...rows]);
+  };
+  const effects=(id,items)=>grid(id,['配对差值 · 百分点','变化 IoU [95% 区间]','小变化 IoU [95% 区间]','较大变化 IoU [95% 区间]','找回 / 对','转为全漏 / 对'],items.map(([name,x])=>[name,ci(x.all),ci(x.small),ci(x.large),num(x.transition.gain[0]),num(x.transition.loss[0])]));
+  $('FusionCD').hidden=false;
+  const j=t.rows.joint,l=t.rows.match;
+  $('FusionFinding').textContent='单独使用时，千问视觉与 FLUX.2 编码融合达到 '+pct(j.cd)+'，小变化全漏 '+num(j.small_miss)+' 对。加入局部匹配后全漏 '+num(l.small_miss)+' 对，空图误报仍有 '+num(l.any_empty)+' 对。三组单独运行都超过历史误报限制。';
+  const items=[['原 RGB 加编码专家',p.rows.rgb_vae],...Object.entries(names).map(([k,v])=>[v,t.rows[k]])];
+  grid('FusionStandalone',['独立专家','变化 IoU','小变化 IoU','较大变化 IoU','小变化全漏','极小全漏','小变化 IoU ≥50%','共同漏检中找回','其中 IoU ≥50%','历史限制'],items.map(([label,x])=>[label,pct(x.cd),pct(x.small),pct(x.areas.large.iou),num(x.small_miss),num(x.tiny_miss),num(x.areas.small.half),x.recovery?num(x.recovery.common.hit):'—',x.recovery?num(x.recovery.common.half):'—',x.passed?'通过':'未通过']));
+  effects('FusionEffects',[['融合相对原 RGB 加编码',j.comparisons.rgb_vae],['增加 FLUX.2 编码',t.contrasts['joint - qwen']],['增加局部匹配',t.contrasts['match - joint']]]);
+  fpTable('FusionErrors',[['历史上限',d.joint.tiles],...items]);
+  for(const [k,v] of Object.entries(jobs))sel.add(new Option(v+' ('+k+')',k));
+  for(const k of ['joint','match'])branch.add(new Option(k==='joint'?'千问视觉和 FLUX.2 编码':'再加局部匹配',k));
+  sel.onchange=branch.onchange=()=>{
+   const o=t.routing[sel.value],q=o.original;
+   const before=['千问单模型',q,0],small=(k)=>[names[k],o.experts[k].change,o.experts[k].n_expert];
+   show('FusionRoutes','FusionRouteFP',[before,['原 RGB 加编码',o.rgb_vae,p.routing[sel.value].n_vae],...Object.keys(names).map(small)],q);
+   if(!d.temporalSelection)return;
+   $('SelectLarge').hidden=false;
+   const k=branch.value,a=d.temporalSelection.rows[sel.value][k],prior=o.experts[k];
+   const rows=[before,['只复核小范围',prior.change,prior.n_expert],...Object.entries(labels).map(([n,v])=>[v,a[n].change,a[n].n_expert])];
+   show('LargeScores','LargeErrors',rows,q);
+   effects('LargeEffects',Object.entries(labels).map(([n,v])=>[v+' 相对千问',a[n].vs_qwen]));
+   const main=a.large_confirmed,m=main.change;
+   $('LargeFinding').textContent='只对大范围双侧确认的 '+num(main.n_large)+' 对换图，变化 IoU 从 '+pct(q.cd)+' 到 '+pct(m.cd)+'，小变化全漏从 '+num(q.small_miss)+' 到 '+num(m.small_miss)+' 对。'+(main.vs_qwen.fp_no_increase?'六项误报均未增加。':'部分误报高于所选千问模型。');
+  };
+  sel.value='q_land';sel.onchange();
  }
  if(d.changeExpert?.audit){
   const v=d.changeExpert.audit, c=v.paired, x=v.rows.rgb_vae, a=v.rows.rgb;
@@ -1325,7 +1443,7 @@ if(d.temporalVision){
  $('PairVision').textContent='下一组对照 · 千问视觉特征。'+(t.checked?'已核验':'已保存')+' '+num(t.n)+' / 13,200 对训练影像的双时相特征。两期分别编码，保留原生分辨率。这一进度只统计训练数据准备。';
 }
 if(d.temporalFusion){
- const t=d.temporalFusion,stage={waiting:'已排队，等待训练特征核验',train:'训练中',validation:'全量验证中',complete:'验证结束，等待逐对复核'};
+ const t=d.temporalFusion,stage={waiting:'已排队，等待训练特征核验',train:'训练中',validation:'全量验证中',complete:t.audit?'完整复核通过':'验证结束，等待逐对复核'};
  $('TemporalStage').textContent='双时相融合三组 · '+stage[t.stage]+'。比较千问视觉、千问加 FLUX 编码、再加局部特征匹配。训练 '+num(t.step)+' / 13,200 步，验证 '+num(t.validated)+' / 22,248 对。';
 }
 if(d.changeExpert){

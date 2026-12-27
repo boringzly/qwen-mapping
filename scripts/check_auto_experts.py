@@ -23,12 +23,20 @@ def read_mask(root,name):
     return a>0
 
 
-def run():
+def run(mode="auto"):
+    require(mode in ("auto","auto-fusion"),"Unknown test mode")
+    job = "q_land" if mode=="auto-fusion" else "q_all"
+    if mode=="auto-fusion":
+        from scripts import auto_fusion_audit as fusion
+        from qwen_rs.temporal_selection import select as select_fused
+        jobs = fusion.JOBS
+    else:
+        jobs = replay.JOBS
     require(__debug__ and not torch.cuda.is_available(),"Use CPU image")
-    ckpt = replay.trial.map_joint.ROOT/"q_all"/"final"
-    path = replay.trial.OUT/"q_all.json"
-    require(checksum(path)==replay.JOBS["q_all"] and
-            checksum(ckpt/"rs.safetensors")==parse(path)["rows"]["q_all"]["weights"],"Wrong 4B checkpoint")
+    ckpt = replay.trial.map_joint.ROOT/job/"final"
+    path = replay.trial.OUT/(job+".json")
+    require(checksum(path)==jobs[job] and
+            checksum(ckpt/"rs.safetensors")==parse(path)["rows"][job]["weights"],"Wrong 4B checkpoint")
     legacy,sha,_ = EVAL["legacy"]
     for task,root,digest in (("segment",SAT,SAT_SHA),("change",CD,CD_SHA),("detect",legacy,sha)):
         check_val(root,digest)
@@ -37,7 +45,7 @@ def run():
                "--threshold","0.3","--images",*[str(root/f) for f in row["images"]]]
         with TemporaryDirectory() as tmp:
             old,auto = Path(tmp)/"baseline",Path(tmp)/"automatic"
-            for dest,args in ((old,[]),(auto,["--experts","auto"])):
+            for dest,args in ((old,[]),(auto,["--experts",mode])):
                 result = subprocess.run([*cmd,*args,"--out",str(dest)],stdout=subprocess.DEVNULL,
                                         stderr=subprocess.PIPE)
                 if result.returncode:
@@ -45,7 +53,7 @@ def run():
                     raise RuntimeError("Inference failed for "+task+": "+(kind[-1].split(":")[0] if kind else "unknown"))
             before,after = (parse(f/"result.json") for f in (old,auto))
             info = after.pop("experts")
-            require(after==before and after["task"]==task and info["requested"]=="auto","Changed Qwen output")
+            require(after==before and after["task"]==task and info["requested"]==mode,"Changed Qwen output")
             if task=="detect":
                 require(info["route"]==info["selected"]=="boxes" and "boxes" in after,"Wrong box routing")
             else:
@@ -66,10 +74,20 @@ def run():
                             "Mismatch with sealed segmentation")
                 else:
                     q,expert = read_mask(auto,"mask.png"), read_mask(auto,info["proposal"])
-                    require(info["route"]==TEMPORAL and np.array_equal(chosen,select("both",q,expert)),
-                            "Incorrect temporal selection")
+                    if mode=="auto-fusion":
+                        expected,take = select_fused("both_open",q,expert)
+                        require(info["route"]=="temporal-fusion" and np.array_equal(chosen,expected)
+                                and (info["selected"]==info["proposal"])==take,"Incorrect fusion choice")
+                        _,rows = fusion.validation("change",fusion.training("change"))
+                        index = next(i for i,r in enumerate(rows) if r["id"]==row["id"])
+                        study = fusion.temporal
+                        sealed = study.read_pairs(rows,{k:study.SOURCE[k] for k in ("inference","validation")})
+                        require(int(expert.sum())==sum(sealed["joint"][index,:2]),"Different expert area")
+                    else:
+                        require(info["route"]==TEMPORAL and np.array_equal(chosen,select("both",q,expert)),
+                                "Incorrect temporal selection")
             print("Verified",task,info["route"],info["selected"],flush=True)
 
 
 if __name__ == "__main__":
-    run()
+    run(*sys.argv[1:])

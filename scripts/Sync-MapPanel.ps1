@@ -2010,6 +2010,116 @@ if($d.changeExpert.stage -eq 'complete' -and $d.transfers.q_land -and $d.transfe
     }
     $d.changeExpert.audit=$pair
 }
+$temporalFile=Join-Path $PSScriptRoot '../docs/TEMPORAL_FUSION_AUDIT.json'
+if($d.temporalFusion.stage -eq 'complete' -and $d.changeExpert.audit -and (Test-Path -LiteralPath $temporalFile)){
+    $temporalHash=(Get-FileHash -LiteralPath $temporalFile).Hash
+    $a=[IO.File]::ReadAllText($temporalFile)|ConvertFrom-Json -AsHashtable
+    $cmd='cd work/runs/maps-v1/temporal-audit && test "$(wc -l < verified.sha256)" -eq 4 && sha256sum -c --status verified.sha256 && sha256sum plan.json scores.json ../cd-fusion/scores.json ../cd-fusion/inference.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($temporalHash -ne '2be46377c3a3f197b09cbccf843342ebcf26caadeba366e85232b6eacf80d077' -or
+       $a.plan -ne '61fabd3da6931d00f4ea75885e79388f31a555a23acacdfba1bfeca5d21a3da8' -or
+       $proof.Count -ne 4 -or $proof[0] -ne "$($a.plan)  plan.json" -or
+       $proof[1] -ne "$temporalHash  scores.json" -or $proof[2] -ne "$($a.source)  ../cd-fusion/scores.json" -or
+       $proof[3] -ne "$($fusionMeta.scores.inference)  ../cd-fusion/inference.json" -or
+       $a.n -ne 22248 -or $a.rows.Count -ne 3 -or $a.contrasts.Count -ne 3 -or
+       $a.routing.Count -ne 4 -or $a.val -ne $d.scaleChange.val){throw 'Different temporal audit'}
+    $checks=$limits+@('cd','small','small_miss','tiny_miss')
+    foreach($arm in 'qwen','joint','match'){
+        $row=$a.rows[$arm]
+        foreach($field in $checks){
+            if($row[$field] -ne $fusionMeta.scores.rows[$arm][$field]){throw 'Different temporal score'}
+        }
+        if($row.recovery.common.n -ne 707 -or $row.recovery.previously_blank.n -ne 293 -or
+           $row.recovery.previously_disjoint.n -ne 414){throw 'Different shared temporal failures'}
+        $item=@{change=$row;vs_control=$row.comparisons.rgb_vae;vs_qwen=$row.comparisons.tiles}
+        Test-ChangeComparison $item $d.changeExpert.audit.rows.rgb_vae $d.joint.tiles $d.joint.tiles $limits
+    }
+    foreach($combo in $a.contrasts.Keys){
+        $end,$start=$combo -split ' - '
+        $e=$a.contrasts[$combo]
+        $item=@{change=$a.rows[$end];vs_control=$e;vs_qwen=$e}
+        Test-ChangeComparison $item $a.rows[$start] $a.rows[$start] $d.joint.tiles $limits
+    }
+    foreach($job in 'adapt_query','q_land','p_change','q_change'){
+        $row=$a.routing[$job]
+        $ref=$d.changeExpert.audit.routing[$job]
+        foreach($field in $checks){
+            if($row.original[$field] -ne $ref.original[$field] -or $row.rgb_vae[$field] -ne $ref.rgb_vae[$field]){
+                throw 'Changed temporal routing comparison'
+            }
+        }
+        foreach($arm in 'qwen','joint','match'){
+            $v=$row.experts[$arm]
+            $item=@{change=$v.change;vs_control=$v.vs_vae;vs_qwen=$v.vs_qwen}
+            Test-ChangeComparison $item $row.rgb_vae $row.original $d.joint.tiles $limits
+        }
+    }
+    $d.temporalFusion.audit=$a
+}
+$selectionFile=Join-Path $PSScriptRoot '../docs/TEMPORAL_SELECTION_AUDIT.json'
+if($d.temporalFusion.audit -and (Test-Path -LiteralPath $selectionFile)){
+    $a=[IO.File]::ReadAllText($selectionFile)|ConvertFrom-Json -AsHashtable
+    $cmd='cd work/runs/maps-v1/temporal-selection && test "$(wc -l < verified.sha256)" -eq 2 && sha256sum -c --status verified.sha256 && sha256sum plan.json audit.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    $selHash=(Get-FileHash -LiteralPath $selectionFile).Hash
+    if($proof.Count -ne 2 -or $selHash -ne 'ff963a1202e65d41bc987e08a1b9dba009d6c53db72d624165ccef4e74919e5f' -or
+       $a.plan -ne '448548d5de99295b1560e5f3d1feb8cdd405a614d16902a986e963c1c7f100a3' -or $a.source -ne $temporalHash -or
+       $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$selHash  audit.json" -or
+       $a.val -ne $d.scaleChange.val -or $a.train -ne $d.train -or $a.n -ne 22248 -or $a.rows.Count -ne 4){
+        throw 'Different change routing study'
+    }
+    foreach($job in 'adapt_query','q_land','p_change','q_change'){
+        $ctrl=$d.temporalFusion.audit.routing[$job]
+        foreach($arm in 'joint','match'){
+            $old=$ctrl.experts[$arm]
+            $rows=$a.rows[$job][$arm]
+            if($rows.Count -ne 4){throw 'Missing change decisions'}
+            foreach($mode in 'large_confirmed','large_open','both_confirmed','both_open'){
+                $v=$rows[$mode]
+                $extra=if($mode.StartsWith('both_')){$old.n_expert}else{0}
+                if($v.n_expert -ne $v.n_large+$extra -or $v.n_large -ne $rows[$mode.Replace('both_','large_')].n_large -or
+                   $v.n_expert -gt 22248 -or $v.cleared -gt $v.n_expert){throw 'Wrong change decision counts'}
+                Test-ChangeComparison $v $old.change $ctrl.original $d.joint.tiles $limits
+            }
+        }
+    }
+    $d.temporalSelection=$a
+}
+$autoFusionFile=Join-Path $PSScriptRoot '../docs/AUTO_FUSION_AUDIT.json'
+if($d.autoExperts -and $d.temporalSelection -and (Test-Path -LiteralPath $autoFusionFile)){
+    $a=[IO.File]::ReadAllText($autoFusionFile)|ConvertFrom-Json -AsHashtable
+    $digest=(Get-FileHash -LiteralPath $autoFusionFile).Hash
+    $cmd='cd work/runs/maps-v1 && sha256sum auto-fusion/{audit,checked}.json cd-fusion/epoch.pt'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($digest -ne '1f62699e91646da3f402f8b2d9ecd73bb29a17083312250b82e79299cbf68eca' -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$digest  auto-fusion/audit.json" -or
+       $proof[1] -ne 'a5eeeaff7789b0225c8f26b0e99b14fc8e102597df4698f5c061ec9cbd167643  auto-fusion/checked.json' -or
+       $proof[2] -ne "$($a.plan.temporal)  cd-fusion/epoch.pt" -or $a.plan.reference -ne $selHash -or
+       $a.plan.arm -ne $d.autoExperts.plan.arm -or $a.plan.land -ne $d.autoExperts.plan.land -or
+       $a.plan.decoder -ne 'joint' -or $a.plan.policy -ne 'both_open' -or $a.plan.train -ne $d.train -or
+       $a.plan.sat -ne $d.aligned.val -or $a.plan.cd -ne $d.scaleChange.val -or
+       $a.segment.n -ne 1000 -or $a.segment.wordings -ne 2 -or $a.segment.groups -ne 79 -or
+       $a.segment.unique -ne 500 -or $a.rows.Count -ne 4){throw 'Different combined experiment'}
+    foreach($i in 0,1){
+        if($a.segment.seven[$i] -ne $d.autoExperts.segment.seven[$i]){throw 'Changed segmentation expert'}
+    }
+    foreach($job in 'q_land','q_change','q_all','p_all'){
+        $v=$a.rows[$job]
+        $ctrl=$d.transfers[$job].rows[$job]
+        if($v.weights -ne $ctrl.weights -or $v.detector.f1 -ne $ctrl.detector.f1 -or $v.detector.n -ne 2784 -or
+           $v.selected -lt $v.cleared -or $v.selected -gt 22248){throw 'Changed base model'}
+        if($job -in 'q_land','q_change'){
+            $prior=$d.temporalSelection.rows[$job].joint.both_open
+            if($prior.n_expert -ne $v.selected -or $prior.cleared -ne $v.cleared){throw 'Different replacement count'}
+            foreach($f in $checks){
+                if($v.change[$f] -ne $prior.change[$f]){throw 'Mismatched paired experiments'}
+            }
+        }
+        $check=@{change=$v.change;vs_qwen=$v.effects.change;vs_control=$v.effects.change}
+        Test-ChangeComparison $check $ctrl.change $ctrl.change $d.joint.tiles $limits
+    }
+    $d.autoFusion=$a
+}
 if($d.autoExperts -and $d.changeExpert.audit){
     $decisionPlans=@{rgb_vae='2862fd8c15dd8e54b60e377071e7e9331ed9fba343e99a39e18d651cce0044a3'
                      match='394ef8da19c1fcc2d33c718ab69c7bb8ad680776d8c58a2d9680adbda4da15cc'}
@@ -2052,6 +2162,43 @@ if($d.autoExperts -and $d.changeExpert.audit){
         if(!$d.decisionReview){$d.decisionReview=@{}}
         $d.decisionReview[$model]=$doc.rows
     }
+}
+if($d.autoFusion){
+    $place=Join-Path $Dir 'private-fusion-gallery.json'
+    $digest='83be8e0aca31bfc9cf10e8114ad353bd191f5f679e78fa54e74254dbd8d33915'
+    $planId='84c405f243f935836a6006f7e5d399b2cd5c290d56b4dbcdde1f9c9def77bf7f'
+    if(!(Test-Path -LiteralPath $place) -or (Get-FileHash -LiteralPath $place).Hash -ne $digest){
+        $tmp="$place.$PID.tmp"
+        try {
+            & $Connect -Download 'work/runs/maps-v1/fusion-gallery/private-gallery.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $digest){throw 'Different change photos'}
+            [IO.File]::Move($tmp,$place,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $photos=[IO.File]::ReadAllText($place)|ConvertFrom-Json -AsHashtable
+    if($photos.plan -ne $planId -or $photos.base -ne '1f62699e91646da3f402f8b2d9ecd73bb29a17083312250b82e79299cbf68eca' -or
+       $photos.weights -ne $d.autoFusion.rows.q_land.weights -or $photos['items'].Count -ne 4){
+        throw 'Unverified fusion gallery'
+    }
+    $kinds='large_gain','large_loss','small_gain','small_loss'
+    $totals=771,284,49,103
+    foreach($i in 0..3){
+        $e=$photos['items'][$i]
+        if($e.kind -cne $kinds[$i] -or $e.total -ne $totals[$i] -or $e.images.Count -ne 2 -or
+           $e.masks.Count -ne 2 -or $e.errors.Count -ne 2 -or $e.counts.Count -ne 2 -or
+           $e.reference.Count -ne 2 -or !$e.prompt -or !$e.used){throw 'Wrong fusion example order'}
+        foreach($src in ($e.images+$e.masks+$e.errors+@($e.truth))){
+            if($src -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid preview'}
+        }
+        foreach($v in ($e.counts+$e.reference)){
+            if($v.Count -ne 5 -or $v[4] -ne 262144 -or $v[0]+$v[2] -ne $v[3] -or
+               $v[3] -ne $e.reference[0][3]){throw 'Invalid fusion pixel counts'}
+        }
+        if(($e.reference[1] -join ',') -ne ($e.counts[1] -join ',')){throw 'Changed expert mask counts'}
+    }
+    $d.fusionExamples=$photos['items']
 }
 if($d.decisionReview.rgb_vae){
     $place=Join-Path $Dir 'private-decision-gallery.json'
