@@ -20,6 +20,21 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<div id="mpVisualCases" hidden>
+<div class="flex"><b>常规解码 4B · 同一权重调用专家前后</b>
+<button type="button" id="mpVisualCasesMore">查看四组视觉学习率与监督对照</button></div>
+<p id="mpVisualCasesNote"></p>
+<div id="mpVisualCasesScores" class="scroll"></div>
+<details id="mpVisualCasesGallery" hidden open><summary>小变化定位与空图误报 · 六组得失对照</summary>
+<div class="flex"><label>结果类型 <select id="mpVisualCasesPick"></select></label><b id="mpVisualCasesPrompt"></b></div>
+<p id="mpVisualCasesInfo"></p>
+<div class="mp-grid" id="mpVisualCasesImages"></div>
+<div class="mp-key"><span><i style="background:#fff"></i>正确命中</span><span><i style="background:#f59135"></i>误报</span><span><i style="background:#3097f0"></i>漏检</span><span><i style="background:#000"></i>正确背景</span></div>
+<p class="small" id="mpVisualCasesCheck"></p>
+<p class="small">从已核验的完整评测中按结果类型依次取清单顺序第一对，跳过已选样例。几类结果可能重叠，不相加。下拉框数量来自完整评测，图中像素为本次 CPU 实际推理。点击图片可放大。</p>
+<dialog id="mpVisualCasesZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpVisualCasesTitle"></b><button type="button" id="mpVisualCasesClose">关闭</button></div><img id="mpVisualCasesLarge" style="display:block;max-width:90vw;max-height:80vh;object-fit:contain" alt=""></dialog>
+</details>
+</div>
 <div id="mpHighlights" hidden>
 <div class="flex"><b>大类分割 · 同一批 500 张卫星图、1,000 条指令</b>
 <button id="mpSeeAutoFusion" type="button" hidden>看双时相融合与三任务结果</button>
@@ -187,6 +202,15 @@
 <div class="scroll" id="mpContrastMass"></div></details>
 <button type="button" id="mpContrastShow" hidden>对照边界两侧监督与原始分辨率模型</button>
 </section>
+<section id="mpReader" hidden>
+<b>同一份生成地图编码，能否更准确地还原地类</b>
+<p id="mpReaderStage"></p>
+<p class="small">冻结 SAM 3.1、千问视觉、FLUX.2 VAE 和生成分支。原方案先解码成 RGB，再按最近颜色判类。三组新方案直接读取 32 通道编码。第一组在人工地图编码上训练，第二组改用模型生成的编码，第三组再交换相邻格的特征。验证时三组只读取影像生成的编码。</p>
+<div class="scroll" id="mpReaderScores"></div>
+<div class="scroll" id="mpReaderEffects"></div>
+<div class="scroll" id="mpReaderPixels"></div>
+<button type="button" id="mpReaderShow" hidden>对照原色表和生成编码读出的地类图</button>
+</section>
 <section id="mpPresence" hidden>
 <b>判断切片里有哪些地物，能否减少整图误报和漏检</b>
 <p id="mpPresenceStage"></p>
@@ -285,15 +309,23 @@
 <p class="small">固定预测重放。500 张卫星图的两套问法各 1,000 条，22,248 对双时相影像，2,784 张检测图。主表使用原问法。两种问法都能识别到同一地类，三个起点调用相同地图专家。此项使用额外权重，不能视为单模型得分或开放问法测试。只在显式开启 --experts auto 时调用。</p>
 </details>
 <details id="mpVision" hidden open>
-<summary>4B 视觉学习率提高后，单模型与联合调度各有多少提升</summary>
-<p>只将视觉学习率从 1.5×10⁻⁶ 提至 5×10⁻⁶，训练均不加专家监督。下表按同结构、同清单比较。可切换解码器，检查相同权重接入 SAM、FLUX.2 和双时相专家后的变化。</p>
-<div class="flex"><label>解码器 <select id="mpVisionPick"><option value="q_vision">查询解码</option><option value="p_vision">常规解码</option></select></label>
+<summary>4B 提高视觉学习率后，加上分割和变化监督有帮助吗</summary>
+<p>在同一解码器、相同训练样本下，把视觉学习率从 1.5×10⁻⁶ 提至 5×10⁻⁶。双专家监督指训练中加入两项权重为 0.3 的额外监督。推理时是否调用专家单独比较。</p>
+<div class="flex"><label>解码器和训练监督 <select id="mpVisionPick"><option value="q_vision">查询解码 · 原始监督</option><option value="p_vision">常规解码 · 原始监督</option></select></label>
 <button type="button" id="mpVisionMore">查看单模型逐类成绩</button></div>
 <p id="mpVisionSummary"></p>
 <div class="scroll" id="mpVisionScores"></div>
 <div class="scroll" id="mpVisionEffects"></div>
 <div class="scroll" id="mpVisionFp"></div>
-<p class="small">两组差值均为提高视觉学习率后减去提高前。IoU 差值和 95% 区间按百分点计。误报按影像对或像素计，六项均对照各自的低学习率结果。3,964 对小变化中，跨过或跌破 50% 比较前后两次定位。专家组合使用 --experts auto-compact 的固定预测重放，分割调用相同地图专家，检测框沿用对应千问模型。</p>
+<div id="mpInteraction" hidden>
+<h4>同一学习率下，加入双专家监督带来什么变化</h4>
+<p id="mpInteractionNote"></p>
+<div class="scroll" id="mpInteractionScores"></div>
+<div class="scroll" id="mpInteractionFP"></div>
+<p class="small">下表按百分点比较。每一列的监督收益都由加双专家监督减去原始监督得到。末列用同一组重采样，计算高学习率的收益减去低学习率的收益。区间跨过零时，无法确认两种学习率下的收益存在差异。固定调度后分割由同一地图专家给出。</p>
+<div class="scroll" id="mpInteractionCI"></div>
+</div>
+<p class="small">首张差值表为提高视觉学习率后减去提高前。IoU 差值和 95% 区间按百分点计。误报按影像对或像素计，六项均对照各自的低学习率结果。3,964 对小变化中，跨过或跌破 50% 比较前后两次定位。专家组合使用 --experts auto-compact 的固定预测重放，分割调用相同地图专家，检测框沿用对应千问模型。</p>
 </details>
 <details id="mpTransferReview" hidden open><summary>4B 单模型 · 分割与变化同组对比</summary>
 <div class="flex"><label>训练方案 <select id="mpTransferPick"></select></label></div>
@@ -771,22 +803,81 @@ if(d.scaleChange){
   };
   pick.onchange();
  }
+ if(d.visionKD){
+  const model='p_visual_kd',r=d.transfers[model].rows[model],auto=d.visionKD.rows[model],a=auto.change,e=auto.vs_qwen;
+  $('VisualCases').hidden=false;
+  $('VisualCasesNote').textContent='高视觉学习率与双专家监督，检查点 '+model+'。启用 auto-compact 后，变化 IoU 从 '+pct(r.change.cd)+' 到 '+pct(a.cd)+'，六项误报均减少。小变化找回 '+num(e.transition.gain[0])+' 对，另有 '+num(e.transition.loss[0])+' 对转为全漏。默认预测保持不变。';
+  grid('VisualCasesScores',['推理方式','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','IoU ≥50% / 对','误报空图','检测 F1@50'],[
+   ['4B 单模型',r.satellite,r.change],['同一 4B 调用专家',d.visionKD.segment,a]
+  ].map(([label,s,m])=>[label,...s.seven.map(pct),pct(m.cd),pct(m.small),num(m.small_miss),num(m.areas.small.half),num(m.any_empty),pct(r.detector.f1)]));
+  $('VisualCasesMore').onclick=()=>{
+   $('Vision').open=true;$('VisionPick').value=model;$('VisionPick').onchange();$('Vision').scrollIntoView({block:'start'});
+  };
+  if(d.visualCases){
+   const pick=$('VisualCasesPick'),box=$('VisualCasesImages'),zoom=$('VisualCasesZoom'),large=$('VisualCasesLarge');
+   $('VisualCasesGallery').hidden=false;
+   const kinds={recovered:'小变化 · 找回',cleared:'小变化 · 被清空',displaced:'小变化 · 位置错开',half_gain:'小变化 · 达到 50% IoU',half_loss:'小变化 · 跌破 50% IoU',empty_fixed:'空标注 · 消除误报'};
+   const detail=['千问','联合解码器 joint','局部匹配解码器 match'];
+   d.visualCases.forEach((s,i)=>pick.add(new Option(kinds[s.kind]+' · '+num(s.total)+' 对',i)));
+   $('VisualCasesClose').onclick=()=>zoom.close();
+   pick.onchange=()=>{
+    const s=d.visualCases[+pick.value],[before,after]=s.counts;
+    const score=x=>x[3]?pct(x[0]/(x[0]+x[1]+x[2])):'无前景';
+    $('VisualCasesPrompt').textContent=s.prompt;
+    $('VisualCasesInfo').textContent='本例选择'+detail[s.chosen]+'。'+(before[3]?'IoU 从 '+score(before)+' 到 '+score(after)+'。':'人工标注为空。')+'误报像素从 '+num(before[1])+' 到 '+num(after[1])+'，漏检像素从 '+num(before[2])+' 到 '+num(after[2])+'。';
+    const same=s.counts.every((v,i)=>v.every((n,j)=>n===s.frozen[i][j]));
+    $('VisualCasesCheck').textContent=(s.branch===s.chosen?'复现了相同的调度选择。':'原评测选择'+detail[s.branch]+'，本次选择不同。')+(same?'两张掩膜的像素计数与封存评测一致。':'本次推理的像素计数与原评测不同。原评测误报 '+num(s.frozen[0][1])+' → '+num(s.frozen[1][1])+'，漏检 '+num(s.frozen[0][2])+' → '+num(s.frozen[1][2])+'。')+(s.same_outcome?'':'这次推理未复现该类结果。');
+    box.replaceChildren();
+    for(const [name,src] of [['前期影像',s.images[0]],['后期影像',s.images[1]],['人工标注',s.truth],['4B 预测',s.masks[0]],['调用专家后',s.masks[1]],['4B 误差',s.errors[0]],['调用专家后误差',s.errors[1]]]){
+     const card=document.createElement('article'),img=new Image();
+     img.alt=name;img.src=src;img.tabIndex=0;img.style.cursor='zoom-in';img.setAttribute('role','button');
+     img.onclick=()=>{large.src=src;large.alt=name;$('VisualCasesTitle').textContent=s.prompt+' · '+name;zoom.showModal()};
+     img.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();img.click()}};
+     card.append(name,img);box.append(card);
+    }
+   };
+   pick.onchange();
+  }
+ }
  if(d.visionRoutes){
-  const a=d.visionRoutes,pick=$('VisionPick');
+  const pick=$('VisionPick');
   $('Vision').hidden=false;
+  if(d.visionKD){
+   pick.add(new Option('查询解码 · 双专家监督','q_visual_kd'));
+   pick.add(new Option('常规解码 · 双专家监督','p_visual_kd'));
+   pick.value='q_visual_kd';
+  }
+  const difference=(n,unit)=>n===0?'不变':(n<0?'减少 ':'增加 ')+num(Math.abs(n))+unit;
   pick.onchange=()=>{
-   const k=pick.value,t=d.transfers[k],b=t.base,h=t.rows[k].change,lo=t.rows[b].change,up=a.rows[k].change;
-   const hi=fields.filter(f=>h[f]>lo[f]).length,miss=lo.small_miss-h.small_miss;
-   $('VisionSummary').textContent='单模型七类 mIoU 从 '+pct(t.rows[b].satellite.seven[0])+' 到 '+pct(t.rows[k].satellite.seven[0])+'，小变化全漏减少 '+num(miss)+' 对，六项误报中有 '+hi+' 项增加。对提高学习率后的同一模型启用专家，变化 IoU 从 '+pct(h.cd)+' 到 '+pct(up.cd)+'，但全漏增加 '+num(up.small_miss-h.small_miss)+' 对，总误报多 '+num(up.fp-h.fp)+' 个像素。';
+   const k=pick.value,teacher=k.endsWith('_visual_kd'),a=teacher?d.visionKD:d.visionRoutes,t=d.transfers[k],b=a.pairs[k];
+   const single={...t.rows,[b]:teacher?d.transfers[b].rows[b]:t.rows[b]};
+   const h=single[k].change,lo=single[b].change,up=a.rows[k].change;
+   const effect=teacher?d.transferControls[k][b].effects:t.effects;
+   const hi=fields.filter(f=>h[f]>lo[f]).length;
+   $('VisionSummary').textContent='提高学习率后，单模型七类 mIoU 从 '+pct(single[b].satellite.seven[0])+' 到 '+pct(single[k].satellite.seven[0])+'，小变化全漏'+difference(h.small_miss-lo.small_miss,' 对')+'，六项误报中有 '+hi+' 项增加。对提高学习率后的同一模型启用专家，变化 IoU 从 '+pct(h.cd)+' 到 '+pct(up.cd)+'，全漏'+difference(up.small_miss-h.small_miss,' 对')+'，总误报'+difference(up.fp-h.fp,' 个像素')+'。';
    const rows=[['4B · 原学习率',b,false],['4B · 提高学习率',k,false],['专家组合 · 原学习率',b,true],['专家组合 · 提高学习率',k,true]];
    grid('VisionScores',['推理与训练方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','IoU ≥50% / 对','误报空图','检测 F1@50'],rows.map(([label,job,auto])=>{
-    const r=t.rows[job],m=auto?a.rows[job].change:r.change;
+    const r=single[job],m=auto?a.rows[job].change:r.change;
     return [label,...(auto?a.segment.seven:r.satellite.seven).map(pct),pct(m.cd),pct(m.small),num(m.small_miss),num(m.areas.small.half),num(m.any_empty),pct(r.detector.f1)];
    }));
-   const effects=[['千问单模型',t.effects.change,a.paired[k].single],['固定专家组合',a.rows[k].vs_control,a.paired[k].compact]];
+   const effects=[['千问单模型',effect.change,a.paired[k].single],['固定专家组合',a.rows[k].vs_control,a.paired[k].compact]];
    grid('VisionEffects',['提高学习率','变化 IoU [95% 区间]','小变化 IoU [95% 区间]','找回 / 对','新增全漏 / 对','跨过 50%','跌破 50%','误报增加项'],effects.map(([label,e,m])=>
     [label,ci(e.all),ci(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.gained_half),num(m.lost_half),fields.filter(f=>e.fp_delta[f]>0).length+' / 6']));
-   fpTable('VisionFp',rows.map(([label,job,auto])=>[label,(auto?a.rows:t.rows)[job].change]));
+   fpTable('VisionFp',rows.map(([label,job,auto])=>[label,(auto?a.rows:single)[job].change]));
+   if(d.visionInteraction){
+    const x=d.visionInteraction.rows[k[0]],u=k[0]+'_vision',v=k[0]+'_visual_kd';
+    const control=d.transferControls[v][u],c=control.effects.change,l=control.localization;
+    const s=d.transfers[u].rows[u],z=d.transfers[v].rows[v];
+    $('Interaction').hidden=false;
+    $('InteractionNote').textContent=(k[0]==='q'?'查询':'常规')+'解码的高学习率单模型加入双专家监督后，七类 mIoU 从 '+pct(s.satellite.seven[0])+' 到 '+pct(z.satellite.seven[0])+'。小变化全漏'+difference(z.change.small_miss-s.change.small_miss,' 对')+'。新命中 '+num(c.transition.gain[0])+' 对，其中 '+num(l.matrix[0][1])+' 对的 IoU 不足 10%。达到 50% IoU 的样本'+difference(l.gained_half-l.lost_half,' 对')+'。';
+    const high=[['4B · 原始监督',s,s.change],['4B · 双专家监督',z,z.change],['专家组合 · 原始监督',s,d.visionRoutes.rows[u].change],['专家组合 · 双专家监督',z,d.visionKD.rows[v].change]];
+    grid('InteractionScores',['高学习率','变化 IoU','小变化 IoU','小变化精确率','小变化召回率','全漏 / 对','IoU ≥50% / 对','检测 F1@50','历史误报和全漏限制'],high.map(([name,r,m])=>[name,...[m.cd,m.small,m.areas.small.precision,m.areas.small.recall].map(pct),num(m.small_miss),num(m.areas.small.half),pct(r.detector.f1),m.passed?'通过':'未通过']));
+    fpTable('InteractionFP',high.map(([name,,m])=>[name,m]));
+    grid('InteractionCI',['指标 · 95% 区间','低学习率的监督收益','高学习率的监督收益','两次收益之差'],[
+     ['4B · 七类 mIoU',x.satellite.macro],['4B · 七类边界 F1',x.satellite.edge],['4B · 换问法七类 mIoU',x.satellite_alt.macro],
+     ...[['4B',x.single],['专家组合',x.compact]].flatMap(([label,m])=>[['变化',m.all],['小变化',m.small],['较大变化',m.large]].map(([part,values])=>[label+' · '+part+' IoU',values]))
+    ].map(([name,e])=>[name,ci(e.low),ci(e.high),ci(e.interaction)]));
+   }
   };
   $('VisionMore').onclick=()=>{
    $('TransferReview').open=true;$('TransferPick').value=pick.value;$('TransferPick').onchange();
@@ -1241,6 +1332,7 @@ const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edg
 const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
 const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const readerNames={read_label:'人工编码训练',read_generated:'生成编码训练',read_neighbors:'生成编码与相邻格'};
 const presenceNames={presence_down:'仅调低',presence_up:'仅调高',presence_both:'双向调整'};
 const hierarchyNames={hier_resume:'仅续训',hier_broad:'辅助监督 · 大类',hier_fine:'辅助监督 · 30 个细类'};
 const contrastNames={line_mass:'保持各类总权重',line_pair:'强调边界两侧类别差异'};
@@ -1426,7 +1518,7 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{}),...(d.generatedReader?.audit?readerNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
  }
 }
@@ -1498,6 +1590,22 @@ if(d.landContrast){
   $('ContrastFinding').textContent='对比同一分辨率的原模型，强调边界两侧差异后，七类边界 F1 从 '+pct(c.audit.rows.line_native.seven[1])+' 提高到 '+pct(c.audit.rows.line_pair.seven[1])+'，七类 mIoU 的变化区间跨零。道路边界更准，但面积 IoU 下降，保留原推理。';
   $('ContrastShow').hidden=false;
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
+ }
+}
+if(d.generatedReader){
+ const c=d.generatedReader,stage={train:'训练地类解码器',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];
+ $('Reader').hidden=false;step('从地图编码还原地类',c.n,c.total,stage);
+ $('ReaderStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。';
+ if(c.audit){
+  const a=c.audit;
+  decoderScores('ReaderScores',a,{to_center:'引导分类模型',center_sharp:'最近颜色',...readerNames});
+  samplingEffects('ReaderEffects',a,[['生成编码读出相对最近颜色','read_generated − center_sharp'],['改用生成编码训练','read_generated − read_label'],['交换相邻格特征','read_neighbors − read_generated'],['相邻格相对引导分类','read_neighbors − to_center']]);
+  grid('ReaderPixels',['相对最近颜色','改动像素','改对','改错','净减少错误','其中原颜色离图例较远时净减少错误'],Object.entries(readerNames).map(([k,label])=>{
+   const v=a.edits[k],net=v.corrected-v.damaged;
+   return [label,...[v.changed,v.corrected,v.damaged,net,net-v.near_correct+v.near_damage].map(num)];
+  }));
+  $('ReaderShow').hidden=false;
+  $('ReaderShow').onclick=()=>{$('MixSelect').value='read_generated';$('SeeMix').click()};
  }
 }
 if(d.landPresence){
@@ -2262,7 +2370,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,...readerNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -2316,8 +2424,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
   const peer=!!peerNames[k],control=k==='own_only';
-  const prior=contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const prior=readerNames[k]?'按最近颜色读取':contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[readerNames[k]?'center_sharp':contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();

@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -885,6 +885,36 @@ fi
                    $e.band_before -ne $comparison.edits.code_boundary.band_wrong -or
                    $e.wrong -ne $comparison.edits.code_boundary.wrong+$e.damaged-$e.corrected){
                     throw 'Inconsistent palette pixel counts'
+                }
+            }
+        }
+        if($Study -eq 'generated-reader'){
+            $archive=Join-Path $PSScriptRoot '../docs/GENERATED_READER_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $pairs=10
+            $expectedRows=5
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/generated-reader && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne '1d14bdbf7af4d395234f60b4ad64c83a24d30103117751ff90e6bc7ace2e155c  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               $a.cache.labels.index -ne $binding.index -or $a.cache.sam.index -ne $d.samLand.index -or
+               $a.cache.labels.n -ne 9100 -or $a.cache.sam.n -ne 9100 -or $a.edits.Count -ne 3 -or
+               !$a.effects['read_generated − read_label'] -or !$a.effects['read_neighbors − read_generated'] -or
+               !$d.paletteGuide.audit){throw 'Incorrect class reader study'}
+            $r=$d.paletteGuide.audit
+            foreach($k in 'to_center','center_sharp'){
+                foreach($i in 0,1){
+                    if($a.rows[$k].seven[$i] -ne $r.rows[$k].seven[$i]){throw 'Different generated control'}
+                }
+            }
+            foreach($k in $Arms){
+                $e=$a.edits[$k]
+                $correct=0
+                foreach($i in 0..10){$correct+=$a.rows[$k].matrix[$i][$i]}
+                if(!$a.effects["$k − center_sharp"] -or $e.changed -lt $e.damaged+$e.corrected -or
+                   $e.near_correct -gt $e.corrected -or $e.near_damage -gt $e.damaged -or
+                   $r.edits.center_sharp.valid-$correct -ne $r.edits.center_sharp.wrong+$e.damaged-$e.corrected){
+                    throw 'Different readout errors'
                 }
             }
         }
@@ -1496,6 +1526,8 @@ if($latentLines.Count){
             $latentDigest @('code_plain','code_boundary','code_class','code_joint') 4552
         Add-MapDecoderStudy 'palette-guidance-v3' 'paletteGuide' '2436990acb2246d0c75f8644361494319f69f08fe3fd3ef1897d1adb5ccb964b' `
             'bf75b1d9072157df5028d2b82008309b6c3621cec7b8a2a26089696766ce723b' @('original_sharp','center_soft','center_sharp') 4552
+        Add-MapDecoderStudy 'generated-reader' 'generatedReader' 'd1534445870a21ebe2d666efb3d48757c1ed4040f8e9b8067925d0cc71149f45' `
+            'c399c221d10d9ef0948d5ec5dd272ebc74c0f20f9ed13ac943843c61efd427a4' @('read_label','read_generated','read_neighbors') 4552
         Add-MapDecoderStudy 'map-registration' 'mapRegistration' '7b0858a0a4280ffbb439015b7fa84eedbd6a8b1099170553a7c07333c5f146da' `
             'c399c221d10d9ef0948d5ec5dd272ebc74c0f20f9ed13ac943843c61efd427a4' @('map_area','map_center','map_fine') 4552
         $pLines=@((& $Connect -Command @'
@@ -2393,47 +2425,65 @@ if($d.temporalReview -and (Test-Path -LiteralPath $compactArchive)){
     }
     $d.autoCompact=$a
 }
-$visualArchive=Join-Path $PSScriptRoot '../docs/VISION_ROUTES_AUDIT.json'
-if($d.autoCompact -and (Test-Path -LiteralPath $visualArchive)){
+function Add-VisionRoutes($setting,$key,$file,$archiveHash,$planHash,$checkHash) {
+    $visualArchive=Join-Path $PSScriptRoot "../docs/$file"
+    if(!$d.autoCompact -or !(Test-Path -LiteralPath $visualArchive)){return}
+    $sourceCount=if($setting -eq 'visual_kd'){4}else{2}
     $digest=(Get-FileHash -LiteralPath $visualArchive).Hash
     $a=[IO.File]::ReadAllText($visualArchive)|ConvertFrom-Json -AsHashtable
-    $cmd='cd work/runs/maps-v1/vision-routes/vision && sha256sum plan.json audit.json checked.json'
+    $cmd='cd work/runs/maps-v1/vision-routes/SETTING && sha256sum plan.json audit.json checked.json'
+    $cmd=$cmd.Replace('SETTING',$setting)
     $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
-    if($digest -ne '633f9b5f2b55b2861b38e625957ac8e4d674ee5c8fbfaf5e7ecd08bb05227583' -or
-       $a.plan -ne 'cda8128913a71eb6bc5fbe287360d6f98353a99851573ff45c445c75769bc9ad' -or
+    if($digest -ne $archiveHash -or
+       $a.plan -ne $planHash -or
        $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$digest  audit.json" -or
-       $proof[2] -ne 'c09e5f8c3b5a8b0700ba178346bd5a6afb13276c33430d364dd4fa606e252f18  checked.json' -or
+       $proof[2] -ne "$checkHash  checked.json" -or
        $a.reference -ne (Get-FileHash -LiteralPath $compactArchive).Hash -or $a.policy -ne 'compact' -or
        $a.sat -ne $d.scaleSegment.val -or $a.val -ne $d.scaleChange.val -or $a.n -ne 22248 -or
-       $a.train -ne $d.train -or $a.rows.Count -ne 4 -or $a.paired.Count -ne 2 -or $a.sources.Count -ne 2 -or
+       $a.train -ne $d.train -or $a.rows.Count -ne 4 -or $a.paired.Count -ne 2 -or $a.sources.Count -ne $sourceCount -or
        $a.segment.wordings -ne 2 -or $a.segment.groups -ne 79 -or $a.segment.n -ne 1000 -or $a.segment.unique -ne 500){
         throw 'Invalid paired vision routing'
     }
     foreach($i in 0,1){
         if($a.segment.seven[$i] -ne $d.autoCompact.segment.seven[$i]){throw 'Different routed satellite result'}
     }
-    foreach($job in 'p_vision','q_vision'){
+    foreach($prefix in 'p_','q_'){
+        $job=$prefix+$setting
         $x=$d.transfers[$job]
         $base=$x.base
-        if(!$x -or $x.teacher -or $x.weight -ne 0 -or $x.vision_lr -ne '5e-6' -or $a.pairs[$job] -ne $base -or
+        $training=$x.rows
+        if($setting -eq 'visual_kd'){
+            $base=$prefix+'both'
+            $priorJob=$d.transfers[$base]
+            if($x.teacher -ne 'both' -or $x.weight -ne 0.3 -or $priorJob.base -ne $x.base -or
+               $x.teacher -ne $priorJob.teacher -or $x.weight -ne $priorJob.weight -or
+               $priorJob.vision_lr -ne '1.5e-6' -or $d.transferControls[$job][$base].field -ne 'vision_lr' -or
+               $a.sources[$base] -ne (Get-FileHash -LiteralPath (Join-Path $verifiedJobs "$base.json")).Hash){
+                throw 'Wrong matched teacher or vision rate'
+            }
+            $training=@{}
+            $training[$job]=$x.rows[$job]
+            $training[$base]=$priorJob.rows[$base]
+        }elseif($x.teacher -or $x.weight -ne 0){throw 'Unexpected teacher'}
+        if(!$x -or $x.vision_lr -ne '5e-6' -or $a.pairs[$job] -ne $base -or
            $a.sources[$job] -ne (Get-FileHash -LiteralPath (Join-Path $verifiedJobs "$job.json")).Hash){
             throw 'Incorrect visual training comparison'
         }
         foreach($k in $base,$job){
             $s=$a.rows[$k]
-            if($s.weights -ne $x.rows[$k].weights -or $s.det -ne $x.rows[$k].detector.f1 -or
+            if($s.weights -ne $training[$k].weights -or $s.det -ne $training[$k].detector.f1 -or
                $s.routes.Count -ne 3 -or ($s.routes|Measure-Object -Sum).Sum -ne 22248){
                 throw 'Inconsistent vision checkpoint'
             }
             $prior=$a.rows[$base].change
             if($k -eq $base){
-                $prior=$x.rows[$k].change
+                $prior=$training[$k].change
                 $s=@{change=$s.change;vs_control=$s.vs_qwen;vs_qwen=$s.vs_qwen}
             }
-            Test-ChangeComparison $s $prior $x.rows[$k].change $d.joint.tiles $limits
+            Test-ChangeComparison $s $prior $training[$k].change $d.joint.tiles $limits
         }
         foreach($variant in 'single','compact'){
-            $r=if($variant -eq 'single'){$x.rows}else{$a.rows}
+            $r=if($variant -eq 'single'){$training}else{$a.rows}
             $m=$a.paired[$job][$variant]
             $t=0
             foreach($i in 0..3){
@@ -2450,7 +2500,65 @@ if($d.autoCompact -and (Test-Path -LiteralPath $visualArchive)){
             if($t -ne 3964){throw 'Changed small-change population'}
         }
     }
-    $d.visionRoutes=$a
+    $d[$key]=$a
+}
+Add-VisionRoutes 'vision' 'visionRoutes' 'VISION_ROUTES_AUDIT.json' `
+    '633f9b5f2b55b2861b38e625957ac8e4d674ee5c8fbfaf5e7ecd08bb05227583' `
+    'cda8128913a71eb6bc5fbe287360d6f98353a99851573ff45c445c75769bc9ad' `
+    'c09e5f8c3b5a8b0700ba178346bd5a6afb13276c33430d364dd4fa606e252f18'
+Add-VisionRoutes 'visual_kd' 'visionKD' 'VISION_KD_ROUTES_AUDIT.json' `
+    'fd78d947cb26b8e113bc38cc35d4cfef6fb00bd873a15553c5aaa99631dcaa59' `
+    '8db20716201a6aa50a8a59ed74300e4d66aa92ada1a80a2ef9319e1f048f2f3a' `
+    'e06852ef24e7dcb5895935ac69384494b7d8d738577ef3c027ee6afa5b0acec0'
+$interactionArchive=Join-Path $PSScriptRoot '../docs/VISION_INTERACTION_AUDIT.json'
+if($d.visionRoutes -and $d.visionKD -and (Test-Path -LiteralPath $interactionArchive)){
+    $a=[IO.File]::ReadAllText($interactionArchive)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $interactionArchive).Hash
+    $cmd='cd work/runs/maps-v1/vision-interaction && sha256sum plan.json audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($sha -ne '3c7fb92f67d4df911903b1e08b7a1d5f52831ac16f2cb5f9f24a2e0e938a350c' -or
+       $a.plan -ne '748da21c08498de5b46881c4fd7d02cf102071659392230d865e0b02fba2ad8b' -or
+       $a.groups -ne 79 -or $a.n -ne 22248 -or $a.repeats -ne 2000 -or $a.seed -ne 42 -or
+       $a.train -ne $d.train -or $a.sat -ne $d.scaleSegment.val -or $a.val -ne $d.scaleChange.val -or
+       $a.policy -ne $d.visionKD.reference -or $a.sources.Count -ne 6 -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne '0a0d8a9ee3b67a9161303897c0970b04a2169721dec9a3475eb89c8c1bf854af  checked.json'){
+        throw 'Wrong training interaction summary'
+    }
+    foreach($prefix in 'p','q'){
+        $jobs=$a.design[$prefix]
+        $high=$prefix+'_visual_kd'
+        $base=$d.transfers[$high].base
+        $study=$a.rows[$prefix]
+        if(($jobs -join ',') -ne "$base,${prefix}_both,${prefix}_vision,$high"){throw 'Wrong run order'}
+        foreach($k in $jobs){
+            if($k -ne $base -and $a.sources[$k] -ne $hashes[$k]){throw 'Unmatched supervision source'}
+            $s=if($k -eq $base){$d.transfers[$high].rows[$k]}else{$d.transfers[$k].rows[$k]}
+            $t=if($d.visionKD.rows[$k]){$d.visionKD.rows[$k]}else{$d.visionRoutes.rows[$k]}
+            foreach($field in $limits+@('cd','small','small_miss','tiny_miss','passed')){
+                if($s.change[$field] -ne $study.single.scores[$k][$field] -or
+                   $t.change[$field] -ne $study.compact.scores[$k][$field]){throw 'Different four-run scores'}
+            }
+        }
+        $before=$d.transfers[$jobs[1]].effects
+        $after=$d.transferControls[$high][$jobs[2]].effects
+        foreach($view in 'satellite','satellite_alt','single','compact'){
+            $fields=if($view.StartsWith('satellite')){'macro','edge'}else{'all','small','large'}
+            $key=if($view -eq 'single'){'change'}else{$view}
+            foreach($f in $fields){
+                $r=$study[$view][$f]
+                if($r.low.Count -ne 3 -or $r.high.Count -ne 3 -or $r.interaction.Count -ne 3 -or
+                   [Math]::Abs($r.interaction[0]-($r.high[0]-$r.low[0])) -gt 1e-9){throw 'Missing paired draw'}
+                if($view -ne 'compact'){
+                    foreach($i in 0..2){
+                        if([Math]::Abs($r.low[$i]-$before[$key][$f][$i]) -gt 1e-9 -or
+                           [Math]::Abs($r.high[$i]-$after[$key][$f][$i]) -gt 1e-9){throw 'Mismatched paired interval'}
+                    }
+                }
+            }
+        }
+    }
+    $d.visionInteraction=$a
 }
 if($d.autoExperts -and $d.changeExpert.audit){
     $decisionPlans=@{rgb_vae='2862fd8c15dd8e54b60e377071e7e9331ed9fba343e99a39e18d651cce0044a3'
@@ -2494,6 +2602,66 @@ if($d.autoExperts -and $d.changeExpert.audit){
         if(!$d.decisionReview){$d.decisionReview=@{}}
         $d.decisionReview[$model]=$doc.rows
     }
+}
+if($d.visionKD){
+    $place=Join-Path $Dir 'private-visual-kd-gallery.json'
+    $planId='f58cc0a55cf751bfb2611053435e565fa7980122b9ec87988221a999c86e007d'
+    $digest='4f490d76706b743e3718300592dcd3f9b736b2ba9eff0ac914d0a85a9c735d7c'
+    $cmd='cd work/runs/maps-v1/visual-kd-gallery && sha256sum plan.json private-gallery.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($proof.Count -ne 3 -or $proof[0] -ne "$planId  plan.json" -or $proof[1] -ne "$digest  private-gallery.json" -or
+       $proof[2] -ne 'bd59a68aaa18c0f4f1bf7acc90e25817c418bda1864a105e3d0eddf2605e8c05  checked.json'){throw 'Unverified CLI predictions'}
+    if(!(Test-Path -LiteralPath $place) -or (Get-FileHash -LiteralPath $place).Hash -ne $digest){
+        $tmp="$place.$PID.tmp"
+        try {
+            & $Connect -Download 'work/runs/maps-v1/visual-kd-gallery/private-gallery.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $digest){throw 'Changed CLI gallery'}
+            [IO.File]::Move($tmp,$place,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $photos=[IO.File]::ReadAllText($place)|ConvertFrom-Json -AsHashtable
+    $ref=$d.visionKD.rows.p_visual_kd
+    if($photos.plan -ne $planId -or $photos.base -ne 'fd78d947cb26b8e113bc38cc35d4cfef6fb00bd873a15553c5aaa99631dcaa59' -or
+       $photos.weights -ne $ref.weights -or $photos['items'].Count -ne 6){throw 'Different visual KD model'}
+    $kinds='recovered','cleared','displaced','half_gain','half_loss','empty_fixed'
+    $totals=46,54,92,298,61,310
+    if($totals[0] -ne $ref.vs_qwen.transition.gain[0] -or $totals[1]+$totals[2] -ne $ref.vs_qwen.transition.loss[0] -or
+       $totals[3]-$totals[4] -ne $ref.change.areas.small.half-$d.transfers.p_visual_kd.rows.p_visual_kd.change.areas.small.half -or
+       $totals[5] -ne $ref.vs_qwen.empty.removed){throw 'Different 4B route transitions'}
+    foreach($i in 0..5){
+        $e=$photos['items'][$i]
+        if($e.kind -cne $kinds[$i] -or $e.total -ne $totals[$i] -or $e.images.Count -ne 2 -or
+           $e.masks.Count -ne 2 -or $e.errors.Count -ne 2 -or $e.counts.Count -ne 2 -or $e.frozen.Count -ne 2 -or
+           $e.chosen -notin 0,1,2 -or $e.branch -notin 1,2 -or !$e.prompt -or $e.side -notin 512,1024){
+            throw 'Wrong visual KD sample'
+        }
+        foreach($src in ($e.images+$e.masks+$e.errors+@($e.truth))){
+            if($src -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Wrong CLI preview'}
+        }
+        foreach($v in ($e.counts+$e.frozen)){
+            if($v.Count -ne 5 -or $v[4] -ne $e.side*$e.side -or $v[0]+$v[2] -ne $v[3] -or
+               $v[3] -ne $e.frozen[0][3] -or $v[3]*100 -gt $v[4] -or ($v[3] -eq 0) -ne ($i -eq 5)){
+                throw 'Different sample or truth'
+            }
+        }
+        foreach($kind in 'counts','frozen'){
+            $start,$end=$e[$kind]
+            $ok=switch($i){
+                0 {($start[0] -eq 0 -and $end[0] -gt 0)}
+                1 {($start[0] -gt 0 -and $end[0]+$end[1] -eq 0)}
+                2 {($start[0] -gt 0 -and $end[0] -eq 0 -and $end[1] -gt 0)}
+                3 {($start[0] -lt $start[1]+$start[2] -and $end[0] -ge $end[1]+$end[2])}
+                4 {($start[0] -ge $start[1]+$start[2] -and $end[0] -lt $end[1]+$end[2])}
+                5 {($start[1] -gt 0 -and $end[1] -eq 0)}
+            }
+            if(($kind -eq 'frozen' -and !$ok) -or ($kind -eq 'counts' -and $ok -ne $e.same_outcome)){
+                throw 'Unexpected CLI transition'
+            }
+        }
+    }
+    $d.visualCases=$photos['items']
 }
 if($d.autoCompact){
     $place=Join-Path $Dir 'private-compact-gallery.json'

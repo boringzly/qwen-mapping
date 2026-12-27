@@ -4,6 +4,15 @@
 
 ## 当前实验
 
+**12 月 27 日 18:40（北京时间）。** [高视觉学习率和双专家监督](TRANSFER.md)的 p_visual_kd、q_visual_kd 已完成三任务验证、4B 核验、同结构配对与固定调度复算。68、81、106b 版分别执行了独立 check。114 版在 `tools/maps-1227-114` 对每种结构做四组配对统计，全部八组原始、调度后变化计数均已核对。115 版在 `tools/maps-1227-115` 做真实变化命令行验证，[六组得失样图](http://127.0.0.1:17869/#mpVisualCases)只在本机和私有服务器保留。五例千问原始计数在 CPU 与原评测之间有差异，六例分支、结果类别和两个变化专家的计数都吻合。未改默认推理。
+
+- 查询 4B 单模型七类 mIoU 46.78%。常规 p_visual_kd 调用 auto-compact 后七类 55.45%、边界 F1 25.93%、变化 IoU 43.07%、小变化 IoU 23.45%、全漏 622 对、检测 F1@50 58.02%。相对同一份 4B 全漏多 100 对，六项误报均下降。新增 146 对全漏中 92 对换成了错位的非空预测。关注 108 版区域筛选，相比只清空，位置错误更值得处理。不同参照的误报结论不可混用。
+- 两卡训练 p_light、q_light，18:39 完整进度报告为 1,990、1,880 / 6,792 步。等 train、segment、change、legacy 四项标记、状态和完整实时报告齐全后，按 14:27 的 68 和 81 版分别做 `scripts.transfer_audit p_light q_light` 和 `scripts.transfer_controls p_light q_light` 以及 `--check`，与同结构 both 比监督权重。106b 不支持 light。主队列余下 edge_kd、visual_all，后备控制器仍等待，保持原顺序。磁盘余 616 GB，0 卡风扇达到 100%，温度一度 88°C，18:39 已回到 84°C，留意温控和 Xid。未更改设备设置。
+- 107 版验证 340 / 500，111 版 360 / 500，113 版 340 / 500。均持锁。完成后分别按 [107](MAP_REGISTRATION.md)、[111](LAND_HIERARCHY.md)、[113](LAND_PRESENCE.md) 检查 8、7、7 项摘要并独立重放，再核对原对照和归档。99 版进度 10,080 / 22,248，108 版等待全部 13 项摘要。仍按[原要求](TEMPORAL_BALANCE.md)核查 anchor_differences。
+- [116 版生成地图解码](GENERATED_READER.md)18:34 在 `tools/maps-1227-116` 低优先级 CPU 镜像启动。日志 `logs/maps-generated-reader-116.log`，18:39 完成训练 450 / 4,552 步。主比较 `read_generated` 相对 `center_sharp`。验证时要求冻结生成的 RGB 逐像素重现，复核后才归档 `docs/GENERATED_READER_AUDIT.json`。看板已支持进度和核验后逐类对照。运行中不要重启。
+
+## 17:37 交接
+
 **12 月 27 日 17:37（北京时间）。** [113 版地类判别器](LAND_PRESENCE.md)已在 `tools/maps-1227-113` 的独立 CPU 镜像中训练。日志 `logs/maps-land-presence-113.log`，1,150 / 4,552 步。已重读第一轮检查点，10 类训练图数完整，三种用法共用同一份参数和优化器。等七项摘要、另一次独立重放和对照全部通过，再归档 `docs/LAND_PRESENCE_AUDIT.json`。看板支持[进度、逐类错误和同图对照](http://127.0.0.1:17869/#mpPresence)。未更换默认模型。
 
 两卡 p_visual_kd 和 q_visual_kd 的 change 仍在运行，核验步骤见 14:27。99 版八个分片已验证 7,840 / 22,248 对，108 版等待。107 版验证至 120 / 500 幅，111 版训练至 4,450 / 4,552 步。原控制器和锁正常，磁盘余 619 GB，不要重复启动。
