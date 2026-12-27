@@ -26,7 +26,7 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 
 
 def route(task,prompt,shape,mode):
-    if mode in ("auto","auto-review","auto-fusion"):
+    if mode in ("auto","auto-review","auto-fusion","auto-compact"):
         from qwen_rs.auto_experts import decide
         return decide(task,prompt,[shape]*(2 if task=="change" else 1))[:2]
     if task=="detect":
@@ -56,7 +56,7 @@ def route(task,prompt,shape,mode):
 
 @torch.inference_mode()
 def experts(pred,inputs,prompt,folder,mode):
-    if mode in ("auto","auto-review","auto-fusion"):
+    if mode in ("auto","auto-review","auto-fusion","auto-compact"):
         from qwen_rs.auto_experts import LAND, TEMPORAL, decide
         shapes = [tuple(image.shape[-2:]) for image in inputs.get("native",())]
         choice,label,reason = decide(pred["task"],prompt,shapes)
@@ -65,6 +65,9 @@ def experts(pred,inputs,prompt,folder,mode):
             if choice==LAND:
                 from scripts.code_predict import predict
                 info = predict(images[0],label,folder,choice)
+            elif mode=="auto-compact":
+                from scripts.compact_change_predict import predict
+                info = predict(images,folder)
             elif mode=="auto-fusion":
                 from scripts.fusion_change_predict import predict
                 info = predict(images,folder)

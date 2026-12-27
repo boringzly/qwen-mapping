@@ -2201,6 +2201,33 @@ if($d.autoFusion -and (Test-Path -LiteralPath $dualFile)){
     }
     $d.temporalReview=$a
 }
+$compactArchive=Join-Path $PSScriptRoot '../docs/AUTO_COMPACT_AUDIT.json'
+if($d.temporalReview -and (Test-Path -LiteralPath $compactArchive)){
+    $digest=(Get-FileHash -LiteralPath $compactArchive).Hash
+    $a=[IO.File]::ReadAllText($compactArchive)|ConvertFrom-Json -AsHashtable
+    $cmd='cd work/runs/maps-v1/auto-compact && sha256sum audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($digest -ne '0ef0bdcff0482db6461adbf85af0142f30090800f565222aab9d417777be164d' -or
+       $proof.Count -ne 2 -or $proof[0] -ne "$digest  audit.json" -or
+       $proof[1] -ne 'c50df2d21f324f940d34fdf0247d487cdae42ca21b18f459c3bf3a5a886d4cfc  checked.json' -or
+       $a.plan.study -ne (Get-FileHash -LiteralPath $dualFile).Hash -or $a.plan.policy -ne 'compact' -or
+       $a.plan.parent -ne (Get-FileHash -LiteralPath $autoFusionFile).Hash -or $a.rows.Count -ne 4 -or
+       $a.segment.n -ne 1000 -or $a.segment.unique -ne 500 -or $a.segment.groups -ne 79 -or
+       $a.segment.wordings -ne 2){throw 'Incorrect compact routing'}
+    foreach($i in 0,1){
+        if($a.segment.seven[$i] -ne $d.autoFusion.segment.seven[$i]){throw 'Different compact segmentation'}
+    }
+    foreach($job in 'p_all','q_all','q_change','q_land'){
+        $v=$a.rows[$job]
+        $r=$d.temporalReview.rows[$job]
+        if($v.weights -ne $r.weights -or $v.det -ne $r.det -or
+           ($v.routes -join ',') -ne ($r.modes.compact.routes -join ',')){throw 'Changed large area routing'}
+        foreach($field in $checks){
+            if($v.change[$field] -ne $r.modes.compact.change[$field]){throw 'Different compact metrics'}
+        }
+    }
+    $d.autoCompact=$a
+}
 if($d.autoExperts -and $d.changeExpert.audit){
     $decisionPlans=@{rgb_vae='2862fd8c15dd8e54b60e377071e7e9331ed9fba343e99a39e18d651cce0044a3'
                      match='394ef8da19c1fcc2d33c718ab69c7bb8ad680776d8c58a2d9680adbda4da15cc'}
@@ -2243,6 +2270,44 @@ if($d.autoExperts -and $d.changeExpert.audit){
         if(!$d.decisionReview){$d.decisionReview=@{}}
         $d.decisionReview[$model]=$doc.rows
     }
+}
+if($d.autoCompact){
+    $place=Join-Path $Dir 'private-compact-gallery.json'
+    $digest='9022fb3a7418fe56d24b41fbace05696549481ea935753a6f44d853f2a31e56c'
+    $planId='28ba73db4a8bb6f450b06162d18bb86abb023bffdc73542723444d389910b49e'
+    if(!(Test-Path -LiteralPath $place) -or (Get-FileHash -LiteralPath $place).Hash -ne $digest){
+        $tmp="$place.$PID.tmp"
+        try {
+            & $Connect -Download 'work/runs/maps-v1/compact-gallery/private-gallery.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $digest){throw 'Different compact gallery'}
+            [IO.File]::Move($tmp,$place,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $photos=[IO.File]::ReadAllText($place)|ConvertFrom-Json -AsHashtable
+    if($photos.plan -ne $planId -or $photos.base -ne $d.autoCompact.plan.study -or
+       $photos.weights -ne $d.autoCompact.rows.p_all.weights -or $photos['items'].Count -ne 4){
+        throw 'Unverified compact pictures'
+    }
+    $kinds='large_gain','large_loss','small_gain','small_loss'
+    $totals=109,114,40,11
+    foreach($i in 0..3){
+        $e=$photos['items'][$i]
+        if($e.kind -cne $kinds[$i] -or $e.total -ne $totals[$i] -or $e.images.Count -ne 2 -or
+           $e.masks.Count -ne 2 -or $e.errors.Count -ne 2 -or $e.counts.Count -ne 2 -or
+           !$e.prompt -or $e.side -ne 512){throw 'Wrong compact examples'}
+        foreach($src in ($e.images+$e.masks+$e.errors+@($e.truth))){
+            if($src -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid compact preview'}
+        }
+        foreach($j in 0,1){
+            $v=$e.counts[$j]
+            if($v.Count -ne 5 -or $v[4] -ne 262144 -or $v[0]+$v[2] -ne $v[3] -or $v[3] -le 0 -or
+               $v[3] -ne $e.counts[0][3] -or ($v[3]*100 -le $v[4]) -ne ($i -ge 2) -or
+               ($v[0] -ge $v[1]+$v[2]) -ne (($i+$j)%2 -eq 1)){throw 'Different paired IoU direction'}
+        }
+    }
+    $d.compactExamples=$photos['items']
 }
 if($d.autoFusion){
     $place=Join-Path $Dir 'private-fusion-gallery.json'
@@ -2333,6 +2398,39 @@ if($extra.Count){
     if($extra.Count -ne 7 -or $extra[0] -ne 'ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88  work/runs/land-transfer-v1/ready.json' -or
        @($extra[1..6]|Where-Object {$_ -cnotmatch '^[a-z-]+$'}).Count){throw 'Unexpected land transfer status'}
     $d.reserve=@{lanes=$extra[1..2];jobs=$extra[3..6]}
+}
+$zoneArchive=Join-Path $PSScriptRoot '../docs/LAND_ZONE_AUDIT.json'
+if($d.landContext.audit -and $d.paletteGuide.audit -and (Test-Path -LiteralPath $zoneArchive)){
+    $h=(Get-FileHash -LiteralPath $zoneArchive).Hash
+    $z=[IO.File]::ReadAllText($zoneArchive)|ConvertFrom-Json -AsHashtable
+    $cmd='cd work/runs/maps-v1/land-zone-audit && sha256sum plan.json audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($h -ne '50d3c5065a06ebc97bce9421d479c4a142568e3650e7d976b9677feef6a3acd7' -or
+       $z.plan -ne '4af27af4bb6fec8478204313f597fca601cb442406b5470c408e3e1ab48ac09d' -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$($z.plan)  plan.json" -or $proof[1] -ne "$h  audit.json" -or
+       $proof[2] -ne '6920ccfb2a1b5929d2b925be9286657b6d250f8d9cd61653cdee50473cab28fd  checked.json' -or
+       $z.n -ne 500 -or $z.train -ne $d.train -or $z.val -ne $d.aligned.val -or
+       $z.rows.Count -ne 5 -or ($z.labels -join ',') -ne ($d.landContext.audit.labels -join ',')){
+        throw 'Unverified map regions'
+    }
+    $sizes=@{band=17081964;interior=113836088;incomplete=45069}
+    foreach($name in 'to_center','cell_only','region_pool','region_area','center_sharp'){
+        $ref=if($name -eq 'center_sharp'){$d.paletteGuide.audit.rows[$name]}else{$d.landContext.audit.rows[$name]}
+        $v=$z.rows[$name]
+        foreach($zone in $sizes.Keys){
+            $x=$v[$zone]
+            if($x.valid -ne $sizes[$zone] -or $x.errors -ne $z.rows.to_center[$zone].errors-$x.fixed+$x.hurt){
+                throw 'Wrong spatial counts'
+            }
+        }
+        foreach($i in 0..10){
+            foreach($j in 0..10){
+                if($v.band.matrix[$i][$j]+$v.interior.matrix[$i][$j]+$v.incomplete.matrix[$i][$j] -ne
+                   $ref.matrix[$i][$j]){throw 'Different regional confusion matrix'}
+            }
+        }
+    }
+    $d.landZones=$z
 }
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'

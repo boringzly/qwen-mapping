@@ -154,6 +154,12 @@
 <div class="scroll" id="mpRegionClasses"></div>
 <div class="scroll" id="mpRegionEffects"></div>
 <div class="scroll" id="mpRegionErrors"></div>
+<section id="mpZones" hidden>
+<p><b>500 张地图的边界和内部错分</b></p>
+<div class="scroll" id="mpZoneGrid"></div>
+<div class="scroll" id="mpZoneRoad"></div>
+<p id="mpZoneNote" class="small"></p>
+</section>
 <button type="button" id="mpRegionShow" hidden>查看区域占比监督与原模型同图结果</button>
 </section>
 <p class="small" id="mpTransferNote"></p>
@@ -353,6 +359,18 @@
 <p class="small" id="mpBalanceStage" hidden></p>
 <details id="mpDualCD" hidden open>
 <summary>双时相专家复核 · 12 份 4B 权重</summary>
+<section id="mpCompact" hidden>
+<p><b>自动调用两位变化专家</b>　<code>--experts auto-compact</code></p>
+<div class="scroll" id="mpCompactScores"></div>
+<p class="small">上表只列已核验三任务调度的四份权重。分割与检测沿用原自动方式，变化检测仅增加大范围复核。完整验证采用原 4B 记录及两位专家的固定预测逐对复算。下方可按权重对比全部六项误报。</p>
+</section>
+<details id="mpCompactGallery" hidden open><summary>p_all 同图对照 · 两位变化专家的取舍</summary>
+<div class="flex"><label>固定样例 <select id="mpCompactExample"></select></label><b id="mpCompactPrompt"></b></div>
+<p id="mpCompactDetail"></p>
+<div class="mp-grid" id="mpCompactImages"></div>
+<p class="small">误差图中白色为正确命中，橙色为误报，蓝色为漏检，黑色为正确背景。按完整验证结果分组，各取固定顺序第一对，展示定位改善和退步。示例比例不能代表整体精度。点击图片可放大。</p>
+<dialog id="mpCompactZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpCompactTitle"></b><button type="button" id="mpCompactClose">关闭</button></div><img id="mpCompactLarge" style="display:block;max-width:90vw;max-height:80vh;object-fit:contain" alt=""></dialog>
+</details>
 <p id="mpDualFinding"></p>
 <div class="flex"><label>4B 检查点 <select id="mpDualPick"></select></label></div>
 <div class="scroll" id="mpDualScores"></div>
@@ -830,6 +848,32 @@ if(d.scaleChange){
    const data=d.temporalReview.rows,menu=$('DualPick');
    const captions={fusion:'原自动融合',compact:'仅增加大范围复核',review:'大、小范围两项复核'};
    const models=Object.keys(data),totals=Object.keys(captions).map(k=>models.filter(model=>data[model].modes[k].change.passed).length);
+   if(d.autoCompact){
+    const segment=d.autoCompact.segment;
+    $('Compact').hidden=false;
+    grid('CompactScores',['4B 权重','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','小变化全漏','小变化 IoU ≥50%','空图误报','检测 F1@50'],Object.entries(d.autoCompact.rows).map(([k,r])=>[k,...segment.seven.map(pct),pct(r.change.cd),pct(r.change.small),num(r.change.small_miss),num(r.change.areas.small.half),num(r.change.any_empty),pct(r.det)]));
+   }
+   if(d.compactExamples){
+    $('CompactGallery').hidden=false;
+    const pick=$('CompactExample'),box=$('CompactImages'),zoom=$('CompactZoom'),large=$('CompactLarge');
+    ['较大变化 · 达到 50% IoU','较大变化 · 跌破 50% IoU','小变化 · 达到 50% IoU','小变化 · 跌破 50% IoU'].forEach((name,i)=>pick.add(new Option(name,i)));
+    $('CompactClose').onclick=()=>zoom.close();
+    pick.onchange=()=>{
+     const t=d.compactExamples[+pick.value],score=x=>pct(x[0]/(x[0]+x[1]+x[2]));
+     $('CompactPrompt').textContent=t.prompt;
+     $('CompactDetail').textContent='此类结果 '+num(t.total)+' 对。原融合使用 joint，复核后选择面积更小的 match。此例 IoU 从 '+score(t.counts[0])+' 到 '+score(t.counts[1])+'，误报像素从 '+num(t.counts[0][1])+' 到 '+num(t.counts[1][1])+'，漏检像素从 '+num(t.counts[0][2])+' 到 '+num(t.counts[1][2])+'。';
+     const photos=[['前期影像',t.images[0]],['后期影像',t.images[1]],['人工标注',t.truth],['原融合掩膜',t.masks[0]],['原融合误差',t.errors[0]],['复核后掩膜',t.masks[1]],['复核后误差',t.errors[1]]];
+     box.replaceChildren();
+     for(const [name,src] of photos){
+      const card=document.createElement('article'),img=new Image();
+      img.alt=name;img.src=src;img.tabIndex=0;img.style.cursor='zoom-in';
+      img.onclick=()=>{large.src=src;large.alt=name;$('CompactTitle').textContent=t.prompt+' · '+name;zoom.showModal()};
+      img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+      card.append(name,img);box.append(card);
+     }
+    };
+    pick.onchange();
+   }
    $('DualCD').hidden=false;
    $('DualFinding').textContent='原自动融合、大范围复核、两项复核分别有 '+totals.join('、')+' 份检查点通过历史漏检及六项误报限制。每份均在同一批 22,248 对影像上比较，过线也可能比自身单模型误报更多。';
    for(const job of models)menu.add(new Option(job,job));
@@ -1299,6 +1343,18 @@ if(d.landContext){
   });
   grid('RegionErrors',['地类混淆','裸地错判草地 / 像素','占真实裸地','无草地时误报 / 像素','草地召回','道路召回'],cells);
   $('RegionStage').textContent+=' 逐格修正减少了裸地误判，但草地和道路召回下降。加入区域汇总与面积监督后，七类分割未进一步提高。裸地误判按全图计算，草地误报和召回按验证指令计算。';
+  if(d.landZones){
+   const t=d.landZones,order={...names,center_sharp:'FLUX.2 生成地图 · 位置校正并锐化'};
+   $('Zones').hidden=false;
+   const rate=r=>pct(r.errors/r.valid),gap=r=>num(r.fixed-r.hurt);
+   const road=t.labels.indexOf('道路'),bare=t.labels.indexOf('裸地'),grass=t.labels.indexOf('草地');
+   const recall=x=>pct(x.matrix[road][road]/x.matrix[road].reduce((a,b)=>a+b,0));
+   const methods=Object.entries(order).map(([k,l])=>[l,t.rows[k]]);
+   grid('ZoneGrid',['地图','内部错误率','边界错误率','内部净改对 / 像素','边界净改对 / 像素'],methods.map(([l,x])=>[l,rate(x.interior),rate(x.band),gap(x.interior),gap(x.band)]));
+   grid('ZoneRoad',['地图','内部道路召回','边界道路召回','内部裸地错为草地','边界裸地错为草地'],methods.map(([l,x])=>[l,recall(x.interior),recall(x.band),num(x.interior.matrix[bare][grass]),num(x.band.matrix[bare][grass])]));
+   const z=t.rows.to_center;
+   $('ZoneNote').textContent='每图只计一次，含其他类在内共 11 个编码。以真值划分边界和内部，仅用于封存后的分析。边界 '+num(z.band.valid)+' 像素，内部 '+num(z.interior.valid)+' 像素，另有 '+num(z.incomplete.valid)+' 个有效像素邻近未标注区，未列入两栏。净改对以冻结的原模型为基准，负值表示新增错分。这里按全图统计，与按指令考核的七类 mIoU 和边界 F1 分开。';
+  }
   $('RegionShow').hidden=false;
   $('RegionShow').onclick=()=>{$('MixSelect').value='region_area';$('SeeMix').click()};
  }

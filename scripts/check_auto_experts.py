@@ -24,9 +24,9 @@ def read_mask(root,name):
 
 
 def run(mode="auto"):
-    require(mode in ("auto","auto-fusion"),"Unknown test mode")
-    job = "q_land" if mode=="auto-fusion" else "q_all"
-    if mode=="auto-fusion":
+    require(mode in ("auto","auto-fusion","auto-compact"),"Unknown test mode")
+    job = {"auto":"q_all","auto-fusion":"q_land","auto-compact":"p_all"}[mode]
+    if mode in ("auto-fusion","auto-compact"):
         from scripts import auto_fusion_audit as fusion
         from qwen_rs.temporal_selection import select as select_fused
         jobs = fusion.JOBS
@@ -41,6 +41,19 @@ def run(mode="auto"):
     for task,root,digest in (("segment",SAT,SAT_SHA),("change",CD,CD_SHA),("detect",legacy,sha)):
         check_val(root,digest)
         row,_,_,prompts = next(v for v in records(root,"val") if v[1]==task and v[2]=="default")
+        if mode=="auto-compact" and task=="change":
+            from qwen_rs.temporal_review import select as compact_select
+            from scripts.temporal_review import choices
+            _,rows = fusion.validation("change",fusion.training("change"))
+            study = fusion.temporal
+            sealed = study.read_pairs(rows,{k:study.SOURCE[k] for k in ("inference","validation")})
+            cases = fusion.counts_by_id(ckpt.parent)
+            sizes = np.array([sum(cases[r["id"]][:2]) for r in rows])
+            branch = choices(sizes,sealed["joint"][:,:2].sum(1),sealed["match"][:,:2].sum(1),
+                             sealed["joint"][:,4])["compact"]
+            index = int(np.flatnonzero(branch==2)[0])
+            row = rows[index]
+            prompts = [row["instruction"]]
         cmd = [sys.executable,"mapping.py","predict","--checkpoint",str(ckpt),"--prompt",prompts[-1],
                "--threshold","0.3","--images",*[str(root/f) for f in row["images"]]]
         with TemporaryDirectory() as tmp:
@@ -74,7 +87,14 @@ def run(mode="auto"):
                             "Mismatch with sealed segmentation")
                 else:
                     q,expert = read_mask(auto,"mask.png"), read_mask(auto,info["proposal"])
-                    if mode=="auto-fusion":
+                    if mode=="auto-compact":
+                        other = read_mask(auto,info["reviewer"])
+                        expected,which = compact_select("compact",q,expert,other)
+                        require(info["route"]=="temporal-compact" and which==2 and
+                                info["selected"]==info["reviewer"] and np.array_equal(expected,chosen) and
+                                all(int(mask.sum())==sum(sealed[k][index,:2]) for mask,k in
+                                    ((expert,"joint"),(other,"match"))),"Different compact selection")
+                    elif mode=="auto-fusion":
                         expected,take = select_fused("both_open",q,expert)
                         require(info["route"]=="temporal-fusion" and np.array_equal(chosen,expected)
                                 and (info["selected"]==info["proposal"])==take,"Incorrect fusion choice")
