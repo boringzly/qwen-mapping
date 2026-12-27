@@ -230,11 +230,22 @@
 <section id="mpReader" hidden>
 <b>同一份生成地图编码，能否更准确地还原地类</b>
 <p id="mpReaderStage"></p>
+<p id="mpReaderNote"></p>
+<button type="button" id="mpReaderDiff" hidden>看道路误报来自哪些地类</button>
 <p class="small">冻结 SAM 3.1、千问视觉、FLUX.2 VAE 和生成分支。原方案先解码成 RGB，再按最近颜色判类。三组新方案直接读取 32 通道编码。第一组在人工地图编码上训练，第二组改用模型生成的编码，第三组再交换相邻格的特征。验证时三组只读取影像生成的编码。</p>
 <div class="scroll" id="mpReaderScores"></div>
 <div class="scroll" id="mpReaderEffects"></div>
 <div class="scroll" id="mpReaderPixels"></div>
 <button type="button" id="mpReaderShow" hidden>对照原色表和生成编码读出的地类图</button>
+</section>
+<section id="mpReadAligned" hidden>
+<b>校正训练标注位置后，从生成编码恢复地类</b>
+<p id="mpReadAlignedStage"></p>
+<p class="small">冻结同有效区、位置校正、位置校正加细线三组生成器。为每组训练相同的地类解码器，再单独检验位置校正组同时学习人工地图编码的效果。验证只读取由影像生成的编码。</p>
+<div id="mpReadAlignedScores" class="scroll"></div>
+<div id="mpReadAlignedEffects" class="scroll"></div>
+<div id="mpReadAlignedPixels" class="scroll"></div>
+<button type="button" id="mpReadAlignedShow" hidden>看位置校正组的道路掩膜与错分</button>
 </section>
 <section id="mpPresence" hidden>
 <b>判断切片里有哪些地物，能否减少整图误报和漏检</b>
@@ -251,6 +262,7 @@
 <section id="mpRegional" hidden>
 <b>把整图地类判断缩小到 128 × 128 像素，能否少漏地物并保住边界</b>
 <p id="mpRegionalStage"></p>
+<p id="mpRegionalNote"></p>
 <p class="small">三组共用同一份边界分割模型。分别按整张图、图内 16 个区域、两种结果等权平均调整地类得分。主比较看分区相对整图的变化。训练时跳过完全没有有效标注的区域。</p>
 <div class="scroll" id="mpRegionalScores"></div>
 <div class="scroll" id="mpRegionalEffects"></div>
@@ -1414,6 +1426,7 @@ const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edg
 const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
 const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const alignedReaderNames={decode_area:'同有效区读出',decode_center:'位置校正读出',decode_fine:'校正加细线读出',decode_paired:'校正加人工编码训练'};
 const readerNames={read_label:'人工编码训练',read_generated:'生成编码训练',read_neighbors:'生成编码与相邻格'};
 const overlapNames={iou_flat:'边界加七类重叠监督',iou_far:'边界加距离加权重叠监督'};
 const regionalNames={support_tile:'边界模型加整图判断',support_local:'边界模型加分区判断',support_mean:'边界模型加两者平均'};
@@ -1602,7 +1615,7 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{}),...(d.regionPresence?.audit?regionalNames:{}),...(d.landOverlap?.audit?overlapNames:{}),...(d.generatedReader?.audit?readerNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{}),...(d.regionPresence?.audit?regionalNames:{}),...(d.landOverlap?.audit?overlapNames:{}),...(d.generatedReader?.audit?readerNames:{}),...(d.registeredReader?.audit?alignedReaderNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
  }
 }
@@ -1700,6 +1713,28 @@ if(d.landOverlap){
   $('OverlapShow').onclick=()=>{$('AlignedImage').value=pick.value;$('MixSelect').value='iou_far';$('SeeMix').click()};
  }
 }
+if(d.registeredReader){
+ const c=d.registeredReader,a=c.audit,stage={train:'四组同步训练',validation:'已验证影像',complete:a?'已核验指令':'等待独立核验'}[c.stage];
+ step('校正后读取地图编码',c.n,c.total,stage);
+ $('ReadAligned').hidden=false;
+ $('ReadAlignedStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。';
+ if(a){
+  decoderScores('ReadAlignedScores',a,{map_area:'同有效区 · 原颜色',map_center:'位置校正 · 原颜色',map_fine:'加细线 · 原颜色',...alignedReaderNames});
+  samplingEffects('ReadAlignedEffects',a,[['位置校正后用解码器代替最近颜色','decode_center − map_center'],['校正位置','decode_center − decode_area'],['再增加细线权重','decode_fine − decode_center'],['位置校正后加入人工编码训练','decode_paired − decode_center']]);
+  grid('ReadAlignedPixels',['相对各自的最近颜色','改对','改错','净减少错误','其中边界带','其中原颜色离图例较远'],Object.entries(alignedReaderNames).map(([k,label])=>{
+   const e=a.edits[k],net=e.corrected-e.damaged;
+   return [label,...[e.corrected,e.damaged,net,e.edge_correct-e.edge_damage,net-e.near_correct+e.near_damage].map(num)];
+  }));
+  $('ReadAlignedShow').hidden=false;
+  $('ReadAlignedShow').onclick=()=>openReaderDiff('decode_center');
+ }
+}
+function openReaderDiff(arm){
+ $('GenDiffPair').value=arm;$('GenDiffPick').value='6';$('GenDiffPair').onchange();
+ $('GenDiff').open=true;
+ for(let n=$('GenDiff').parentElement;n;n=n.parentElement)if(n.tagName==='DETAILS')n.open=true;
+ $('GenDiff').scrollIntoView({block:'start'});
+}
 if(d.generatedReader){
  const c=d.generatedReader,stage={train:'训练地类解码器',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];
  $('Reader').hidden=false;step('从地图编码还原地类',c.n,c.total,stage);
@@ -1712,6 +1747,10 @@ if(d.generatedReader){
    const v=a.edits[k],net=v.corrected-v.damaged;
    return [label,...[v.changed,v.corrected,v.damaged,net,net-v.near_correct+v.near_damage].map(num)];
   }));
+  const f=a.rows.read_generated.counts['道路'],b=a.rows.center_sharp.counts['道路'],e=a.edits.read_generated,net=e.corrected-e.damaged;
+  $('ReaderNote').textContent='同一批地图改用生成编码训练的解码器，七类 mIoU 从 '+pct(a.rows.center_sharp.seven[0])+' 到 '+pct(a.rows.read_generated.seven[0])+'。全图净少错 '+num(net)+' 个像素，其中 '+pct((net-e.near_correct+e.near_damage)/net)+' 来自原颜色距图例超过 48 的位置。在 100 条道路指令上，多找回 '+num(f.tp-b.tp)+' 个道路像素，也多误报 '+num(f.fp-b.fp)+' 个。';
+  $('ReaderDiff').hidden=!d.mapRegistration?.audit;
+  $('ReaderDiff').onclick=()=>openReaderDiff('read_generated');
   $('ReaderShow').hidden=false;
   $('ReaderShow').onclick=()=>{$('MixSelect').value='read_generated';$('SeeMix').click()};
  }
@@ -1749,6 +1788,7 @@ if(d.regionPresence){
   const a=c.audit,names={line_pair:'原边界模型',...regionalNames},pick=$('RegionalPick');
   decoderScores('RegionalScores',a,names);
   samplingEffects('RegionalEffects',a,[['整图调整相对原模型','support_tile − line_pair'],['分区调整相对原模型','support_local − line_pair'],['分区调整相对整图调整','support_local − support_tile'],['等权平均相对分区调整','support_mean − support_local']]);
+  $('RegionalNote').textContent='整图判断改为分区判断后，七类边界 F1 从 '+pct(a.rows.support_tile.seven[1])+' 到 '+pct(a.rows.support_local.seven[1])+'。草地整图漏检从 '+num(a.omissions.support_tile['草地'].missed)+' 张降到 '+num(a.omissions.support_local['草地'].missed)+' 张，原边界模型漏掉 '+num(a.omissions.line_pair['草地'].missed)+' 张。';
   $('RegionalDetail').hidden=false;
   for(const name of a.labels.slice(1))pick.add(new Option(name,name));
   pick.onchange=()=>{
@@ -2305,15 +2345,17 @@ if(d.paletteGuide){
   if(d.mapRegistration?.audit){
    const reg=d.mapRegistration.audit,review=d.registeredReview?.audit;
    const pair=$('GenDiffPair'),pick=$('GenDiffPick');
-   const labels={center_sharp:'原锐化生成',guard_center_sharp:'原锐化复核',...regMapNames,...(review?reviewRegNames:{})};
+   const readers={...(d.generatedReader?.audit?readerNames:{}),...(d.registeredReader?.audit?alignedReaderNames:{})};
+   const labels={center_sharp:'原锐化生成',guard_center_sharp:'原锐化复核',...regMapNames,...(review?reviewRegNames:{}),...readers};
+   const sources={...regMapRefs,...reviewRegRefs,...Object.fromEntries(Object.keys(readerNames).map(k=>[k,'center_sharp'])),...d.registeredReader?.audit?.sources};
    $('GenDiff').hidden=false;
-   for(const k of [...Object.keys(regMapNames),...(review?Object.keys(reviewRegNames):[])]){
-    const ref=regMapRefs[k]||reviewRegRefs[k];
+   for(const k of [...Object.keys(regMapNames),...(review?Object.keys(reviewRegNames):[]),...Object.keys(readers)]){
+    const ref=sources[k];
     pair.add(new Option(labels[ref]+' → '+labels[k],k));
    }
    reg.labels.slice(1).forEach((l,i)=>pick.add(new Option(l,i+1)));
    pair.onchange=pick.onchange=()=>{
-    const k=pair.value,ref=regMapRefs[k]||reviewRegRefs[k],a=regMapNames[k]?reg:review;
+    const k=pair.value,ref=sources[k],a=readerNames[k]?d.generatedReader.audit:alignedReaderNames[k]?d.registeredReader.audit:regMapNames[k]?reg:review;
     const ix=+pick.value,l=a.labels[ix],u=a.rows[ref],v=a.rows[k];
     const signed=x=>(x>0?'+':'')+num(x);
     const diff=a.labels.map((name,j)=>({name,j,fp:v.matrix[j][ix]-u.matrix[j][ix],fn:v.matrix[ix][j]-u.matrix[ix][j]}))
@@ -2330,6 +2372,9 @@ if(d.paletteGuide){
    };
    pair.value='map_fine';pick.value='6';pair.onchange();
    $('GenDiffShow').onclick=()=>{
+    if(readers[pair.value]){
+     $('AlignedImage').value=String(+pick.value-1);$('MixSelect').value=pair.value;$('SeeMix').click();return;
+    }
     $('CodePick').value=String(+pick.value-1);$('CodePick').onchange();
     $('PalettePick').value=pair.value;$('PaletteShow').click();
    };
@@ -2553,7 +2598,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,...regionalNames,...overlapNames,...readerNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,...regionalNames,...overlapNames,...readerNames,...alignedReaderNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -2607,8 +2652,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
   const peer=!!peerNames[k],control=k==='own_only';
-  const prior=(regionalNames[k]||overlapNames[k])?'原边界模型':readerNames[k]?'按最近颜色读取':contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[(regionalNames[k]||overlapNames[k])?'line_pair':readerNames[k]?'center_sharp':contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const prior=(regionalNames[k]||overlapNames[k])?'原边界模型':(readerNames[k]||alignedReaderNames[k])?'按最近颜色读取':contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[(regionalNames[k]||overlapNames[k])?'line_pair':alignedReaderNames[k]?d.registeredReader.audit.sources[k]:readerNames[k]?'center_sharp':contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
@@ -2641,7 +2686,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
