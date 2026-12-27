@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 28 日 02:02（北京时间）。** [129 版 auto-paths](PATH_DISPATCH.md) 已用同一份 p_visual_kd 的冻结预测完成三任务复核。多尺度分割在原自动调度上把七类 mIoU 从 55.45% 提到 55.96%，区间跨零，边界 F1 从 25.93% 到 26.83%，十类 mIoU 小降。变化 IoU 43.07%、小变化全漏 622、六项误报与检测 F1@50 58.02% 均不变。仍用独立专家权重，仅显式开启。17 项单元测试及三任务共六条真实命令通过。[本机看板](http://127.0.0.1:17869/#mpPathDispatch)已更新。
+
+- 129 版部署在 `tools/maps-1228-129`。旧实验锁定 `mapping.py` 与 `scripts/expert_predict.py` 的旧摘要，复算时用原部署，新功能前的 Git 提交为 bacc3df。不要重写旧计划。
+- [20 组联合权重](TRANSFER.md)已复核。p_edge_kd 与 q_edge_kd 四项完成，使用 68、81 版核对 all 和 strong 对照，再由 122 版复算权重差异。常规和查询两种解码器提高监督权重后，六项误报都增加，小变化达标数减少，保留原方案。
+- 02:01，p_visual_all 和 q_visual_all 各 360 / 6,792，主队列、后备控制器均持锁。等 train、segment、change、legacy 四项、状态 complete 及完整进度报告，分别在原部署 68、81 版运行 `scripts.transfer_audit p_visual_all q_visual_all`、`scripts.transfer_controls p_visual_all q_visual_all` 并各自加 `--check` 重放。对照 all、visual_kd。随后用 `tools/maps-1227-106b/scripts/flux_container.sh` 的 `python -m scripts.vision_routes visual_all` 依次 prepare、score、check，固定调度对照 all。127 版已验证约 300 / 500 图，按 00:25 条目等七项摘要。磁盘余 608 GB，最近 60 次分钟采样峰值 90、91°C，软件温控 33、16 次，无硬件温控或近期 Xid。继续观察，未调整设备。
+- 本机浏览器已核对 17 个入口、20 份归档、20 组配对、两种权重对照与两种解码器、130 个生成地图错分检查、50 组共同错误、3,040 张分割预览、3,010 张生成预览。看板静态文件 174,181,291 字节。
+
 **12 月 28 日 01:42（北京时间）。** 已完成 99、108、121、124、126 的 reader 和 paths、128 全部复核。原 15 份候选不改动。[路径分割](LAND_PATHS.md)方形模型七类 mIoU 55.96%、边界 F1 26.83%，相比同源原分类图提高 0.618 和 1.104 个百分点。两种卷积的直接比较区间跨零。尚未把新地图与其他任务指标合并。建议接下来用独立可选方式接入 4B，继续保留 auto-compact 与原始输出。
 
 - [121 版读出](REGISTERED_READER.md)及[共同漏检](LAND_RECOVERY.md)已发布。新方形地图找回 19,983 个共同漏掉的大棚像素，位置校正读出找回 100 个。127 版控制器仍持锁，验证标记 178 / 500。按 00:25 说明核对。

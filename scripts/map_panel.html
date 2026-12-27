@@ -45,11 +45,12 @@
 </details>
 </details>
 <details id="mpWeight" hidden>
-<summary>4B 双专家监督从 0.30 降到 0.10，误报与漏检怎样变化？</summary>
+<summary>4B 改变监督权重，误报与漏检怎样变化？</summary>
+<label>训练对照 <select id="mpWeightSetting"><option value="light">双专家 · 0.30 → 0.10</option></select></label>
 <label>解码器 <select id="mpWeightPick"><option value="p_">常规解码</option><option value="q_">查询解码</option></select></label>
 <p id="mpWeightNote"></p>
 <div class="scroll" id="mpWeightScores"></div>
-<p class="small">两种推理方式各自比较 0.10 与 0.30。差值单位为百分点，方括号内为配对重采样的 95% 区间。全漏按与真值零重叠统计，另列小变化 IoU 达到 50% 的影像对数。</p>
+<p class="small">以各自的 0.30 为参照，分别比较单模型和专家调度。两个对照使用的监督来源不同。差值单位为百分点，方括号内为配对重采样的 95% 区间。全漏按与真值零重叠统计，另列小变化 IoU 达到 50% 的影像对数。</p>
 <div class="scroll" id="mpWeightEffects"></div>
 <div class="scroll" id="mpWeightFP"></div>
 </details>
@@ -259,6 +260,12 @@
 <div class="scroll" id="mpRivalsErrors"></div>
 <button type="button" id="mpRivalsShow">比较按图按类加权与仅续训</button>
 </div>
+</section>
+<section id="mpPathDispatch" hidden>
+<b>同一份千问 4B 自动调用地图专家</b>
+<p id="mpPathDispatchNote"></p>
+<div class="scroll" id="mpPathDispatchScores"></div>
+<p class="small">同一份 p_visual_kd，变化检测和目标检测都保留原规则。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。下方为两种地图结构的独立对照。</p>
 </section>
 <section id="mpRecovered" hidden>
 <b>新地图能找回多少原先共同漏掉的地物？</b>
@@ -985,13 +992,16 @@ if(d.scaleChange){
   pick.onchange();
  }
  if(d.weightLight){
-  const a=d.weightLight,pick=$('WeightPick');
+  const pick=$('WeightPick'),which=$('WeightSetting');
+  if(d.weightEdge)which.add(new Option('双专家与 SAM · 0.30 → 0.80','edge_kd'));
   $('Weight').hidden=false;
-  pick.onchange=()=>{
-   const job=pick.value+'light',src=a.pairs[job],x=d.transfers[src].rows[src],y=d.transfers[job].rows[job],b=a.rows[src],c=a.rows[job];
+  pick.onchange=which.onchange=()=>{
+   const high=which.value==='edge_kd',a=high?d.weightEdge:d.weightLight,w=high?'0.80':'0.10';
+   const job=pick.value+which.value,src=a.pairs[job],x=d.transfers[src].rows[src],y=d.transfers[job].rows[job],b=a.rows[src],c=a.rows[job];
    const m=d.transferControls[job][src].effects.change,f=c.vs_control;
-   const names=[['单模型 0.30',x.satellite,x.change,b.det],['单模型 0.10',y.satellite,y.change,c.det],['调度 0.30',a.segment,b.change,b.det],['调度 0.10',a.segment,c.change,c.det]];
-   $('WeightNote').textContent='降低权重后，单模型小变化全漏增加 '+num(y.change.small_miss-x.change.small_miss)+' 对，达到 50% IoU 的小变化也增加 '+num(y.change.areas.small.half-x.change.areas.small.half)+' 对。调用相同专家后，误报空图减少 '+num(b.change.any_empty-c.change.any_empty)+' 对，全漏增加 '+num(c.change.small_miss-b.change.small_miss)+' 对。两种方式下六项误报都减少。';
+   const names=[['单模型 0.30',x.satellite,x.change,b.det],['单模型 '+w,y.satellite,y.change,c.det],['调度 0.30',a.segment,b.change,b.det],['调度 '+w,a.segment,c.change,c.det]];
+   const delta=(x,y)=>x===y?'持平':(y>x?'增加 ':'减少 ')+num(Math.abs(y-x))+' 对';
+   $('WeightNote').textContent='以 0.30 为对照，权重改为 '+w+' 后，单模型小变化全漏'+delta(x.change.small_miss,y.change.small_miss)+'，定位达到 50% 的小变化'+delta(x.change.areas.small.half,y.change.areas.small.half)+'。调用相同专家后，误报空图'+delta(b.change.any_empty,c.change.any_empty)+'，全漏'+delta(b.change.small_miss,c.change.small_miss)+'。';
    grid('WeightScores',['推理与训练权重','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏','极小全漏','小变化 IoU ≥50%','检测 F1@50'],names.map(([label,s,v,det])=>[
     label,...s.seven.map(pct),pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),num(v.areas.small.half),pct(det)
    ]));
@@ -1844,6 +1854,12 @@ if(d.landRivals){
   pick.value='3';pick.onchange();
   $('RivalsShow').onclick=()=>{$('AlignedImage').value=pick.value;$('MixSelect').value='rival_tile';$('SeeMix').click()};
  }
+}
+if(d.pathDispatch){
+ const a=d.pathDispatch,v=a.change,ci=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
+ $('PathDispatch').hidden=false;
+ $('PathDispatchNote').textContent='相对 auto-compact，七类 mIoU 和边界 F1 的配对差值分别为 '+ci(a.effect.macro)+'、'+ci(a.effect.edge)+' 个百分点。';
+ grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],[['auto-compact',a.control],['auto-paths',a.segment]].map(([name,s])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(a.det)]));
 }
 if(d.newMaps){
  const pick=$('RecoveredClass');
@@ -2921,7 +2937,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

@@ -1,5 +1,9 @@
 # Qwen 遥感指令解译
 
+[12 月 28 日 · 同一份 4B 调用多尺度地图专家](docs/PATH_DISPATCH.md) · [三任务验证对照](http://127.0.0.1:17869/#mpPathDispatch)
+
+可选 `--experts auto-paths`。在 p_visual_kd 上相对 `auto-compact`，七类 mIoU 从 55.45% 到 55.96%（差异仍有不确定性），边界 F1 从 25.93% 到 26.83%，十类 mIoU 从 47.03% 到 46.96%。变化 IoU 保持 43.07%，小变化全漏 622 对，六项误报不变，检测 F1@50 保持 58.02%。需要单独挂载专家权重，默认推理不变。
+
 [12 月 27 日 · 同一份 4B 权重自动调用专家](docs/AUTO_EXPERTS.md) · [本机三任务对照](http://127.0.0.1:17869/#mpAuto) · [单模型训练结果](docs/TRANSFER.md)
 
 `python mapping.py predict` 加 `--experts auto` 可以按千问判断的任务选择专家。支持的单地类分割指令由千问视觉、SAM 3.1 和 FLUX.2 VAE 联合处理。通用双时相变化检测调用变化专家复核小面积预测。目标检测沿用原始框。查看 `result.json` 的 `experts.selected` 获取最终结果。开启此模式需要额外权重。默认仍为单模型。

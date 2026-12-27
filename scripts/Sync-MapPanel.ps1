@@ -2743,39 +2743,42 @@ Add-VisionRoutes 'visual_kd' 'visionKD' 'VISION_KD_ROUTES_AUDIT.json' `
     'fd78d947cb26b8e113bc38cc35d4cfef6fb00bd873a15553c5aaa99631dcaa59' `
     '8db20716201a6aa50a8a59ed74300e4d66aa92ada1a80a2ef9319e1f048f2f3a' `
     'e06852ef24e7dcb5895935ac69384494b7d8d738577ef3c027ee6afa5b0acec0'
-$weightFile=Join-Path $PSScriptRoot '../docs/WEIGHT_ROUTES_LIGHT_AUDIT.json'
-if($d.visionKD -and (Test-Path -LiteralPath $weightFile)){
+function Add-WeightStudy($setting,$key,$mode,$file,$control,$weight,$digest,$planHash,$proofHash){
+    $weightFile=Join-Path $PSScriptRoot "../docs/$file"
+    if(!$d.visionKD -or !$control -or !(Test-Path -LiteralPath $weightFile)){return}
+    if($setting -notin 'light','edge_kd'){throw 'Invalid weight comparison'}
     $a=[IO.File]::ReadAllText($weightFile)|ConvertFrom-Json -AsHashtable
     $sha=(Get-FileHash -LiteralPath $weightFile).Hash
-    $cmd='cd work/runs/maps-v1/weight-routes/light && sha256sum plan.json audit.json checked.json'
+    $cmd='cd work/runs/maps-v1/weight-routes/SETTING && sha256sum plan.json audit.json checked.json'
+    $cmd=$cmd.Replace('SETTING',$setting)
     $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
-    if($sha -ne '5a1dda9ae6b6c97121ad12e2586ac33fbf04e67c6d34a0b31f12246691423434' -or
-       $a.plan -ne 'f49577b93d214f80fc1a8e8fa7815de4d7bd41606e5ebe346ecc2925072a359a' -or
-       $a.setting -ne 'light' -or $a.policy -ne 'compact' -or $a.reference -ne $d.visionKD.reference -or
+    if($sha -ne $digest -or
+       $a.plan -ne $planHash -or
+       $a.setting -ne $setting -or $a.policy -ne 'compact' -or $a.reference -ne $d.visionKD.reference -or
        $a.train -ne $d.train -or $a.val -ne $d.scaleChange.val -or $a.sat -ne $d.scaleSegment.val -or
        $a.n -ne 22248 -or $a.repeats -ne 2000 -or $a.seed -ne 42 -or $a.rows.Count -ne 4 -or
        $a.segment.n -ne 1000 -or $a.segment.groups -ne 79 -or $a.segment.wordings -ne 2 -or
        $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
-       $proof[2] -ne 'fb1e92d2af3d88a6374907f368e7caefbda0d4a8653b07b955fa13868f797033  checked.json'){
+       $proof[2] -ne "$proofHash  checked.json"){
         throw 'Wrong weight comparison'
     }
     foreach($i in 0,1){
         if($a.segment.seven[$i] -ne $d.visionKD.segment.seven[$i]){throw 'Different map expert'}
     }
     foreach($prefix in 'p_','q_'){
-        $job=$prefix+'light'
-        $other=$prefix+'both'
-        $prior=$d.visionKD.rows[$other]
+        $job=$prefix+$setting
+        $other=$prefix+$mode
+        $prior=$control.rows[$other]
         if($a.pairs[$job] -ne $other -or $d.transferControls[$job][$other].field -ne 'weight' -or
            $a.controls[$job] -ne (Get-FileHash -LiteralPath (Join-Path $verifiedJobs "$job-controls.json")).Hash -or
-           $d.transfers[$other].weight -ne 0.3 -or $d.transfers[$job].weight -ne 0.1){
+           $d.transfers[$other].weight -ne 0.3 -or $d.transfers[$job].weight -ne $weight){
             throw 'Wrong teacher weight'
         }
         foreach($k in $job,$other){
             $v=$a.rows[$k]
             $r=$d.transfers[$k].rows[$k]
             if($a.sources[$k] -ne $hashes[$k] -or $v.weights -ne $r.weights -or $v.det -ne $r.detector.f1 -or
-               $d.transfers[$k].teacher -ne 'both' -or $d.transfers[$k].vision_lr -ne '1.5e-6' -or
+               $d.transfers[$k].teacher -ne $mode -or $d.transfers[$k].vision_lr -ne '1.5e-6' -or
                $v.routes.Count -ne 3 -or ($v.routes|Measure-Object -Sum).Sum -ne 22248){
                 throw 'Unmatched joint dispatch'
             }
@@ -2793,8 +2796,13 @@ if($d.visionKD -and (Test-Path -LiteralPath $weightFile)){
             }
         }
     }
-    $d.weightLight=$a
+    $d[$key]=$a
 }
+$weightFile=Join-Path $PSScriptRoot '../docs/WEIGHT_ROUTES_LIGHT_AUDIT.json'
+Add-WeightStudy 'light' 'weightLight' 'both' 'WEIGHT_ROUTES_LIGHT_AUDIT.json' $d.visionKD 0.10 `
+    '5a1dda9ae6b6c97121ad12e2586ac33fbf04e67c6d34a0b31f12246691423434' 'f49577b93d214f80fc1a8e8fa7815de4d7bd41606e5ebe346ecc2925072a359a' 'fb1e92d2af3d88a6374907f368e7caefbda0d4a8653b07b955fa13868f797033'
+Add-WeightStudy 'edge_kd' 'weightEdge' 'all' 'WEIGHT_ROUTES_EDGE_KD_AUDIT.json' $d.autoCompact 0.80 `
+    'd2c602d5ed4301dfbe8b0dd612e23634a91b5a16da7574d54b31dc1219a9de3d' 'a619bbddeefc9a53b363e996d4a55639fec7cc7c1dcd9512695a7a57233ba58f' 'ab848fe63b05abe17aaa6b36b3f5702881cc36a2cf6aae7cd4524e91b65527d6'
 $limitFile=Join-Path $PSScriptRoot '../docs/MASK_LIMITS_AUDIT.json'
 if($d.weightLight -and $d.landOverlap.audit -and (Test-Path -LiteralPath $limitFile)){
     $a=[IO.File]::ReadAllText($limitFile)|ConvertFrom-Json -AsHashtable
@@ -3009,6 +3017,29 @@ foreach($source in 'reader','paths'){
     $pairedMaps[$source]=$r
 }
 if($pairedMaps.Count){$d.newMaps=$pairedMaps}
+$pathsArchive=Join-Path $PSScriptRoot '../docs/PATH_DISPATCH_AUDIT.json'
+if($d.landPaths.audit -and $d.visionKD -and (Test-Path -LiteralPath $pathsArchive)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/auto-paths && sha256sum plan.json smoke.json audit.json checked.json') -split '\r?\n'|Where-Object {$_})
+    $r=[IO.File]::ReadAllText($pathsArchive)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $pathsArchive).Hash
+    $old=$d.visionKD.rows.p_visual_kd
+    if($proof.Count -ne 4 -or $proof[0] -ne "$($r.plan)  plan.json" -or $proof[1] -ne "$($r.smoke)  smoke.json" -or
+       $proof[2] -ne "$sha  audit.json" -or $proof[3] -ne '415d1fa564bc5de448d5b545b4a3158f5d1df29bf954657393c491f484bf0117  checked.json' -or $sha -ne '8c2020afde6ff609b404dee907bf045f7dffab2c5bec8beca7bc28b4c7532235' -or
+       $r.policy -ne 'auto-paths' -or $r.job -ne 'p_visual_kd' -or $r.source -ne $hashes.p_visual_kd -or
+       $r.land -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_PATHS_AUDIT.json')).Hash -or
+       $r.train -ne $d.train -or $r.val -ne $d.scaleSegment.val -or $r.cd -ne $d.scaleChange.val -or
+       $r.weights -ne $old.weights -or $r.detector_n -ne 2784 -or $r.det -ne $old.det -or $r.arm -ne 'path_square' -or
+       $r.segment.n -ne 1000 -or $r.segment.unique -ne 500 -or $r.segment.groups -ne 79 -or
+       $r.segment.wordings -ne 2 -or ($r.routes -join ',') -ne ($old.routes -join ',')){throw 'Wrong automatic map review'}
+    foreach($i in 0..1){
+        if($r.segment.seven[$i] -ne $d.landPaths.audit.rows.path_square.seven[$i] -or
+           $r.control.seven[$i] -ne $d.visionKD.segment.seven[$i]){throw 'Wrong dispatch scores'}
+    }
+    foreach($f in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+        if($r.change[$f] -ne $old.change[$f]){throw 'Unexpected temporal difference'}
+    }
+    $d.pathDispatch=$r
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable
