@@ -615,6 +615,18 @@
 <div class="scroll" id="mpCDTransitions" hidden></div>
 <p class="small">固定 22,248 对，其中小变化 3,964 对、空图 12,603 对。小变化按真值面积不超过 1% 且非空统计。全漏指预测与真值零重合。误报列中的 0.1%、1% 为预测占空图面积至少达到该比例的图数。各组均保持原阈值。</p>
 </details>
+<details id="mpChangeOverlap" hidden>
+<summary>五个变化专家的共同错误与表决实测</summary>
+<p id="mpCOResult"></p>
+<div class="scroll" id="mpCOScore"></div>
+<div class="scroll" id="mpCOErrors"></div>
+<p class="small">仅在原调度选择联合解码时，将该掩膜替换成五个分支中至少三个响应的像素。千问和局部匹配的分配不变。配对区间为 95%，六项误报按原口径计算。</p>
+<h4>即使每次都能选对，哪些错误还会留下？</h4>
+<div class="scroll" id="mpCOBound"></div>
+<p class="small">以下诊断使用验证真值，不能当成模型精度。整图上限只允许每对选一张掩膜。逐像素上限允许在每个位置选不同专家。增加千问与局部匹配后，两者仅有逐对计数，按最有利的重叠方式估算宽松上界。不同范围分别计算。</p>
+<label>查看支持票数 <select id="mpCOPick"><option value="all">全部变化样本及空图</option><option value="small">小变化</option><option value="large">较大变化</option></select></label>
+<div class="scroll" id="mpCOCounts"></div>
+</details>
 <details id="mpIslands" hidden>
 <summary>换掉整图掩膜时，保留原有的小斑块能否减少漏检？</summary>
 <p id="mpIslandStage"></p>
@@ -1958,6 +1970,23 @@ if(d.landContrast){
   $('ContrastShow').hidden=false;
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
  }
+}
+if(d.changeOverlap){
+ const a=d.changeOverlap,m=a.routed.change,e=a.routed.vs_base;
+ $('ChangeOverlap').hidden=false;
+ const show=x=>x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
+ $('COResult').textContent='固定 p_visual_kd。共 '+num(a.selection[1])+' 对进入五分支复核。整体 IoU 差值 '+show(e.all)+' 个百分点，小变化 '+show(e.small)+' 个百分点。小变化找回 '+num(e.transition.gain[0])+' 对，新增全漏 '+num(e.transition.loss[0])+' 对。';
+ const arms=[['原调度',a.baseline],['保护小斑块后表决',d.voteDispatch.change],['联合分支改为五票表决',m],['仅五票表决',a.majority.change]];
+ grid('COScore',['固定验证','变化 IoU','小变化 IoU','全漏','极小全漏','小变化 ≥50%','小变化召回','较大变化召回'],arms.map(([n,v])=>[n,pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),num(v.areas.small.half),pct(v.areas.small.recall),pct(v.areas.large.recall)]));
+ grid('COErrors',['六项误报','空图对数','≥0.1%','≥1%','空图像素','小变化像素','全部像素'],arms.map(([n,v])=>[n,...['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(k=>num(v[k]))]));
+ grid('COBound',['诊断范围','五张整图上限','五张逐像素上限','共同漏检像素','共同误报像素','共同全漏对数','七张整图上限','七张逐像素宽松上界'],[['all','全部'],['small','小变化'],['large','较大变化']].map(([k,n])=>{
+  const v=a.rows[k],p=v.pixels;return [n,pct(v.masks.mask),pct(p.iou),num(p.fn),num(p.fp),num(p.miss),pct(v.expanded.mask),pct(v.relaxed.iou)];
+ }));
+ $('COPick').onchange=()=>{
+  const v=a.rows[$('COPick').value];
+  grid('COCounts',['前景票数','命中变化像素','实际未变化像素','变化占比'],v.votes.map(([t,f],i)=>[(i+1)+' 票',num(t),num(f),t+f?pct(t/(t+f)):'—']));
+ };
+ $('COPick').onchange();
 }
 if(d.pathReader){
  const s=d.pathReader,a=s.audit;
@@ -3342,7 +3371,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpIslands','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpQueryDispatch','mpAnchors','mpChangeVote','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpIslands','mpChangeOverlap','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpQueryDispatch','mpAnchors','mpChangeVote','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

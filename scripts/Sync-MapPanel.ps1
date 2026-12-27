@@ -3590,6 +3590,37 @@ if($d.generatedDispatch -and $d.islands.consensus -and (Test-Path -LiteralPath $
     Test-ChangeComparison $pair $prior.change $prior.change $d.joint.tiles $limits
     $d.voteDispatch=$v
 }
+$overlapFile=Join-Path $PSScriptRoot '../docs/CHANGE_OVERLAP_AUDIT.json'
+if($d.voteDispatch -and (Test-Path -LiteralPath $overlapFile)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/cd-overlap && sha256sum plan.json audit.json checked.json') -split '\r?\n'|Where-Object {$_})
+    $o=[IO.File]::ReadAllText($overlapFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $overlapFile).Hash
+    $v=$d.voteDispatch
+    $b=$d.generatedDispatch.change
+    if($proof.Count -ne 3 -or $proof[0] -ne "$($o.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne '990260a3df19439433aab47bcae3500f2c5a0590ed3f1bda2bceac1d25c3f352  checked.json' -or $sha -ne '9ea8aa11bf72db5f024eee847efbcee3338c52c741fc0e9f109745147d3228c2' -or
+       $o.plan -ne '90c7111d26f10a510f5e588fae6c42be6b423274c89760413e4d35d7901b2397' -or $o.job -ne $v.job -or $o.source -ne $v.vote -or
+       $o.train -ne $v.train -or $o.val -ne $v.cd -or $o.weights -ne $v.weights -or $o.det -ne $v.det -or
+       $o.threshold -ne 0.5 -or $o.n -ne 22248 -or ($o.selection|Measure-Object -Sum).Sum -ne 22248 -or
+       ($o.models -join ',') -ne 'joint,control,equal,sparse,local'){throw 'Changed overlap protocol'}
+    foreach($field in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+        if($o.baseline[$field] -ne $b[$field]){throw 'Different compact baseline'}
+    }
+    $pair=@{change=$o.routed.change;vs_control=$o.routed.vs_base;vs_qwen=$o.routed.vs_base}
+    Test-ChangeComparison $pair $b $b $d.joint.tiles $limits
+    foreach($k in 'all','small','large'){
+        $row=$o.rows[$k]
+        $e=$row.pixels
+        if($row.n -ne @{all=22248;small=3964;large=5681}[$k] -or $row.votes.Count -ne 5 -or
+           $e.fn+$e.tp -ne $e.positive -or $row.votes[4][1] -ne $e.fp -or
+           [Math]::Abs($e.iou-$e.tp/($e.positive+$e.fp)) -gt 1e-10 -or
+           $row.masks.mask -gt $e.iou -or $e.iou -gt $row.relaxed.iou -or
+           $row.masks.common_misses -ne $e.miss -or $row.expanded.common_misses -ne $row.relaxed.miss){
+            throw 'Wrong shared errors'
+        }
+    }
+    $d.changeOverlap=$o
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable
