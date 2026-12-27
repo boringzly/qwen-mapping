@@ -153,6 +153,7 @@
 <div class="scroll" id="mpRegionScores"></div>
 <div class="scroll" id="mpRegionClasses"></div>
 <div class="scroll" id="mpRegionEffects"></div>
+<div class="scroll" id="mpRegionErrors"></div>
 <button type="button" id="mpRegionShow" hidden>查看区域占比监督与原模型同图结果</button>
 </section>
 <p class="small" id="mpTransferNote"></p>
@@ -349,6 +350,17 @@
 <p class="small" id="mpPairStage"></p>
 <p class="small" id="mpPairVision"></p>
 <p class="small" id="mpTemporalStage"></p>
+<p class="small" id="mpBalanceStage" hidden></p>
+<details id="mpDualCD" hidden open>
+<summary>双时相专家复核 · 12 份 4B 权重</summary>
+<p id="mpDualFinding"></p>
+<div class="flex"><label>4B 检查点 <select id="mpDualPick"></select></label></div>
+<div class="scroll" id="mpDualScores"></div>
+<div class="scroll" id="mpDualErrors"></div>
+<div class="scroll" id="mpDualEffects"></div>
+<p id="mpDualNote"></p>
+<p class="small">沿用 1% 分界线。千问预测超过该面积时，大范围复核从两位专家中取预测面积较小的整张掩膜。两项复核在小范围还要求两位专家都建议缩小才替换，采用缩小较少的一张。面积只看预测，原图真值仅用于评分。此处为固定验证集的离线比较。</p>
+</details>
 <details open hidden id="mpFusionCD">
 <summary>双时相专家与千问联合调度 · 22,248 对</summary>
 <p id="mpFusionFinding"></p>
@@ -814,6 +826,23 @@ if(d.scaleChange){
    fpTable(err,[['历史上限',d.joint.tiles],...rows]);
   };
   const effects=(id,items)=>grid(id,['配对差值 · 百分点','变化 IoU [95% 区间]','小变化 IoU [95% 区间]','较大变化 IoU [95% 区间]','找回 / 对','转为全漏 / 对'],items.map(([name,x])=>[name,ci(x.all),ci(x.small),ci(x.large),num(x.transition.gain[0]),num(x.transition.loss[0])]));
+  if(d.temporalReview){
+   const data=d.temporalReview.rows,menu=$('DualPick');
+   const captions={fusion:'原自动融合',compact:'仅增加大范围复核',review:'大、小范围两项复核'};
+   const models=Object.keys(data),totals=Object.keys(captions).map(k=>models.filter(model=>data[model].modes[k].change.passed).length);
+   $('DualCD').hidden=false;
+   $('DualFinding').textContent='原自动融合、大范围复核、两项复核分别有 '+totals.join('、')+' 份检查点通过历史漏检及六项误报限制。每份均在同一批 22,248 对影像上比较，过线也可能比自身单模型误报更多。';
+   for(const job of models)menu.add(new Option(job,job));
+   menu.onchange=()=>{
+    const job=menu.value,parent=d.transfers[job].rows[job].change,results=data[job].modes;
+    const rows=Object.entries(captions).map(([k,label])=>[label,results[k].change,22248-results[k].routes[0]]);
+    show('DualScores','DualErrors',[['千问单模型',parent,0],...rows],parent);
+    effects('DualEffects',[['原自动融合相对单模型',results.fusion.vs_qwen],['大范围复核相对原融合',results.compact.vs_control],['两项复核相对原融合',results.review.vs_control],['两项复核相对单模型',results.review.vs_qwen]]);
+    const review=results.review,first=results.fusion.change,v=review.change;
+    $('DualNote').textContent='两项复核采用千问、原融合专家、匹配专家各 '+review.routes.map(num).join('、')+' 对。相对原自动融合，小变化全漏从 '+num(first.small_miss)+' 到 '+num(v.small_miss)+' 对，较大变化误报像素从 '+num(first.areas.large.fp)+' 到 '+num(v.areas.large.fp)+'。沿用原检测结果，F1@50 为 '+pct(data[job].det)+'。';
+   };
+   menu.value='q_land';menu.onchange();
+  }
   $('FusionCD').hidden=false;
   const j=t.rows.joint,l=t.rows.match;
   $('FusionFinding').textContent='单独使用时，千问视觉与 FLUX.2 编码融合达到 '+pct(j.cd)+'，小变化全漏 '+num(j.small_miss)+' 对。加入局部匹配后全漏 '+num(l.small_miss)+' 对，空图误报仍有 '+num(l.any_empty)+' 对。三组单独运行都超过历史误报限制。';
@@ -1264,6 +1293,12 @@ if(d.landContext){
   const labels=['草地','裸地','林地','耕地','水域','道路','居民地','大棚'];
   grid('RegionClasses',['地类 IoU',...labels],Object.entries(names).map(([k,l])=>[l,...labels.map(n=>pct(c.audit.rows[k].classes[n][0]))]));
   samplingEffects('RegionEffects',c.audit,[['逐格修正相对原模型','cell_only − to_center'],['加入区域信息','region_pool − cell_only'],['再加面积占比监督','region_area − region_pool'],['两项合用相对原模型','region_area − to_center']]);
+  const cells=Object.entries(names).map(([k,l])=>{
+   const r=c.audit.rows[k],g=r.counts['草地'],road=r.counts['道路'],bare=r.matrix[c.audit.labels.indexOf('裸地')],mistake=bare[c.audit.labels.indexOf('草地')];
+   return [l,num(mistake),pct(mistake/bare.reduce((a,b)=>a+b,0)),num(g.empty_fp),pct(g.tp/(g.tp+g.fn)),pct(road.tp/(road.tp+road.fn))];
+  });
+  grid('RegionErrors',['地类混淆','裸地错判草地 / 像素','占真实裸地','无草地时误报 / 像素','草地召回','道路召回'],cells);
+  $('RegionStage').textContent+=' 逐格修正减少了裸地误判，但草地和道路召回下降。加入区域汇总与面积监督后，七类分割未进一步提高。裸地误判按全图计算，草地误报和召回按验证指令计算。';
   $('RegionShow').hidden=false;
   $('RegionShow').onclick=()=>{$('MixSelect').value='region_area';$('SeeMix').click()};
  }
@@ -1441,6 +1476,13 @@ if(d.fusionAudit){
 if(d.temporalVision){
  const t=d.temporalVision;
  $('PairVision').textContent='下一组对照 · 千问视觉特征。'+(t.checked?'已核验':'已保存')+' '+num(t.n)+' / 13,200 对训练影像的双时相特征。两期分别编码，保留原生分辨率。这一进度只统计训练数据准备。';
+}
+if(d.temporalBalance){
+ const t=d.temporalBalance,training=t.stage==='train';
+ const stage=training?'同步续训':t.stage==='validation'?'整图验证':'等待独立复算';
+ step('双时相专家 · 四组前景权重',training?t.step:t.validated,training?3300:22248,stage);
+ $('BalanceStage').hidden=false;
+ $('BalanceStage').textContent='双时相专家续训 · '+stage+'。针对较大变化外扩和小变化漏检，对比原权重、等权、按切片和按局部面积调节。已训练 '+num(t.step)+' / 3,300 步，验证 '+num(t.validated)+' / 22,248 对。';
 }
 if(d.temporalFusion){
  const t=d.temporalFusion,stage={waiting:'已排队，等待训练特征核验',train:'训练中',validation:'全量验证中',complete:t.audit?'完整复核通过':'验证结束，等待逐对复核'};

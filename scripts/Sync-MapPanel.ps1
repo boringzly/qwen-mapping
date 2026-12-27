@@ -1592,6 +1592,57 @@ if($d.confirmed -and (Test-Path -LiteralPath $supportFile)){
     }
     $d.samSupport=$a
 }
+$balancePlan='d8b785f39681ecfbc38faa598e0896e2652c5a6bb4468846a3034b139dd429a7'
+$balanceStatus=(& $Connect -Command @'
+if test -s work/runs/maps-v1/cd-balance/smoke.json; then
+    cd work/runs/maps-v1/cd-balance
+    sha256sum plan.json
+    if test -s inference.json; then sha256sum inference.json; fi
+    for p in smoke train inference progress{0..7}; do
+        if test -s "$p.json"; then
+            printf '%s ' "$p"
+            base64 -w0 "$p.json"
+            printf '\n'
+        fi
+    done
+fi
+'@) -join "`n"
+if($balanceStatus){
+    $lines=@($balanceStatus -split '\r?\n'|Where-Object {$_})
+    if($lines[0] -ne "$balancePlan  plan.json"){throw 'Changed temporal balance plan'}
+    $states=@{}
+    $binding=$null
+    foreach($row in ($lines|Select-Object -Skip 1)){
+        if($row -cmatch '^([0-9a-f]{64})  inference.json$'){$binding=$Matches[1]}
+        elseif($row -cmatch '^(smoke|train|inference|progress[0-7]) (\S+)$'){
+            $states[$Matches[1]]=ConvertFrom-MapPanelPayload $Matches[2]
+        }else{throw 'Bad balance status'}
+    }
+    $s=$states.smoke
+    if($s.plan -ne $balancePlan -or !$s.resume -or !$s.symmetric -or $s.n -ne 16){throw 'Incomplete temporal check'}
+    $b=@{step=0;validated=0;stage='train'}
+    if($states.train){
+        $t=$states.train
+        if($t.plan -ne $balancePlan -or $t.total -ne 3300 -or $t.n -lt 1 -or $t.n -gt 3300 -or
+           $t.loss.Count -ne 4){throw 'Bad temporal training status'}
+        $b.step=$t.n
+    }
+    if($binding){
+        $v=$states.inference
+        if($v.plan -ne $balancePlan -or $v.steps -ne 3300 -or $b.step -ne 3300 -or
+           $v.weights -cnotmatch '^[a-f0-9]{64}$'){throw 'Unverified temporal continuation'}
+        $b.stage='validation'
+        foreach($part in 0..7){
+            $p=$states["progress$part"]
+            if(!$p){continue}
+            if($p.total -ne 2781 -or $p.n -lt 1 -or $p.n -gt 2781 -or $p.config.inference -ne $binding -or
+               $p.config.plan -ne $balancePlan){throw 'Different balance shard'}
+            $b.validated+=$p.n
+        }
+        if($b.validated -eq 22248){$b.stage='checking'}
+    }
+    $d.temporalBalance=$b
+}
 $paired=(& $Connect -Command @'
 cd work/runs/maps-v1
 if test -s cd-expert/plan.json; then
@@ -2119,6 +2170,36 @@ if($d.autoExperts -and $d.temporalSelection -and (Test-Path -LiteralPath $autoFu
         Test-ChangeComparison $check $ctrl.change $ctrl.change $d.joint.tiles $limits
     }
     $d.autoFusion=$a
+}
+$dualFile=Join-Path $PSScriptRoot '../docs/TEMPORAL_REVIEW_AUDIT.json'
+if($d.autoFusion -and (Test-Path -LiteralPath $dualFile)){
+    $digest=(Get-FileHash -LiteralPath $dualFile).Hash
+    $a=[IO.File]::ReadAllText($dualFile)|ConvertFrom-Json -AsHashtable
+    $cmd='cd work/runs/maps-v1/temporal-review && test "$(wc -l < verified.sha256)" -eq 2 && sha256sum -c --status verified.sha256 && sha256sum plan.json audit.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($digest -ne 'f0b98156001735537d8e42b42706700399a14e0cf64eda9e3d6d36bcb19dc2fc' -or
+       $proof.Count -ne 2 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$digest  audit.json" -or
+       $a.plan -ne '1cadbd938cacaf12a73ba79cc2872a260f6cb08ed4c546720a3b1b4ceec95ead' -or
+       $a.parent -ne (Get-FileHash -LiteralPath $autoFusionFile).Hash -or $a.train -ne $d.train -or
+       $a.val -ne $d.scaleChange.val -or $a.n -ne 22248 -or $a.rows.Count -ne 12){throw 'Different review study'}
+    foreach($job in $a.rows.Keys){
+        $result=$a.rows[$job]
+        $ctrl=$d.transfers[$job].rows[$job]
+        if(!$ctrl -or $result.weights -ne $ctrl.weights -or $result.det -ne $ctrl.detector.f1 -or
+           $result.modes.Count -ne 3){throw 'Unmatched frozen model'}
+        $primary=$result.modes.fusion.change
+        if($d.autoFusion.rows[$job]){
+            foreach($f in $checks){
+                if($primary[$f] -ne $d.autoFusion.rows[$job].change[$f]){throw 'Fusion reference drift'}
+            }
+        }
+        foreach($mode in 'fusion','compact','review'){
+            $v=$result.modes[$mode]
+            if($v.routes.Count -ne 3 -or ($v.routes|Measure-Object -Sum).Sum -ne 22248){throw 'Bad routing counts'}
+            Test-ChangeComparison $v $primary $ctrl.change $d.joint.tiles $limits
+        }
+    }
+    $d.temporalReview=$a
 }
 if($d.autoExperts -and $d.changeExpert.audit){
     $decisionPlans=@{rgb_vae='2862fd8c15dd8e54b60e377071e7e9331ed9fba343e99a39e18d651cce0044a3'
