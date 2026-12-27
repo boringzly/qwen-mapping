@@ -596,6 +596,19 @@
 <div class="scroll" id="mpCDTransitions" hidden></div>
 <p class="small">固定 22,248 对，其中小变化 3,964 对、空图 12,603 对。小变化按真值面积不超过 1% 且非空统计。全漏指预测与真值零重合。误报列中的 0.1%、1% 为预测占空图面积至少达到该比例的图数。各组均保持原阈值。</p>
 </details>
+<details id="mpIslands" hidden>
+<summary>换掉整图掩膜时，保留原有的小斑块能否减少漏检？</summary>
+<p id="mpIslandStage"></p>
+<p class="small">原调度为 auto-compact。千问预测超过图幅 1% 时，先检查双确认提出的掩膜是否非空且不比原结果大。符合条件才尝试补回原输出中面积不超过图幅 1% 的八连通区域。优先检验只补完全分离的小斑块，若超出原面积则退回原结果。全量验证 22,248 对。匹配分支仅需重算其中 1,511 对的掩膜。</p>
+<div id="mpIslandDetail" hidden>
+<label>4B 权重 <select id="mpIslandPick"></select></label>
+<p id="mpIslandNote"></p>
+<div class="scroll" id="mpIslandScores"></div>
+<div class="scroll" id="mpIslandErrors"></div>
+<div class="scroll" id="mpIslandDelta"></div>
+<p class="small">全漏、找回、达到 50% IoU 的对数都限于 3,964 对小变化。改动和回退按全量影像与“只限面积”方案比较。增减量按相同 4B 权重与原调度配对，括号内为 95% 区间，单位为百分点。</p>
+</div>
+</details>
 <details id="mpCDGap" hidden>
 <summary>小变化在哪一步漏掉了？看同一位置的两期影像和掩膜</summary>
 <p id="mpGapNote"></p>
@@ -2401,6 +2414,32 @@ if(d.temporalBalance?.audit&&d.changeComponents?.audit){
  };
  pick.onchange();
 }
+if(d.islands){
+ const s=d.islands,a=s.audit;
+ const stage={match:'重算原局部匹配掩膜',score:'核对受影响影像对',check:'独立复算',verified:a?'已完成全量验证和复核':'等待归档'}[s.stage];
+ const caption=(!s.running&&s.stage!=='verified'?'控制器未运行 · ':'')+stage;
+ step('变化检测 · 保留小斑块',s.n,s.total,caption);
+ $('Islands').hidden=false;
+ $('IslandStage').textContent=caption+' '+num(s.n)+' / '+num(s.total)+'，匹配分片完成 '+s.shards+' / 8。';
+ if(a){
+  const pick=$('IslandPick'),names={shrink:'只限面积',detached:'补分离斑块',bounded:'补分离斑块并限面积',small:'补全部小斑块',small_bounded:'补全部小斑块并限面积'};
+  const fmt=v=>v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']';
+  $('IslandDetail').hidden=false;
+  for(const job of ['p_visual_kd','p_all','q_vision'])pick.add(new Option(job,job));
+  pick.onchange=()=>{
+   const r=a.rows[pick.value],v=r.modes.bounded;
+   const values=[['原调度',r.baseline],...a.modes.map(k=>[names[k],r.modes[k].change])];
+   $('IslandNote').textContent='符合替换条件的影像对中，原联合解码 '+num(r.joint)+' 对，原局部匹配 '+num(r.match)+' 对。保留分离斑块并限面积后，六项误报中有 '+Object.values(v.vs_base.fp_delta).filter(x=>x>0).length+' 项上升。原分割七类 mIoU '+pct(a.segment.seven[0])+'，边界 F1 '+pct(a.segment.seven[1])+'，检测 F1@50 '+pct(r.det)+'。';
+   grid('IslandScores',['方案','变化 IoU','小变化 IoU','全漏','极小变化全漏','小变化 IoU ≥50%'],values.map(([label,c])=>[label,pct(c.cd),pct(c.small),num(c.small_miss),num(c.tiny_miss),num(c.areas.small.half)]));
+   grid('IslandErrors',['方案','误报空图','≥0.1% 空图','≥1% 空图','空图误报像素','小变化误报像素','总误报像素'],values.map(([label,c])=>[label,...[c.any_empty,c.medium_empty,c.large_empty,c.empty_fp,c.small_fp,c.fp].map(num)]));
+   grid('IslandDelta',['相对原调度','变化 IoU 差值','小变化 IoU 差值','找回','新增全漏','改动','其中回退'],a.modes.map(k=>{
+    const m=r.modes[k],e=m.vs_base;
+    return [names[k],fmt(e.all),fmt(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.modified),num(m.restored)];
+   }));
+  };
+  pick.onchange();
+ }
+}
 if(d.changeGeometry){
  const {audit:a,photos}=d.changeGeometry,pick=$('GapPick'),mode=$('GapWindow'),box=$('GapImages');
  const names={confirm:'双确认',stable:'保持空与非空',shrink:'保持空与非空且面积不增'},direction={lost:'新增全漏',gained:'找回'},kind={blank:'未命中侧为空',partial:'仍有重合',separate:'完全分离'};
@@ -3076,7 +3115,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpCDGap','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpIslands','mpCDGap','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

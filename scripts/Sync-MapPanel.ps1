@@ -3116,6 +3116,95 @@ if($geometry -and $d.presenceStudy){
     }
     $d.changeGeometry=@{audit=$g;photos=$geometryGallery}
 }
+function Add-ChangeIslands {
+    $cmd=@'
+cd work/runs/maps-v1/cd-islands 2>/dev/null || exit 0
+test -s prepared.json || exit 0
+set -e
+sha256sum plan.json prepared.json private-roster.json
+if flock -n run.lock true; then echo idle; else echo running; fi
+for i in 0 1 2 3 4 5 6 7;do
+    if test -s "progress$i.json";then base64 -w0 "progress$i.json"; echo;else echo pending;fi
+done
+if test -s status.json; then base64 -w0 status.json; echo;else echo pending;fi
+if test -s verified.sha256;then
+    sha256sum -c --status verified.sha256
+    wc -l < verified.sha256
+    sha256sum audit.json
+fi
+'@
+    $lines=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if(!$lines.Count){return}
+    $planId='449096a6c90f99a240fd266e94ac63ee2e331054efa5f2af60b8219f83bc4cf4'
+    $bindingId='16a926dfe952d7beb61b9a389e9d594dd2004663d01a2bcfa699835149b02098'
+    if($lines.Count -notin 13,15 -or $lines[0] -ne "$planId  plan.json" -or
+       $lines[1] -ne "$bindingId  prepared.json" -or $lines[3] -notin 'running','idle' -or
+       $lines[2] -ne 'a913e11c09ae31e90aaba36225425827b823e37461cb5f716a64613624ebc90f  private-roster.json'){
+        throw 'Wrong small-component experiment'
+    }
+    $summary=@{n=0;total=1511;stage='match';running=($lines[3] -eq 'running');shards=0}
+    foreach($i in 0..7){
+        if($lines[$i+4] -eq 'pending'){continue}
+        $v=ConvertFrom-MapPanelPayload $lines[$i+4]
+        if($v.binding -ne $bindingId -or $v.total -ne (189-[int]($i -eq 7)) -or $v.n -lt 1 -or $v.n -gt $v.total){
+            throw 'Different match progress'
+        }
+        $summary.n+=$v.n
+        if($v.n -eq $v.total){$summary.shards++}
+    }
+    if($lines[12] -ne 'pending'){
+        $v=ConvertFrom-MapPanelPayload $lines[12]
+        if($v.binding -ne $bindingId -or $v.stage -notin 'score','check' -or $v.total -lt 1511 -or
+           $v.total -gt 22248 -or $v.n -lt 1 -or $v.n -gt $v.total){throw 'Invalid component evaluation'}
+        if($summary.shards -eq 8){
+            $summary.n=$v.n
+            $summary.total=$v.total
+            $summary.stage=$v.stage
+        }
+    }
+    $d.islands=$summary
+    if($lines.Count -ne 15 -or $summary.shards -ne 8){return}
+    # A second, independent replay updates the same progress file after sealing.
+    if($summary.stage -eq 'check' -and $summary.n -lt $summary.total -and [int]$lines[13] -eq 12){return}
+    if($summary.stage -ne 'check' -or $summary.n -ne $summary.total -or [int]$lines[13] -ne 12){
+        throw 'Incomplete small-component verification'
+    }
+    $summary.stage='verified'
+    $file=Join-Path $PSScriptRoot '../docs/CHANGE_ISLANDS_AUDIT.json'
+    if(!(Test-Path -LiteralPath $file) -or !$d.presenceStudy){return}
+    $a=[IO.File]::ReadAllText($file)|ConvertFrom-Json -AsHashtable
+    if($lines[14] -ne "$((Get-FileHash -LiteralPath $file).Hash)  audit.json" -or
+       $a.plan -ne $planId -or $a.prepared -ne $bindingId -or $a.parent -ne $d.presenceStudy.plan -or
+       $a.reference -ne 'e76a297766e0f5abbb793308b66bad0100dcf1498b82ed78e24a67fd089edafc' -or $a.train -ne $d.train -or
+       $a.val -ne $d.presenceStudy.val -or $a.n -ne 22248 -or $a.matched -ne 1511 -or $a.active -ne $summary.total -or
+       $a.threshold -ne .5 -or $a.small -ne .01 -or $a.connectivity -ne 8 -or $a.workers.Count -ne 8 -or
+       $a.rows.Count -ne 3 -or $a.seed -ne 42 -or $a.repeats -ne 2000 -or
+       ($a.modes -join ',') -ne 'shrink,detached,bounded,small,small_bounded'){
+        throw 'Wrong region comparison'
+    }
+    foreach($job in 'p_visual_kd','p_all','q_vision'){
+        $ref=$d.presenceStudy.rows[$job]
+        $v=$a.rows[$job]
+        if($v.det -ne $ref.det -or $v.weights -ne $ref.weights -or $v.modes.Count -ne 5 -or
+           $v.joint+$v.match -ne 22248-$ref.modes.shrink.routes[0]){throw 'Different component dispatch'}
+        foreach($field in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+            if($v.baseline[$field] -ne $ref.baseline[$field] -or
+               $v.modes.shrink.change[$field] -ne $ref.modes.shrink.change[$field]){throw 'Different reference result'}
+        }
+        foreach($k in $a.modes){
+            $z=$v.modes[$k]
+            if($z.vs_base.empty.added -or $z.vs_base.empty.removed -or $z.change.blank -ne $ref.baseline.blank -or
+               $z.modified -lt 0 -or $z.modified -gt $v.joint+$v.match -or $z.restored -gt $z.modified -or
+               $z.localization.gained_half-$z.localization.lost_half -ne $z.change.areas.small.half-$v.baseline.areas.small.half){
+                throw 'Different island transitions'
+            }
+            $item=@{change=$z.change;vs_control=$z.vs_base;vs_qwen=$z.vs_shrink}
+            Test-ChangeComparison $item $v.baseline $ref.modes.shrink.change $d.joint.tiles $limits
+        }
+    }
+    $summary.audit=$a
+}
+Add-ChangeIslands
 $pairedMaps=@{}
 foreach($source in 'reader','paths'){
     if($source -eq 'reader'){
