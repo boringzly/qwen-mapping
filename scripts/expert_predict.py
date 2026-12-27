@@ -26,7 +26,7 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 
 
 def route(task,prompt,shape,mode):
-    if mode=="auto":
+    if mode in ("auto","auto-review"):
         from qwen_rs.auto_experts import decide
         return decide(task,prompt,[shape]*(2 if task=="change" else 1))[:2]
     if task=="detect":
@@ -56,7 +56,7 @@ def route(task,prompt,shape,mode):
 
 @torch.inference_mode()
 def experts(pred,inputs,prompt,folder,mode):
-    if mode=="auto":
+    if mode in ("auto","auto-review"):
         from qwen_rs.auto_experts import LAND, TEMPORAL, decide
         shapes = [tuple(image.shape[-2:]) for image in inputs.get("native",())]
         choice,label,reason = decide(pred["task"],prompt,shapes)
@@ -68,9 +68,12 @@ def experts(pred,inputs,prompt,folder,mode):
             else:
                 from scripts.temporal_predict import predict
                 info = predict(images,folder,select_small=True)
+                if mode=="auto-review":
+                    from scripts.change_second import reconsider
+                    info = reconsider(info,images,folder)
         else:
             info = dict(route=choice,selected="boxes" if choice=="boxes" else "mask.png")
-        info.update(requested="auto",reason=reason,original="boxes" if pred["task"]=="detect" else "mask.png")
+        info.update(requested=mode,reason=reason,original="boxes" if pred["task"]=="detect" else "mask.png")
         return info
     if pred["task"]=="detect":
         return dict(route="boxes",selected="boxes")

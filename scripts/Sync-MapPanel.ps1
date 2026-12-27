@@ -1996,6 +1996,40 @@ if($d.autoExperts -and $d.changeExpert.audit){
         $d.decisionReview[$model]=$doc.rows
     }
 }
+if($d.decisionReview.rgb_vae){
+    $place=Join-Path $Dir 'private-decision-gallery.json'
+    $digest='f0807360aeb8b696975dcb7b074f19cd2746c093ecd442dd740b2dc5061f5c1b'
+    $planId='6f435813752b2071392dc72148a173f3db675f4532fc6441f97bff099c347637'
+    if(!(Test-Path -LiteralPath $place) -or (Get-FileHash -LiteralPath $place).Hash -ne $digest){
+        $tmp="$place.$PID.tmp"
+        try {
+            & $Connect -Download 'work/runs/maps-v1/decision-gallery/private-gallery.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $digest){throw 'Changed private examples'}
+            [IO.File]::Move($tmp,$place,$true)
+        } finally {
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $examples=[IO.File]::ReadAllText($place)|ConvertFrom-Json -AsHashtable
+    if($examples.plan -ne $planId -or $examples.base -ne '8b8b4954f3e489b6debfb11ff84b43ca13221ea471594cef1094981b36334d21' -or
+       $examples.weights -ne $d.transfers.q_all.rows.q_all.weights -or $examples['items'].Count -ne 4){
+        throw 'Wrong source for private decisions'
+    }
+    $kinds='clear','shrink','false_alarm','lost'
+    foreach($i in 0..3){
+        $e=$examples['items'][$i]
+        if($e.kind -cne $kinds[$i] -or $e.images.Count -ne 2 -or $e.masks.Count -ne 3 -or
+           $e.errors.Count -ne 2 -or $e.counts.Count -ne 3 -or !$e.prompt){throw 'Wrong gallery order'}
+        foreach($src in ($e.images+$e.masks+$e.errors+@($e.truth))){
+            if($src -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid private preview'}
+        }
+        foreach($v in $e.counts){
+            if($v.Count -ne 5 -or $v[4] -ne 262144 -or $v[0]+$v[2] -ne $v[3] -or
+               $v[3] -ne $e.counts[0][3]){throw 'Inconsistent mask grid'}
+        }
+    }
+    $d.decisionExamples=$examples['items']
+}
 $extra=@((& $Connect -Command @'
 root=work/runs/land-transfer-v1
 test -s "$root/ready.json" || exit 0

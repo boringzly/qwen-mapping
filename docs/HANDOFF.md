@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 27 日 08:17（北京时间）。** [90 版可选双专家复核](AUTO_EXPERTS.md)使用 `tools/maps-1227-90` 的 `mapping.py predict --experts auto-review`。原始结果、第一位专家与复核专家掩膜均保留。第二位仅在第一位建议替换时运行。22 项测试、两例真实推理通过。91 版另按四种结果各取一对复核，实际推理和私有图库复算通过。CPU 与 GPU 的千问像素计数不完全相同，实际选择和样例命中判定一致。请继续用原 GPU 记录计算完整对照。
+
+- [看板](http://127.0.0.1:17869/#mpAuto)选择 q_all 和 RGB 加 FLUX.2 编码，显示四对同图判读。服务器 `work/runs/maps-v1/decision-gallery`，部署 `tools/maps-1227-91`。只读核查用 `python -m scripts.decision_gallery check`。保留私有图库及原部署，无需再次推理。08:19 已在浏览器核对四组图、32 个图位、弹窗及三组复核数字。一次手工刷新遇到文件占用，原页面保留，后续自动刷新已成功。同步脚本为 Windows 短暂占用加入了有限重试，已用临时文件模拟验证。运行中的监控不重启，下次启动采用该改动。
+- p_strong、q_strong 均已训练完毕，正在按序验证，暂不报告精度。双时相 cd-fusion 进度 18,728 / 22,248 对，73 版、89 版 match 均持有等待锁。88 版验证 180 / 500 图。磁盘剩约 632 GB。以下是各组的复核顺序。
+
+## 变化复核与待核验结果
+
 **12 月 27 日 08:08（北京时间）。** [89 版变化复核](AUTO_EXPERTS.md)通过 13 项测试。RGB 加 VAE 复核组已完成两次复算和摘要核对，[结果](DECISION_RGB_VAE_AUDIT.json)与[本机看板](http://127.0.0.1:17869/#mpAuto)已同步。q_all 相比原自动模式少漏 73 对，空图误报多 202 对。三份检查点的对照、六项误报及原有图库通过浏览器核对。
 
 - 22 版双时相 cd-fusion 合计 18,512 / 22,248 对。等待 73 版复算完毕，按[文档](TEMPORAL_FUSION.md)核验并归档 `docs/TEMPORAL_FUSION_AUDIT.json`。89 版 match 复核已排好，日志 `logs/maps-decision-match-89.log`，等 73 版释放锁后自动接续。保持 `tools/maps-1227-89` 冻结，含原自动入口的代码摘要。待 `work/runs/maps-v1/decision-match` 锁释放，检查其中两项 `verified.sha256` 并在 89 版容器执行 `python -m scripts.decision_review match check`。按 SHA-256 核对后把该目录 `audit.json` 存为 `docs/DECISION_MATCH_AUDIT.json`。看板在两份归档齐全后增加第二个选择项。无需重新训练。

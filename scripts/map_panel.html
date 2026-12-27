@@ -166,12 +166,21 @@
 <details id="mpDecision" hidden open>
 <summary>增加第二个变化专家，能否保住更多小变化</summary>
 <label>复核专家 <select id="mpDecisionPick"></select></label>
-<p id="mpDecisionNote"></p>
+<p id="mpDecisionNote"></p><p class="small" id="mpDecisionMethod"></p>
 <div class="scroll" id="mpDecisionScores"></div>
-<p class="small">固定验证集离线复算。第二个专家只表决是否同意清空或换成更小的非空掩膜。意见不同时保留千问整图。保留千问、找回和新增全漏均相对自动模式统计，找回只要求有像素重合。未更改线上推理。</p>
+<p class="small">固定验证集离线复算。第二个专家只表决是否同意清空或换成更小的非空掩膜。意见不同时保留千问整图。保留千问、找回和新增全漏均相对自动模式统计，找回只要求有像素重合。原自动模式保持不变。</p>
 <div class="scroll" id="mpDecisionEffects"></div>
 <p class="small">差值以百分点计，按影像对配对重采样。历史达标要求小变化全漏低于 875 对，且六项误报均不超历史上限。</p>
 <div class="scroll" id="mpDecisionFp"></div>
+<details id="mpDecisionPhotos" hidden open>
+<summary>同图判读 · 复核保住了哪些变化，又带来哪些误报</summary>
+<div class="flex"><label>q_all 样例 <select id="mpDecisionCase"></select></label><b id="mpDecisionPrompt"></b></div>
+<p id="mpDecisionDetail"></p>
+<div id="mpDecisionImages" class="mp-grid"></div>
+<p class="small" id="mpDecisionCaption"></p>
+<p class="small">在加入复核后结果发生变化的 512 像素样例中，按四种结果分别取清单顺序第一对，跳过已做过命令检查的样例。结果用于解释取舍，无法估计总体比例。白色为命中，橙色为误报，蓝色为漏检。可点击图片放大。</p>
+<dialog id="mpDecisionZoom" style="max-width:96vw;max-height:94vh;padding:10px;border:none;border-radius:10px"><div class="flex"><b id="mpDecisionTitle"></b><button type="button" id="mpDecisionClose">关闭</button></div><img id="mpDecisionLarge" style="display:block;max-width:90vw;max-height:80vh;object-fit:contain" alt=""></dialog>
+</details>
 </details>
 <p class="small">固定预测重放。500 张卫星图的两套问法各 1,000 条，22,248 对双时相影像，2,784 张检测图。主表使用原问法。两种问法都能识别到同一地类，三个起点调用相同地图专家。此项使用额外权重，不能视为单模型得分或开放问法测试。只在显式开启 --experts auto 时调用。</p>
 </details>
@@ -601,6 +610,8 @@ if(d.scaleChange){
     }));
    if(d.decisionReview){
     const variant=$('DecisionPick'),values=d.decisionReview[variant.value][k];
+    $('DecisionPhotos').hidden=!(d.decisionExamples&&k==='q_all'&&variant.value==='rgb_vae');
+    $('DecisionMethod').textContent=variant.value==='rgb_vae'?'两项均复核可用 --experts auto-review 试验。该选项会增加推理开销。':'局部匹配专家只完成离线复算。';
     const modes=[['clear','复核清空'],['shrink','复核非空换图'],['both','两项均复核']];
     const baseline=(label,t)=>[label,'—',pct(t.cd),pct(t.small),num(t.small_miss),num(t.tiny_miss),num(t.areas.small.half),'—','—',t.passed?'是':'否'];
     grid('DecisionScores',['变化检测','保留千问 / 对','整体 IoU','小变化 IoU','全漏','极小全漏','IoU ≥50% / 对','找回','新增全漏','历史达标'],[
@@ -617,6 +628,32 @@ if(d.scaleChange){
     fpTable('DecisionFp',[['历史上限',d.joint.tiles],['原 4B',a],['自动模式',b],...modes.map(([key,label])=>[label,values[key].change])]);
    }
   };
+  if(d.decisionExamples){
+   const picker=$('DecisionCase'),box=$('DecisionImages'),popup=$('DecisionZoom'),zoom=$('DecisionLarge');
+   const names=['避免清空 · 找回小变化','避免换图 · 找回小变化','避免清空 · 增加误报','避免换图 · 新增全漏'];
+   names.forEach((v,i)=>picker.add(new Option(v,i)));
+   $('DecisionClose').onclick=()=>popup.close();
+   picker.onchange=()=>{
+    const i=+picker.value,t=d.decisionExamples[i],a=t.counts[0],b=t.counts[1],c=t.counts[2];
+    $('DecisionPrompt').textContent=t.prompt;
+    const area=x=>num(x[0]+x[1]),iou=x=>(x[0]+x[1]+x[2])?pct(x[0]/(x[0]+x[1]+x[2])):'空图';
+    $('DecisionDetail').textContent='真值 '+num(a[3])+' 像素。千问预测 '+area(a)+' 像素，第一位专家预测 '+area(b)+' 像素，复核专家预测 '+area(c)+' 像素。两位专家意见不同，保留千问原图。';
+    $('DecisionCaption').textContent='CPU 实际推理。自动模式命中 '+num(b[0])+' 像素、误报 '+num(b[1])+' 像素。两项均复核后命中 '+num(a[0])+' 像素、误报 '+num(a[1])+' 像素。'+(t.identical_counts?'本例千问像素计数与汇总记录一致。':'本例千问像素计数与 GPU 汇总记录有差异，未用于更改整体验证分数。');
+    box.replaceChildren();
+    for(const [title,src] of [['前期影像',t.images[0]],['后期影像',t.images[1]],['人工真值',t.truth],['复核专家建议 · 仅参与决策',t.masks[2]],['自动模式 · '+iou(b),t.masks[1]],['自动模式误差',t.errors[0]],['复核后保留千问 · '+iou(a),t.masks[0]],['复核后误差',t.errors[1]]]){
+     const card=document.createElement('article'),img=new Image();
+     img.src=src;img.alt=title;img.tabIndex=0;img.style.cursor='zoom-in';img.setAttribute('role','button');
+     img.onclick=()=>{
+      $('DecisionTitle').textContent=names[i]+' · '+title;
+      zoom.src=src;zoom.alt=title;zoom.style.imageRendering=t.images.includes(src)?'auto':'pixelated';
+      popup.showModal();
+     };
+     img.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();img.click()}};
+     card.append(title,img);box.append(card);
+    }
+   };
+   picker.onchange();
+  }
   if(d.decisionReview){
    $('Decision').hidden=false;
    for(const [v,label] of [['rgb_vae','RGB 和 FLUX.2 编码'],['match','双时相局部匹配']]){

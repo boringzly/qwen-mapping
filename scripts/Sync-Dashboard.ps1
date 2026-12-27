@@ -322,7 +322,19 @@ do {
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
             $scaleReady = $scaleReady -and $page.Contains('id="maps" data-progress="done"')
         }
-        [IO.File]::Move($temp, $target, $true)
+        # A reader may briefly hold the current snapshot without FILE_SHARE_DELETE.
+        # Keep the old page available while retrying the same atomic replacement.
+        for ($attempt=0; ; $attempt++) {
+            try {
+                [IO.File]::Move($temp, $target, $true)
+                break
+            } catch {
+                $failure=$_.Exception.GetBaseException()
+                if (!$IsWindows -or $attempt -ge 8 -or
+                    ($failure.HResult -band 0xffff) -notin 5,32,33) {throw}
+                Start-Sleep -Milliseconds (100*($attempt+1))
+            }
+        }
         if ((-not $ThroughScale -or $scaleReady) -and (-not $ThroughQuery -or $queryReady) -and (-not $ThroughCascade -or $cascadeReady) -and (-not $ThroughBalance -or $balanceReady) -and (-not $ThroughRescue -or $rescueReady) -and (-not $ThroughDetail -or $detailReady) -and (-not $ThroughAtlas -or $atlasReady) -and (-not $ThroughZoom -or $zoomReady) -and (-not $ThroughCoverage -or $coverageReady) -and
             (-not $ThroughRefine -or $refineReady) -and (-not $ThroughWeekend -or $weekendReady) -and
             (-not $ThroughExtension -or $extensionReady) -and

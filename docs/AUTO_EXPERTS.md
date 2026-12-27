@@ -98,6 +98,31 @@ bash tools/maps-1227-89/scripts/flux_container.sh env OMP_NUM_THREADS=2 MKL_NUM_
 
 下一组改用[双时相局部匹配](TEMPORAL_FUSION.md)作为第二位专家。三种选择规则和验证清单已预先固定，等待完整验证与 73 版复算。两个专家可能使用相关的训练数据，意见一致也不保证定位一致。
 
+## 让千问按需调用第二个变化专家
+
+90 版新增可选模式 `--experts auto-review`。千问仍判断任务，分割和目标检测沿用 `auto` 的流程。对于已配准的双时相 RGB 图，只有原模式准备替换千问掩膜时才运行第二个变化解码器。采用上表的“两项均复核”，不会变更旧检查点或 `auto` 的行为。需要额外的 RGB 加 VAE 解码权重与计算，尚未做部署速度评测。
+
+```bash
+bash tools/maps-1227-90/scripts/flux_container.sh python mapping.py predict \
+  --checkpoint runs/transfer-v1/q_all/final --experts auto-review \
+  --prompt "检测两期影像的变化区域" --images /inputs/before.png /inputs/after.png \
+  --out runs/review-change
+```
+
+- `result.json` 内的 `experts.auto_selected` 是原自动模式的选择，`experts.selected` 是复核后的选择。以 `experts.selected` 取最终掩膜。
+- `experts.review` 为 `not_needed` 时保留千问结果，没有运行第二个专家。为 `agree` 时选用第一位专家的 `mask-temporal.png`，为 `disagree` 时保留千问的 `mask.png`。额外的 `mask-review.png` 只在需要复核时生成，供判读参考。非通用变化任务及不支持的指令不会进入复核流程。
+- 22 项单元测试通过。[真实入口检查](../scripts/check_change_second.py)按原预测面积取 2 对原生 512 图，分别验证同意换图和不同意清空。两例的最终掩膜和选取规则一致，两个变化专家的前景面积与封存记录相符。两例的千问 CPU 预测面积均与 GPU 验证记录不同。CPU 使用 FP32，GPU 使用较低精度，未隔离造成差异的各项因素。完整指标使用原 GPU 千问预测与原专家记录重放，不能当作 CPU 全量重测的结果。
+
+### 查看有收益和有损失的实例
+
+打开[本机看板](http://127.0.0.1:17869/#mpAuto)，选择 q_all 和“RGB 和 FLUX.2 编码”，在复核表下查看前后期原图、人工真值、复核专家建议、两种输出与误差图。可点开原尺寸图。白色为命中，橙色为误报，蓝色为漏检。
+
+[91 版样例](../scripts/decision_gallery.py)按全量重放的四种结果各取一例，分别为避免清空找回小变化、避免换图找回小变化、避免清空增加空图误报、避免换图造成全漏。每组取验证清单中第一对 512 × 512 图像，跳过已用于命令行检查的两对。用结果筛选实例只为解释失败原因，不能由此估计命中比例。未用这些标签拟合任何参数。
+
+四例使用 CPU 重新运行命令，千问与 GPU 全量记录的逐例像素计数均有差异，四例的决策和命中或全漏结论保持一致。两个变化专家的像素计数分别与各自的原记录一致。图片、逐例记录留在私有目录，未提交仓库。
+
+复现 89 版固定重放请使用 Git 提交 `1c07982` 或对应的服务器部署。该复算核对当时的命令行文件摘要，90 版新增入口后文件摘要会不同。
+
 ## 验证范围
 
 [84 版命令行检查](../scripts/check_auto_experts.py)另用 q_all 对分割、变化和检测各取一个验证输入，分别关闭和开启自动调度，各执行一次真实推理。六次调用通过，原始结果和框保持一致，分割类别图与所选掩膜逐像素吻合冻结地图，变化掩膜符合整图选择规则。该检查验证命令入口。下列完整指标由固定预测复算得到。
