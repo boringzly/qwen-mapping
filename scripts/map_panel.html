@@ -20,6 +20,29 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<details id="mpMaskLimits" hidden open>
+<summary>只在现有掩膜中选一张，能否达到 80%？</summary>
+<p id="mpLimitNote"></p>
+<p class="small">下表借助验证真值，计算给定候选的理论上限。实际预测无法看到真值。各列单独求最优，不能合并成同一个模型的成绩。</p>
+<div class="scroll" id="mpLimitSummary"></div>
+<details id="mpLimitDetail">
+<summary>逐类查看共同漏检，并比较六个 4B 检查点的变化候选</summary>
+<p class="small">每条分割指令可独立选择。3 张包括引导分类、直接生成、分类复核。9 张再加入位置训练与生成编码解码。15 张继续加入边界、图内类别与区域重叠监督。逐像素选择时仍需从 15 张原预测中取值。额外允许返回空图是另一种假设。</p>
+<div class="scroll" id="mpLimitClasses"></div>
+<p id="mpLimitRoad"></p>
+<p class="small">每组变化候选为一份 4B 与两个双时相专家。最后一行放宽到全部六份 4B 和两位专家。小变化共 3,964 对。共同全漏指所有候选都与真值零重合。</p>
+<div class="scroll" id="mpLimitChanges"></div>
+</details>
+</details>
+<details id="mpWeight" hidden>
+<summary>4B 双专家监督从 0.30 降到 0.10，误报与漏检怎样变化？</summary>
+<label>解码器 <select id="mpWeightPick"><option value="p_">常规解码</option><option value="q_">查询解码</option></select></label>
+<p id="mpWeightNote"></p>
+<div class="scroll" id="mpWeightScores"></div>
+<p class="small">两种推理方式各自比较 0.10 与 0.30。差值单位为百分点，方括号内为配对重采样的 95% 区间。全漏按与真值零重叠统计，另列小变化 IoU 达到 50% 的影像对数。</p>
+<div class="scroll" id="mpWeightEffects"></div>
+<div class="scroll" id="mpWeightFP"></div>
+</details>
 <details id="mpNonempty" hidden>
 <summary>小变化 · 换用专家掩膜后，哪些目标被漏掉了？</summary>
 <label>4B 检查点 <select id="mpNonemptyPick"><option value="p_visual_kd">常规解码 · 主比较</option><option value="q_visual_kd">查询解码 · 复核</option></select></label>
@@ -214,6 +237,18 @@
 <details id="mpContrastMassFold" hidden><summary>检查细线加权对各类训练权重的影响</summary>
 <div class="scroll" id="mpContrastMass"></div></details>
 <button type="button" id="mpContrastShow" hidden>对照边界两侧监督与原始分辨率模型</button>
+</section>
+<section id="mpPaths" hidden>
+<b>独立训练的解码器 · 保留原图细节并分层融合视觉特征</b>
+<p id="mpPathsStage"></p>
+<p class="small">从原图和冻结的 SAM 3.1、FLUX.2 VAE、千问 4B 特征重新学习地类。每组 823,500 个参数，使用相同的初始权重和训练顺序。对照 5 × 5 方形卷积与横、竖各 13 格的十字卷积。关注道路和大棚的共同漏检。</p>
+<div class="scroll" id="mpPathsScores"></div>
+<div class="scroll" id="mpPathsEffects"></div>
+<div id="mpPathsDetail" hidden>
+<label>地类 <select id="mpPathsPick"></select></label>
+<div class="scroll" id="mpPathsErrors"></div>
+<button type="button" id="mpPathsShow">比较十字卷积与原分类图</button>
+</div>
 </section>
 <section id="mpOverlap" hidden>
 <b>保留边界监督，减少相距较远的地类误报</b>
@@ -871,6 +906,43 @@ if(d.scaleChange){
   };
   pick.onchange();
  }
+ if(d.maskLimits){
+  const {land:a,change:b}=d.maskLimits,p=b.pool;
+  $('MaskLimits').hidden=false;
+  $('LimitNote').textContent='只靠选择已有掩膜达不到目标。七类分割从 15 张图中逐条选，最高 '+pct(a.seven.all)+'。变化检测从 8 张掩膜中逐对选，最高 '+pct(p.all.mask)+'。这两个上限只适用于本次固定候选。';
+  grid('LimitSummary',['固定验证集','实测 · 常规高学习率双监督与专家','整张选择上限','整张选择加空图上限','逐像素选择上限'],[
+   ['七类 mIoU',pct(a.baseline),pct(a.seven.all),pct(a.blank),pct(a.pixel)],
+   ['变化 IoU',pct(b.rows.p_visual_kd.cd),pct(p.all.mask),pct(p.all.with_empty),'未计算'],
+   ['小变化 IoU',pct(b.rows.p_visual_kd.small_iou),pct(p.small.mask),pct(p.small.with_empty),'未计算']
+  ]);
+  grid('LimitClasses',['地类','3 张','9 张','15 张','15 张加空图','逐像素','共同漏掉的真值占比','共同误报像素'],d.landOverlap.audit.labels.slice(1).map(l=>{
+   const v=a.rows[l];
+   return [l,...[v.base.mask,v.generated.mask,v.all.mask,v.all.with_empty,v.pixel,v.shared_fn/v.gold].map(pct),num(v.shared_fp)];
+  }));
+  const r=a.rows['道路'];
+  $('LimitRoad').textContent='道路真值 '+num(r.gold)+' 个像素，其中 '+num(r.shared_fn)+' 个在所有 15 张候选中都没检出。即使允许按像素挑选，仍会漏掉这 '+pct(r.shared_fn/r.gold)+' 的道路。';
+  grid('LimitChanges',['4B 检查点','实测调度','整张选择上限','加空图上限','小变化实测','小变化上限','实测全漏','共同全漏','至少一张达到 50% IoU'],[...Object.entries(b.rows),['全部候选',p]].map(([k,r])=>[
+   k,r===p?'—':pct(r.cd),pct(r.all.mask),pct(r.all.with_empty),r===p?'—':pct(r.small_iou),pct(r.small.mask),r===p?'—':num(r.miss),num(r.small.common_misses),num(r.small.can_half)
+  ]));
+ }
+ if(d.weightLight){
+  const a=d.weightLight,pick=$('WeightPick');
+  $('Weight').hidden=false;
+  pick.onchange=()=>{
+   const job=pick.value+'light',src=a.pairs[job],x=d.transfers[src].rows[src],y=d.transfers[job].rows[job],b=a.rows[src],c=a.rows[job];
+   const m=d.transferControls[job][src].effects.change,f=c.vs_control;
+   const names=[['单模型 0.30',x.satellite,x.change,b.det],['单模型 0.10',y.satellite,y.change,c.det],['调度 0.30',a.segment,b.change,b.det],['调度 0.10',a.segment,c.change,c.det]];
+   $('WeightNote').textContent='降低权重后，单模型小变化全漏增加 '+num(y.change.small_miss-x.change.small_miss)+' 对，达到 50% IoU 的小变化也增加 '+num(y.change.areas.small.half-x.change.areas.small.half)+' 对。调用相同专家后，误报空图减少 '+num(b.change.any_empty-c.change.any_empty)+' 对，全漏增加 '+num(c.change.small_miss-b.change.small_miss)+' 对。两种方式下六项误报都减少。';
+   grid('WeightScores',['推理与训练权重','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏','极小全漏','小变化 IoU ≥50%','检测 F1@50'],names.map(([label,s,v,det])=>[
+    label,...s.seven.map(pct),pct(v.cd),pct(v.small),num(v.small_miss),num(v.tiny_miss),num(v.areas.small.half),pct(det)
+   ]));
+   grid('WeightEffects',['配对变化','变化 IoU','小变化 IoU','较大变化 IoU','找回 / 对','新增全漏 / 对'],[['单模型',m],['调用专家',f]].map(([label,v])=>[
+    label,...[v.all,v.small,v.large].map(ci),num(v.transition.gain[0]),num(v.transition.loss[0])
+   ]));
+   fpTable('WeightFP',names.map(([label,,v])=>[label,v]));
+  };
+  pick.onchange();
+ }
  if(d.nonemptyChange){
   const a=d.nonemptyChange,pick=$('NonemptyPick');
   $('Nonempty').hidden=false;
@@ -1428,6 +1500,7 @@ const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加�
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
 const alignedReaderNames={decode_area:'同有效区读出',decode_center:'位置校正读出',decode_fine:'校正加细线读出',decode_paired:'校正加人工编码训练'};
 const readerNames={read_label:'人工编码训练',read_generated:'生成编码训练',read_neighbors:'生成编码与相邻格'};
+const pathNames={path_square:'分层融合 · 方形卷积',path_cross:'分层融合 · 十字卷积'};
 const overlapNames={iou_flat:'边界加七类重叠监督',iou_far:'边界加距离加权重叠监督'};
 const regionalNames={support_tile:'边界模型加整图判断',support_local:'边界模型加分区判断',support_mean:'边界模型加两者平均'};
 const presenceNames={presence_down:'仅调低',presence_up:'仅调高',presence_both:'双向调整'};
@@ -1615,7 +1688,7 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{}),...(d.regionPresence?.audit?regionalNames:{}),...(d.landOverlap?.audit?overlapNames:{}),...(d.generatedReader?.audit?readerNames:{}),...(d.registeredReader?.audit?alignedReaderNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{}),...(d.landPresence?.audit?presenceNames:{}),...(d.regionPresence?.audit?regionalNames:{}),...(d.landPaths?.audit?pathNames:{}),...(d.landOverlap?.audit?overlapNames:{}),...(d.generatedReader?.audit?readerNames:{}),...(d.registeredReader?.audit?alignedReaderNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
  }
 }
@@ -1690,6 +1763,28 @@ if(d.landContrast){
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
  }
 }
+if(d.landPaths){
+ const c=d.landPaths,a=c.audit,stage={train:'两组同步训练',validation:'已验证影像',complete:a?'已核验指令':'等待独立复核'}[c.stage];
+ step('分层融合视觉特征',c.n,c.total,stage);
+ $('Paths').hidden=false;
+ $('PathsStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。';
+ if(a){
+  const names={to_center:'原引导分类图',...pathNames},pick=$('PathsPick');
+  decoderScores('PathsScores',a,names);
+  samplingEffects('PathsEffects',a,[['十字卷积相对方形卷积','path_cross − path_square'],['方形卷积相对原分类图','path_square − to_center'],['十字卷积相对原分类图','path_cross − to_center']]);
+  $('PathsDetail').hidden=false;
+  a.labels.slice(1).forEach((s,i)=>pick.add(new Option(s,i)));
+  pick.onchange=()=>{
+   const l=a.labels[+pick.value+1];
+   grid('PathsErrors',['方案','IoU','边界 F1','精确率','召回率','误报像素','其中空标误报','漏检像素'],Object.entries(names).map(([k,v])=>{
+    const r=a.rows[k],t=r.counts[l];
+    return [v,...r.classes[l].map(pct),t.tp+t.fp?pct(t.tp/(t.tp+t.fp)):'—',pct(t.tp/(t.tp+t.fn)),...[t.fp,t.empty_fp,t.fn].map(num)];
+   }));
+  };
+  pick.value='5';pick.onchange();
+  $('PathsShow').onclick=()=>{$('AlignedImage').value=pick.value;$('MixSelect').value='path_cross';$('SeeMix').click()};
+ }
+}
 if(d.landOverlap){
  const c=d.landOverlap,a=c.audit,stage={train:'两组同步训练',validation:'已验证影像',complete:a?'已核验指令':'等待独立核验'}[c.stage];
  step('按地类距离训练',c.n,c.total,stage);
@@ -1699,6 +1794,8 @@ if(d.landOverlap){
   const names={line_pair:'原边界模型',...overlapNames},pick=$('OverlapPick');
   decoderScores('OverlapScores',a,names);
   samplingEffects('OverlapEffects',a,[['等权相对原模型','iou_flat − line_pair'],['距离加权相对等权','iou_far − iou_flat'],['距离加权相对原模型','iou_far − line_pair']]);
+  const far=k=>a.seven.reduce((n,l)=>n+a.errors[k][l].fp[2]+a.errors[k][l].fp[3],0);
+  $('OverlapStage').textContent+=' 距离加权相对等权，七类远处误报合计增加 '+num(far('iou_far')-far('iou_flat'))+' 个像素，边界 F1 从 '+pct(a.rows.iou_flat.seven[1])+' 到 '+pct(a.rows.iou_far.seven[1])+'。保留原边界模型。';
   $('OverlapDetail').hidden=false;
   a.labels.slice(1).forEach((s,i)=>pick.add(new Option(s,i)));
   pick.onchange=()=>{
@@ -2598,7 +2695,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,...regionalNames,...overlapNames,...readerNames,...alignedReaderNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,...presenceNames,...regionalNames,...pathNames,...overlapNames,...readerNames,...alignedReaderNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -2652,8 +2749,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
   const peer=!!peerNames[k],control=k==='own_only';
-  const prior=(regionalNames[k]||overlapNames[k])?'原边界模型':(readerNames[k]||alignedReaderNames[k])?'按最近颜色读取':contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[(regionalNames[k]||overlapNames[k])?'line_pair':alignedReaderNames[k]?d.registeredReader.audit.sources[k]:readerNames[k]?'center_sharp':contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const prior=(regionalNames[k]||overlapNames[k])?'原边界模型':(readerNames[k]||alignedReaderNames[k])?'按最近颜色读取':contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k]||pathNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[(regionalNames[k]||overlapNames[k])?'line_pair':alignedReaderNames[k]?d.registeredReader.audit.sources[k]:readerNames[k]?'center_sharp':contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k]||presenceNames[k]||pathNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();
@@ -2686,7 +2783,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

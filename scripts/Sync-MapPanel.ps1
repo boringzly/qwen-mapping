@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-paths' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -952,6 +952,32 @@ fi
                    $e.near_correct -gt $e.corrected -or $e.near_damage -gt $e.damaged -or
                    $r.edits.center_sharp.valid-$correct -ne $r.edits.center_sharp.wrong+$e.damaged-$e.corrected){
                     throw 'Different readout errors'
+                }
+            }
+        }
+        if($Study -eq 'land-paths'){
+            $archive=Join-Path $PSScriptRoot '../docs/LAND_PATHS_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/land-paths && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne '01010819a132d7b51aca1425a870454cfd6912e4911b703967981fb637d47f8c  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               $a.index -ne 'a4edf1e0c45ea15f09543e90ac774df90e4a0a9f8a2563859546799f83623cc6' -or
+               !$d.registration.audit -or $a.cache.index -ne $d.samLand.index -or
+               $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100 -or
+               !$a.effects['path_cross − path_square'] -or !$a.effects['path_square − to_center'] -or
+               !$a.effects['path_cross − to_center']){throw 'Unverified feature paths'}
+            foreach($i in 1..10){
+                $label=$a.labels[$i]
+                $stored=$d.registration.audit.rows.to_center.counts[$label]
+                foreach($field in $stored.Keys){
+                    if($a.rows.to_center.counts[$label][$field] -ne $stored[$field]){throw 'Changed classifier control'}
+                }
+                foreach($k in $Arms){
+                    $v=$a.rows[$k].counts[$label]
+                    if($v.n -ne 100 -or $v.empty -ne 20 -or $v.tp+$v.fn -ne $stored.tp+$stored.fn){
+                        throw 'Different feature path support'
+                    }
                 }
             }
         }
@@ -1360,6 +1386,8 @@ Add-MapDecoderStudy 'region-presence' 'regionPresence' 'ac09806cb45da1fd5e50af80
     '83f47f44adf11b4a12e74d8c632a0147b3214c915bdc7ee53ae04c001d466275' @('support_tile','support_local','support_mean') 4552
 Add-MapDecoderStudy 'land-overlap' 'landOverlap' '1dfcfe971298a5e0c7e08b2cb6d5c66332629d97e40ae672d126f1e939052cab' `
     '83f47f44adf11b4a12e74d8c632a0147b3214c915bdc7ee53ae04c001d466275' @('iou_flat','iou_far') 4552
+Add-MapDecoderStudy 'land-paths' 'landPaths' 'd5555e84d94a81ddc2907ab6e4d2d9f8075920e46d48d5f5afc0681cc7c11d9e' `
+    '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('path_square','path_cross') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
@@ -2687,6 +2715,118 @@ Add-VisionRoutes 'visual_kd' 'visionKD' 'VISION_KD_ROUTES_AUDIT.json' `
     'fd78d947cb26b8e113bc38cc35d4cfef6fb00bd873a15553c5aaa99631dcaa59' `
     '8db20716201a6aa50a8a59ed74300e4d66aa92ada1a80a2ef9319e1f048f2f3a' `
     'e06852ef24e7dcb5895935ac69384494b7d8d738577ef3c027ee6afa5b0acec0'
+$weightFile=Join-Path $PSScriptRoot '../docs/WEIGHT_ROUTES_LIGHT_AUDIT.json'
+if($d.visionKD -and (Test-Path -LiteralPath $weightFile)){
+    $a=[IO.File]::ReadAllText($weightFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $weightFile).Hash
+    $cmd='cd work/runs/maps-v1/weight-routes/light && sha256sum plan.json audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($sha -ne '5a1dda9ae6b6c97121ad12e2586ac33fbf04e67c6d34a0b31f12246691423434' -or
+       $a.plan -ne 'f49577b93d214f80fc1a8e8fa7815de4d7bd41606e5ebe346ecc2925072a359a' -or
+       $a.setting -ne 'light' -or $a.policy -ne 'compact' -or $a.reference -ne $d.visionKD.reference -or
+       $a.train -ne $d.train -or $a.val -ne $d.scaleChange.val -or $a.sat -ne $d.scaleSegment.val -or
+       $a.n -ne 22248 -or $a.repeats -ne 2000 -or $a.seed -ne 42 -or $a.rows.Count -ne 4 -or
+       $a.segment.n -ne 1000 -or $a.segment.groups -ne 79 -or $a.segment.wordings -ne 2 -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne 'fb1e92d2af3d88a6374907f368e7caefbda0d4a8653b07b955fa13868f797033  checked.json'){
+        throw 'Wrong weight comparison'
+    }
+    foreach($i in 0,1){
+        if($a.segment.seven[$i] -ne $d.visionKD.segment.seven[$i]){throw 'Different map expert'}
+    }
+    foreach($prefix in 'p_','q_'){
+        $job=$prefix+'light'
+        $other=$prefix+'both'
+        $prior=$d.visionKD.rows[$other]
+        if($a.pairs[$job] -ne $other -or $d.transferControls[$job][$other].field -ne 'weight' -or
+           $a.controls[$job] -ne (Get-FileHash -LiteralPath (Join-Path $verifiedJobs "$job-controls.json")).Hash -or
+           $d.transfers[$other].weight -ne 0.3 -or $d.transfers[$job].weight -ne 0.1){
+            throw 'Wrong teacher weight'
+        }
+        foreach($k in $job,$other){
+            $v=$a.rows[$k]
+            $r=$d.transfers[$k].rows[$k]
+            if($a.sources[$k] -ne $hashes[$k] -or $v.weights -ne $r.weights -or $v.det -ne $r.detector.f1 -or
+               $d.transfers[$k].teacher -ne 'both' -or $d.transfers[$k].vision_lr -ne '1.5e-6' -or
+               $v.routes.Count -ne 3 -or ($v.routes|Measure-Object -Sum).Sum -ne 22248){
+                throw 'Unmatched joint dispatch'
+            }
+        }
+        foreach($field in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+            if($a.rows[$other].change[$field] -ne $prior.change[$field]){throw 'Different compact reference'}
+        }
+        Test-ChangeComparison $a.rows[$job] $prior.change $d.transfers[$job].rows[$job].change $d.joint.tiles $limits
+        foreach($type in 'single','compact'){
+            $loc=$a.paired[$job][$type]
+            $left=if($type -eq 'single'){$d.transfers[$other].rows[$other].change}else{$prior.change}
+            $right=if($type -eq 'single'){$d.transfers[$job].rows[$job].change}else{$a.rows[$job].change}
+            if($loc.matrix.Count -ne 4 -or $loc.gained_half-$loc.lost_half -ne $right.areas.small.half-$left.areas.small.half){
+                throw 'Incorrect localization effects'
+            }
+        }
+    }
+    $d.weightLight=$a
+}
+$limitFile=Join-Path $PSScriptRoot '../docs/MASK_LIMITS_AUDIT.json'
+if($d.weightLight -and $d.landOverlap.audit -and (Test-Path -LiteralPath $limitFile)){
+    $a=[IO.File]::ReadAllText($limitFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $limitFile).Hash
+    $cmd='cd work/runs/maps-v1/mask-limits && sha256sum plan.json audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    $land=$a.land
+    if($sha -ne '8cc163116ac81e38b6599bfec5e0448b70905ca73ac36a15b6d3db5cb8404fbd' -or
+       $a.plan -ne 'bdcdbd65f2f8dfdfb3cfc96022232206d444c4463e9e84aea09515695d094591' -or
+       !$a.diagnostic -or $land.rows.Count -ne 10 -or $land.arms.Count -ne 15 -or
+       $land.baseline -ne $d.weightLight.segment.seven[0] -or
+       $a.dispatch['weight-routes/light'] -ne (Get-FileHash -LiteralPath $weightFile).Hash -or
+       $a.train -ne $d.train -or $a.val -ne $d.scaleSegment.val -or $a.cd -ne $d.scaleChange.val -or
+       $a.change.n -ne 22248 -or $a.change.rows.Count -ne 6 -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne 'cf83c0a04e28dbec25764994e5ed478a1e237ab527d9dcb3ead9328499707f29  checked.json'){
+        throw 'Unverified mask bounds'
+    }
+    foreach($key in $a.models.Keys){
+        $file=Join-Path $PSScriptRoot ("../docs/"+$key.ToUpperInvariant().Replace('-','_')+"_AUDIT.json")
+        if($a.models[$key].audit -ne (Get-FileHash -LiteralPath $file).Hash){throw 'Different input model'}
+    }
+    $means=@{base=0.0;generated=0.0;all=0.0;blank=0.0;pixel=0.0}
+    foreach($i in 1..10){
+        $label=$d.landOverlap.audit.labels[$i]
+        $r=$land.rows[$label]
+        $t=$d.landOverlap.audit.rows.line_pair.counts[$label]
+        if($r.gold -ne $t.tp+$t.fn -or $r.shared_fp -gt $t.fp -or $r.shared_fn -gt $t.fn -or
+           $r.base.mask -gt $r.generated.mask -or $r.generated.mask -gt $r.all.mask -or $r.all.mask -gt $r.pixel -or
+           $r.all.mask -gt $r.all.with_empty -or $r.pixel -ne ($r.gold-$r.shared_fn)/($r.gold+$r.shared_fp)){
+            throw 'Wrong land oracle'
+        }
+        if($i -le 7){
+            foreach($k in 'base','generated','all'){$means[$k]+=$r[$k].mask/7}
+            $means.blank+=$r.all.with_empty/7
+            $means.pixel+=$r.pixel/7
+        }
+    }
+    foreach($k in $means.Keys){
+        $v=if($k -in 'blank','pixel'){$land[$k]}else{$land.seven[$k]}
+        if([math]::Abs($means[$k]-$v) -gt 1e-10){throw 'Mismatched oracle mean'}
+    }
+    foreach($k in $a.change.rows.Keys){
+        $v=$a.change.rows[$k]
+        $r=if($d.weightLight.rows[$k]){$d.weightLight.rows[$k].change}else{$d.visionKD.rows[$k].change}
+        if($hashes[$k] -ne $a.sources[$k] -or $r.cd -ne $v.cd -or $r.small -ne $v.small_iou -or
+           $r.small_miss -ne $v.miss -or $v.cd -gt $v.all.mask -or $v.small_iou -gt $v.small.mask -or
+           $v.small.common_misses -gt $v.miss -or $v.small.can_half -lt $r.areas.small.half){
+            throw 'Wrong change oracle control'
+        }
+        foreach($slice in 'all','small'){
+            $pool=$a.change.pool[$slice]
+            if($v[$slice].best -gt $v[$slice].mask -or $v[$slice].mask -gt $v[$slice].with_empty -or
+               $pool.mask -lt $v[$slice].mask -or $pool.mask -gt $pool.with_empty -or $pool.with_empty -gt 1){
+                throw 'Wrong change oracle bound'
+            }
+        }
+    }
+    $d.maskLimits=$a
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable
