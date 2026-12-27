@@ -23,6 +23,29 @@
 - [控制器](../scripts/run_temporal_balance.sh)日志为 `logs/maps-cd-balance-99.log`。若已有控制器持有 `run.lock`，不要重复启动。每 150 步原子保存，推理可按对接续。仅在确认控制器已退出、没有活跃子进程、没有停止标志且仍在授权时间内时，用原部署脚本恢复。
 - 完成后核对 `verified.sha256` 的 13 项摘要，再用原 CPU 镜像单独执行 `python -m scripts.temporal_balance_eval check`。核查 `anchor_differences`，有差异时先定位原因。未完成这些检查前看板只展示进度。
 
+## 108 版 · 按连通区域复核小变化
+
+[整图复核](TEMPORAL_REVIEW_AUDIT.json)减少了误报，但对每份 4B 都多漏了部分小变化。这一组检验较大预测图里的小斑块能否单独保留。仅使用 99 版封存的两张 0.5 阈值掩膜。千问预测的变化像素超过整幅影像 1% 才进入下表分支，其他图逐对复用原 auto-compact 结果。决策时只看预测，不读标注。影像长宽均为原始尺寸。
+
+| 方案 | 超过 1% 的影像如何处理 |
+|---|---|
+| control、equal | 各自单独给出整张掩膜，前景训练权重分别为 5 和 1 |
+| intersection | 只保留两者共同预测的像素 |
+| linked | control 的八连通区域只要与 equal 有一个像素重叠，就整块保留 |
+| regional | 对面积不超过整图 1% 的连通区域用 linked，大区域用交集 |
+| keep_small | 保留全部小区域，大区域用交集 |
+
+主对照为 q_vision 的 regional 相对 [106b 版 auto-compact](VISION_ROUTES_AUDIT.json)。同一批预测再对照 control，分开观察更换专家和区域筛选的影响。p_all 使用 101 版作参照。另列六种方案独立使用时的结果。七类分割与检测沿用各自原始路由，逐一核验原始权重、检测 F1 和三项验证。全量 22,248 对按原分区汇总变化 IoU、小变化全漏、定位档位转移和六项误报。配对抽样 2,000 次。此处小区域由预测定义，评价中的小变化由真值定义，两者不同。
+
+- [程序](../scripts/change_components.py)和[控制器](../scripts/run_change_components.sh)在 `tools/maps-1227-108`，输出 `work/runs/maps-v1/cd-components`，日志 `logs/maps-cd-components-108.log`。计划摘要 `b10db7575502c6e05f8dde3cb5f8066ae7106d85a9fa620039455ed5e6eb0d74`。21 项测试通过，另在 512 和 1024 各一对训练影像上确认原始掩膜与压位还原后的计算一致。
+- 控制器已持独立锁排队。只在 99 版 13 项摘要齐全时开始，检查原 joint 逐对计数完全一致、五组专家统计与原汇总一致，并复算 101 和 106b 的基准。出现偏差时暂停排查。仅用 CPU 容器，不重复提特征或训练。北京时间 28 日 8 点后不再从等待开始新评测。
+- 完成后从服务器项目根目录执行下方命令。先核查 99 版，再核查本版三项摘要和逐图复算，归档匿名汇总 `docs/CHANGE_COMPONENTS_AUDIT.json`。当前看板仅显示进度，未改变默认推理。
+
+```bash
+(cd work/runs/maps-v1/cd-components && sha256sum -c verified.sha256)
+bash tools/maps-1227-108/scripts/flux_container.sh env OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 nice -n 16 python -m scripts.change_components check
+```
+
 ## 100 版 · 同一规则是否适用于不同的 4B 权重
 
 在 12 份完成全部三项验证的 4B 权重上比较三种整图调度。每组均使用同一批 22,248 对验证影像和同一阈值。按预测前景像素数决策，不使用标注面积或样本编号。两位变化专家分别为双时相融合 joint 和加入双向匹配的 match。两位面积相同时优先 joint。

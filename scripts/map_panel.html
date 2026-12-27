@@ -153,7 +153,20 @@
 <div class="scroll" id="mpLineScores"></div>
 <div class="scroll" id="mpLineEffects"></div>
 <div class="scroll" id="mpLineRoad"></div>
+<p id="mpLineFinding"></p>
+<div class="scroll" id="mpLineDetail"></div>
+<div class="scroll" id="mpLineConfusion"></div>
+<p class="small" id="mpLineDefinition" hidden>边界精确率与召回率分别按七类取均值。净改对像素为冻结模型的错分数减去当前错分数，按全部 500 张图的有效标注统计。正数表示错误减少。</p>
 <button type="button" id="mpLineShow" hidden>查看细线监督与原分类模型的同图对照</button>
+</section>
+<section id="mpContrast" hidden>
+<b>能否保留细线，又减少误判为道路的地物</b>
+<p id="mpContrastStage"></p>
+<p class="small">沿用 9,100 张训练图和同一解码器。第一组让每类的监督总权重保持不变，第二组只在细线两侧强调相邻像素的类别差异。复用上次相同分辨率的两组对照。</p>
+<div class="scroll" id="mpContrastScores"></div>
+<div class="scroll" id="mpContrastEffects"></div>
+<div class="scroll" id="mpContrastRoad"></div>
+<button type="button" id="mpContrastShow" hidden>对照边界两侧监督与原始分辨率模型</button>
 </section>
 <section id="mpRegion" hidden>
 <b>区域信息能否减少草地、裸地与林地混淆</b>
@@ -377,6 +390,7 @@
 <p class="small" id="mpPairVision"></p>
 <p class="small" id="mpTemporalStage"></p>
 <p class="small" id="mpBalanceStage" hidden></p>
+<p class="small" id="mpComponentStage" hidden></p>
 <details id="mpDualCD" hidden open>
 <summary>双时相专家复核 · 12 份 4B 权重</summary>
 <section id="mpCompact" hidden>
@@ -1184,6 +1198,7 @@ const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edg
 const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
 const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const contrastNames={line_mass:'保持各类总权重',line_pair:'强调边界两侧类别差异'};
 const lineNames={line_average:'平均后修正',line_native:'原始分辨率修正',line_thin:'原始分辨率加细线监督'};
 const regionNames={cell_only:'逐格修正',region_pool:'分区与整图汇总',region_area:'分区与整图汇总加面积占比监督'};
 const peerNames={own_only:'仅用单图估计 · 同有效区',peer_tight:'增加一致性较高的同组估计',peer_all:'增加全部符合条件的同组估计'};
@@ -1366,7 +1381,7 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
  }
 }
@@ -1392,6 +1407,23 @@ if(d.offsets?.peers){
   }
  }
 }
+if(d.landContrast){
+ const c=d.landContrast,stage={train:'两组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];
+ step('道路误报 · 边界两侧的类别',c.n,c.total,stage);
+ $('Contrast').hidden=false;
+ $('ContrastStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。';
+ if(c.audit){
+  const names={line_native:lineNames.line_native,line_thin:lineNames.line_thin,...contrastNames};
+  decoderScores('ContrastScores',c.audit,names);
+  samplingEffects('ContrastEffects',c.audit,[['保持各类总权重相对原模型','line_mass − line_native'],['强调两侧差异相对原模型','line_pair − line_native'],['保持各类总权重相对细线加权','line_mass − line_thin'],['强调两侧差异相对细线加权','line_pair − line_thin']]);
+  grid('ContrastRoad',['方案','道路边界 F1','道路误报像素','其中空标误报','全图耕地错判道路','全图草地错判道路','全图林地错判道路'],Object.entries(names).map(([k,l])=>{
+   const r=c.audit.rows[k],road=r.counts['道路'];
+   return [l,pct(r.classes['道路'][1]),num(road.fp),num(road.empty_fp),...[1,4,2].map(i=>num(r.matrix[i][6]))];
+  }));
+  $('ContrastShow').hidden=false;
+  $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
+ }
+}
 if(d.landLines){
  const c=d.landLines,stage={train:'三组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];
  step('道路与细线 · 原始分辨率',c.n,c.total,stage);
@@ -1405,6 +1437,20 @@ if(d.landLines){
    const m=c.audit.rows[k],r=m.counts['道路'],b=c.audit.zones[k].band[6];
    return [l,pct(m.classes['道路'][0]),pct(r.tp/(r.tp+r.fp)),pct(r.tp/(r.tp+r.fn)),pct(m.classes['道路'][1]),pct(b[6]/b.reduce((x,y)=>x+y,0)),num(r.empty_fp)];
   }));
+  const wrong=matrix=>matrix.reduce((s,row,i)=>s+row.reduce((p,x,j)=>p+(i===j?0:x),0),0);
+  const net=(k,z)=>wrong(c.audit.zones.to_center[z])-wrong(c.audit.zones[k][z]);
+  const change=x=>(x>0?'+':'')+num(x);
+  grid('LineDetail',['方案','边界精确率','边界召回率','边界带净改对','内部净改对','邻近未标区净改对','全图净改对'],Object.entries(names).map(([k,l])=>{
+   const row=c.audit.rows[k],values=c.audit.seven.map(label=>row.counts[label]);
+   const avg=(hit,total)=>pct(values.reduce((s,r)=>s+r[hit]/r[total],0)/values.length);
+   return [l,avg('pred_hit','pred_edges'),avg('gold_hit','gold_edges'),...['band','interior','incomplete'].map(z=>change(net(k,z))),change(wrong(c.audit.rows.to_center.matrix)-wrong(row.matrix))];
+  }));
+  $('LineDefinition').hidden=false;
+  const native=c.audit.rows.line_native,thin=c.audit.rows.line_thin,road=c.audit.labels.indexOf('道路');
+  const extra=c.audit.labels.map((label,i)=>({label,i,n:thin.matrix[i][road]-native.matrix[i][road]})).filter(r=>r.i!==road).sort((a,b)=>b.n-a.n);
+  const total=extra.reduce((s,r)=>s+r.n,0),most=extra.slice(0,3);
+  $('LineFinding').textContent='增加细线监督后，100 条道路指令多找对 '+num(thin.counts['道路'].tp-native.counts['道路'].tp)+' 个道路像素，同时多误报 '+num(thin.counts['道路'].fp-native.counts['道路'].fp)+' 个像素。按 500 张图的完整地图统计，新增道路误报中 '+pct(most.reduce((s,r)=>s+r.n,0)/total)+' 来自'+most.map(r=>r.label).join('、')+'。';
+  grid('LineConfusion',['错分成道路的地类','原始分辨率修正','增加细线监督','新增误报像素','占净增误报比例'],extra.map(({label,i,n})=>[label,num(native.matrix[i][road]),num(thin.matrix[i][road]),change(n),pct(n/total)]));
   $('LineShow').hidden=false;
   $('LineShow').onclick=()=>{$('MixSelect').value='line_thin';$('SeeMix').click()};
  }
@@ -1622,6 +1668,12 @@ if(d.temporalBalance){
  step('双时相专家 · 四组前景权重',training?t.step:t.validated,training?3300:22248,stage);
  $('BalanceStage').hidden=false;
  $('BalanceStage').textContent='双时相专家续训 · '+stage+'。针对较大变化外扩和小变化漏检，对比原权重、等权、按切片和按局部面积调节。已训练 '+num(t.step)+' / 3,300 步，验证 '+num(t.validated)+' / 22,248 对。';
+}
+if(d.changeComponents){
+ const t=d.changeComponents,stage={waiting:'等待八个分片及其复算通过',score:'按图统计',check:'独立复算'};
+ const label=t.active?stage[t.stage]:t.stage==='check'&&t.n===t.total?'等待结果核验':'控制器未运行';
+ $('ComponentStage').hidden=false;
+ $('ComponentStage').textContent='按连通区域复核 · '+label+(t.n?' '+num(t.n)+' / '+num(t.total)+' 对':'')+'。千问预测变化超过图幅 1% 时，比较两位专家逐像素取交集和保留双方支持的小区域。其余影像沿用原方案。';
 }
 if(d.temporalFusion){
  const t=d.temporalFusion,stage={waiting:'已排队，等待训练特征核验',train:'训练中',validation:'全量验证中',complete:t.audit?'完整复核通过':'验证结束，等待逐对复核'};
@@ -2076,7 +2128,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -2130,8 +2182,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
   const peer=!!peerNames[k],control=k==='own_only';
-  const prior=(regionNames[k]||lineNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[(regionNames[k]||lineNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const prior=contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[contrastNames[k]?'line_native':(regionNames[k]||lineNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();

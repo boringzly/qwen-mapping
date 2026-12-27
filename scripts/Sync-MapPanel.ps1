@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -888,6 +888,31 @@ fi
                 }
             }
         }
+        if($Study -eq 'land-contrast'){
+            $archive=Join-Path $PSScriptRoot '../docs/LAND_CONTRAST_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $pairs=10
+            $expectedRows=4
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/land-contrast && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne '7468e4d699449b055f6adde83007e861ec7c678757f98860d8c0bbce8d8c42fa  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               !$d.landLines.audit -or !$a.effects['line_pair − line_native'] -or
+               !$a.effects['line_mass − line_native'] -or $a.training_mass.Count -ne 2 -or
+               $a.training_mass[0].Count -ne 11 -or $a.training_mass[1].Count -ne 11 -or
+               $a.zones.Count -ne 4){throw 'Unverified narrow edge experiment'}
+            foreach($k in @('line_native','line_thin')+$Arms){
+                $v=$a.zones[$k]
+                foreach($i in 0..10){
+                    foreach($j in 0..10){
+                        if($v.band[$i][$j]+$v.interior[$i][$j]+$v.incomplete[$i][$j] -ne $a.rows[$k].matrix[$i][$j] -or
+                           ($k -notin $Arms -and $a.rows[$k].matrix[$i][$j] -ne $d.landLines.audit.rows[$k].matrix[$i][$j])){
+                            throw 'Changed line contrast baseline or grid'
+                        }
+                    }
+                }
+            }
+        }
         if($Study -eq 'land-lines'){
             $archive=Join-Path $PSScriptRoot '../docs/LAND_LINES_AUDIT.json'
             if(!(Test-Path -LiteralPath $archive)){return}
@@ -957,7 +982,7 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines','landContrast' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
            ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
            ($Key -eq 'groupOffsets' -and (!$d.registration.audit -or $a.offsets -ne $offsetAudit -or
@@ -1123,6 +1148,8 @@ Add-MapDecoderStudy 'land-context-v2' 'landContext' 'e7996d9c6e71068a54b7b379d6a
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('cell_only','region_pool','region_area') 4552
 Add-MapDecoderStudy 'land-lines' 'landLines' 'f237c4a9419080fd1bb6b3e59bca613d073f990374192f81b9a80dc23e511429' `
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('line_average','line_native','line_thin') 4552
+Add-MapDecoderStudy 'land-contrast' 'landContrast' '0e9ddbecb4db163e6f2e04c1f169d6878ca1fbffb62b825af2713b680ba6c51e' `
+    '1386dbe440a398a8f275ba98e7fa502cdf5cec469545eff5c77dc8087a622491' @('line_mass','line_pair') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
@@ -1700,6 +1727,23 @@ if($balanceStatus){
         if($b.validated -eq 22248){$b.stage='checking'}
     }
     $d.temporalBalance=$b
+}
+$componentPlan='b10db7575502c6e05f8dde3cb5f8066ae7106d85a9fa620039455ed5e6eb0d74'
+$componentCmd='cd work/runs/maps-v1/cd-components 2>/dev/null || exit 0; test -s smoke.json || exit 0; sha256sum plan.json smoke.json; if flock -n run.lock true;then echo idle;else echo active;fi; if test -s status.json;then base64 -w0 status.json;printf "\n";fi'
+$stateLines=@((& $Connect -Command $componentCmd) -split '\r?\n' | Where-Object {$_})
+if($stateLines.Count){
+    if($stateLines.Count -notin 3,4 -or $stateLines[0] -ne "$componentPlan  plan.json" -or
+       $stateLines[1] -ne '2ae1caabf84597a43e359edecc1fef2e5e5ce4540a079233eda0e0b1d1c27d7a  smoke.json' -or
+       $stateLines[2] -notin 'idle','active'){throw 'Changed component review'}
+    $review=@{active=($stateLines[2] -eq 'active');stage='waiting';n=0;total=22248}
+    if($stateLines.Count -eq 4){
+        $s=ConvertFrom-MapPanelPayload $stateLines[3]
+        if($s.plan -ne $componentPlan -or $s.stage -notin 'score','check' -or
+           $s.total -ne 22248 -or $s.n -lt 1 -or $s.n -gt $s.total){throw 'Invalid component status'}
+        $review.n=$s.n
+        $review.stage=$s.stage
+    }
+    $d.changeComponents=$review
 }
 $paired=(& $Connect -Command @'
 cd work/runs/maps-v1

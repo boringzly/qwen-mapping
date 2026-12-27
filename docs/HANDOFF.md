@@ -4,6 +4,15 @@
 
 ## 当前实验
 
+**12 月 27 日 15:30（北京时间）。** [104 版](LAND_LINES.md)三组已完成，六项摘要和额外一次独立复算全部一致。[本机看板](http://127.0.0.1:17869/#mpLines)有十类指令的同图对比、边界得失和道路误报来源。细线加权相对原始分辨率未加权组，边界 F1 提高 1.59 个百分点，七类 mIoU 降低 1.11 个百分点。未替换默认推理。
+
+- 两张 GPU 正在训练 p_visual_kd、q_visual_kd，约 4,990、4,930 / 6,792 步。主队列和后备控制器都在，各自等三项验证完成后按下方 14:27 交接核查，切勿重复起任务。原盘余 625 GB，两卡仍有软件温控，未见硬件温控和新 Xid。
+- 109 版已在 `tools/maps-1227-109` 独立低优先级 CPU 容器训练两组细线对照，日志 `logs/maps-land-contrast-109.log`，15:29 过 200 / 4,552 步。完成后按[细线实验记录](LAND_LINES.md)复核七项摘要、原两组对照和独立重算，归档 `docs/LAND_CONTRAST_AUDIT.json`，看板有[进度和复核后同图对照](http://127.0.0.1:17869/#mpContrast)。
+- 99 版八个分片约 3,580 / 22,248 对。108 版已在 `tools/maps-1227-108` 通过训练样本检查，持 `cd-components/run.lock` 等待 99 版 13 项摘要，日志 `logs/maps-cd-components-108.log`。未开始全量统计。若原 joint 逐对不符，先排查，不能把 108 版当成已核验。按[变化检测复核](TEMPORAL_BALANCE.md)依次确认 99 和 108，再归档汇总与补充结果看板。107 版原位与校正地图重新编码到 1,725 / 3,177，之后自动训练。运行中不要重复启动。
+- 本次所有新部署仅使用已有 CPU 镜像，未动两卡队列。代码和计划按原文件字节校验，使用各自部署复核。只提交匿名汇总。
+
+## 14:27 交接
+
 **12 月 27 日 14:27（北京时间）。** [4B 视觉学习率实验](TRANSFER.md)两组与 [106 版调度对照](VISION_ROUTES_AUDIT.json)均已独立复算并归档。查询解码单模型七类 mIoU 46.22%，变化 IoU 37.43%，小变化全漏 753 → 680 对，四项误报增加。常规解码全漏 735 → 722 对，六项误报下降。未更换默认推理。[本机看板](http://127.0.0.1:17869/#mpVision)已核对四组单模型与专家对照、逐类跳转和六项误报。
 
 - 两张 GPU 正在训练 p_visual_kd 和 q_visual_kd，14:23 约 1,445、1,440 / 6,792 步。两条主队列和后备控制器保持原样。等两组 train、segment、change、legacy 标记、状态 complete 和进度报告全部齐全后，先用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_visual_kd q_visual_kd` 及 `--check`，再用 `tools/maps-1227-81` 的 `scripts.transfer_controls p_visual_kd q_visual_kd` 及 `--check`。与 both 和 vision 的配对意义不同。按摘要核对归档 `docs/TRANSFER_AUDITS`。如要单独比较高低学习率对联合调度的影响，106b 版支持 `scripts.vision_routes visual_kd` 依次加 prepare、score、check，结果目录 `work/runs/maps-v1/vision-routes/visual_kd`，与 vision 分开。106 初版单元测试夹具维度错误，未跑评测，已在 106b 修复。最近磁盘余 626 GB，两卡软件温控时有触发，未见硬件温控或新 Xid。
