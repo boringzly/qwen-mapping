@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Source,[string[]]$Arms) {
-    $paths=@{'land-code-check'='private-code-loss-raw.json';'palette-review'='private-palette-raw.json'}
+    $paths=@{'land-code-check'='private-code-loss-raw.json';'palette-review'='private-palette-raw.json';'registered-review'='private-registered-raw.json'}
     if(!$paths[$Study] -or $Hash -cnotmatch '^[0-9a-f]{64}$'){throw 'Unexpected color preview'}
     $rawFile=Join-Path $Dir $paths[$Study]
     if(!(Test-Path -LiteralPath $rawFile) -or (Get-FileHash -LiteralPath $rawFile).Hash -ne $Hash){
@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -915,6 +915,44 @@ fi
                    $e.near_correct -gt $e.corrected -or $e.near_damage -gt $e.damaged -or
                    $r.edits.center_sharp.valid-$correct -ne $r.edits.center_sharp.wrong+$e.damaged-$e.corrected){
                     throw 'Different readout errors'
+                }
+            }
+        }
+        if($Study -eq 'region-presence'){
+            $archive=Join-Path $PSScriptRoot '../docs/REGION_PRESENCE_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/region-presence && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne 'fc776b9b41cff2f1717a5a932e82ab96d399c728f407854c10ffb0f074c8e6d0  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               !$d.landPresence.audit -or !$d.landContrast.audit -or $a.counts.Count -ne 10 -or
+               $a.presence -ne '675129101a65b163624e1fadd5aa2b01fdbac69baae0a6d6be3ce8e38aa2ffef' -or
+               $a.omissions.Count -ne 4 -or $a.regions -ne 145600 -or
+               ($a.counts -join ',') -ne '66084,81896,27081,87662,31134,49776,5287,19730,22814,17632' -or
+               $a.weights -ne '4bd1fb895a76493df18020890ad65355e596001bd94339da3f8108c4e40ce79b' -or
+               !$a.effects['support_local − support_tile'] -or !$a.effects['support_mean − support_local']){
+                throw 'Unverified regional presence study'
+            }
+            foreach($k in (@('line_pair')+$Arms)){
+                if($a.omissions[$k].Count -ne 10 -or ($k -ne 'line_pair' -and !$a.effects["$k − line_pair"])){
+                    throw 'Missing regional comparison'
+                }
+                foreach($i in 1..10){
+                    $name=$a.labels[$i]
+                    $m=$a.omissions[$k][$name]
+                    $v=$a.rows[$k].counts[$name]
+                    if(!$m -or $a.counts[$i-1] -le 0 -or $a.counts[$i-1] -ge $a.regions -or
+                       $v.n -ne 100 -or $v.empty -ne 20 -or $m.fp -ne $v.empty_fp -or
+                       $m.blank -gt 20 -or $m.missed -gt 80 -or $m.pixels -gt $v.fn){
+                        throw 'Wrong regional totals'
+                    }
+                    if($k -eq 'line_pair'){
+                        foreach($field in $v.Keys){
+                            if($v[$field] -ne $d.landContrast.audit.rows.line_pair.counts[$name][$field]){
+                                throw 'Changed native-resolution control'
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1056,7 +1094,7 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines','landContrast','landHierarchy','landPresence' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines','landContrast','landHierarchy','landPresence','regionPresence' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
            ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
            ($Key -eq 'groupOffsets' -and (!$d.registration.audit -or $a.offsets -ne $offsetAudit -or
@@ -1243,6 +1281,8 @@ if($childProof.Count -gt 0){
 }
 Add-MapDecoderStudy 'land-presence' 'landPresence' '8a0d8db235e35ab78aa09f1cdc9f1fa74a7893e20feebef656e840daa1c1c595' `
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('presence_down','presence_up','presence_both') 4552
+Add-MapDecoderStudy 'region-presence' 'regionPresence' 'ac09806cb45da1fd5e50af808be5c9e402bda9b46c58b114b0c4db18e506d0ba' `
+    '83f47f44adf11b4a12e74d8c632a0147b3214c915bdc7ee53ae04c001d466275' @('support_tile','support_local','support_mean') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
@@ -1673,6 +1713,64 @@ if($d.paletteGuide.audit -and $d.samCodeCheck -and (Test-Path -LiteralPath $revi
     Import-VerifiedMapGallery 'palette-review' $a.gallery $a.scores $guarded
     Import-VerifiedColorPreviews 'palette-review' $a.raw $a.reference $guides
     $d.paletteReview=$a
+}
+$registeredFile=Join-Path $PSScriptRoot '../docs/REGISTERED_REVIEW_AUDIT.json'
+if($d.paletteReview -and $d.mapRegistration.audit){
+    $command=@'
+cd work/runs/maps-v1/registered-review 2>/dev/null || exit 0
+test -s plan.json || exit 0
+sha256sum plan.json
+find . -maxdepth 1 -name '*.npz' -type f | wc -l
+if test -s verified.sha256; then
+  test "$(wc -l < verified.sha256)" -eq 6 && sha256sum -c --status verified.sha256 || exit 1
+  sha256sum index.json scores.json audit.json private-gallery.json private-raw.json
+fi
+'@
+    $proof=@((& $Connect -Command $command) -split '\r?\n' | Where-Object { $_ })
+    $expected='7a22140f3e06c1db1c01e437d88d8a9a6c58fb56734b3185e756b8b74872f4b8'
+    if($proof.Count){
+        if($proof.Count -notin 2,7 -or $proof[0] -ne "$expected  plan.json" -or
+           $proof[1] -notmatch '^\d{1,3}$' -or [int]$proof[1] -gt 500){throw 'Incorrect registered review'}
+        $d.registeredReview=@{n=[int]$proof[1];total=500}
+    }
+    if($proof.Count -eq 7 -and (Test-Path -LiteralPath $registeredFile)){
+        $a=[IO.File]::ReadAllText($registeredFile)|ConvertFrom-Json -AsHashtable
+        $source=$d.mapRegistration.audit
+        if($a.plan -ne $expected -or $d.registeredReview.n -ne 500 -or
+           $a.reference -ne 'b312ff749f45892cfaad1d1c2d749355cd4fe3ae3997e0057772f02b8f6baacc' -or
+           $a.control -ne '1716a29b10359e71033985c6708eb50d19eda536187ef1d31d23b77ee8cffea8' -or
+           $a.source_scores -ne $source.scores -or $a.weights -ne $source.weights -or
+           $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or $a.groups -ne 79 -or $a.unique -ne 500 -or
+           $a.n -ne 1000 -or $a.effects.Count -ne 14 -or $a.rows.Count -ne 9 -or $a.edits.Count -ne 3 -or
+           !$a.effects['guard_map_center − guard_map_area'] -or !$a.effects['guard_map_fine − guard_map_center'] -or
+           $proof[2] -ne "$($a.index)  index.json" -or $proof[3] -ne "$($a.scores)  scores.json" -or
+           $proof[4] -ne "$((Get-FileHash -LiteralPath $registeredFile).Hash)  audit.json" -or
+           $proof[5] -ne "$($a.gallery)  private-gallery.json" -or $proof[6] -ne "$($a.raw)  private-raw.json"){
+            throw 'Unverified registered review'
+        }
+        $names=@('map_area','map_center','map_fine')
+        $controls=@('to_center','to_center_boundary','guard_center_sharp')
+        foreach($k in $controls+$names){
+            $ref=if($k -in $controls){$d.paletteReview.rows[$k]}else{$source.rows[$k]}
+            foreach($j in 0,1){
+                if($a.rows[$k].seven[$j] -ne $ref.seven[$j]){throw 'Changed review comparison'}
+            }
+        }
+        foreach($name in $names){
+            $k="guard_$name"
+            foreach($other in $controls+@($name)){
+                if(!$a.effects["$k − $other"]){throw 'Missing review contrast'}
+            }
+            $e=$a.edits[$k]
+            $net=0
+            foreach($i in 0..10){$net+=$a.rows[$k].matrix[$i][$i]-$a.rows.to_center.matrix[$i][$i]}
+            if($e.valid -ne $source.edits[$name].valid -or $e.corrected-$e.damaged -ne $net -or
+               $e.corrected+$e.damaged -gt $e.changed){throw 'Wrong registered review changes'}
+        }
+        Import-VerifiedMapGallery 'registered-review' $a.gallery $a.scores @($names|ForEach-Object {"guard_$_"})
+        Import-VerifiedColorPreviews 'registered-review' $a.raw $a.reference $names
+        $d.registeredReview.audit=$a
+    }
 }
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
