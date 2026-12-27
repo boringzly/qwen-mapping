@@ -260,6 +260,13 @@
 <button type="button" id="mpRivalsShow">比较按图按类加权与仅续训</button>
 </div>
 </section>
+<section id="mpRecovered" hidden>
+<b>新地图能找回多少原先共同漏掉的地物？</b>
+<label>地类 <select id="mpRecoveredClass"></select></label>
+<p id="mpRecoveredNote"></p>
+<div class="scroll" id="mpRecoveredScores"></div>
+<p class="small">单位为像素。相距远指 8 像素内没有任一旧候选检出同类。新增漏检和新增误报只统计旧候选原先全对的位置。全部漏检和误报还包含旧候选有分歧的位置。</p>
+</section>
 <section id="mpPaths" hidden>
 <b>独立训练的解码器 · 保留原图细节并分层融合视觉特征</b>
 <p id="mpPathsStage"></p>
@@ -572,6 +579,15 @@
 <p class="small" id="mpTemporalStage"></p>
 <p class="small" id="mpBalanceStage" hidden></p>
 <p class="small" id="mpComponentStage" hidden></p>
+<details id="mpCDStudies" hidden open>
+<summary>双时相变化检测 · 续训、连通区域和按预测面积选择</summary>
+<p id="mpCDResult"></p>
+<label>比较方式 <select id="mpCDStudy"></select></label>
+<p id="mpCDMeaning" class="small"></p>
+<div class="scroll" id="mpCDScores"></div>
+<div class="scroll" id="mpCDFalse"></div>
+<p class="small">固定 22,248 对，其中小变化 3,964 对、空图 12,603 对。小变化按真值面积不超过 1% 且非空统计。全漏指预测与真值零重合。误报列中的 0.1%、1% 为预测占空图面积至少达到该比例的图数。各组均保持原阈值。</p>
+</details>
 <details id="mpDualCD" hidden open>
 <summary>双时相专家复核 · 12 份 4B 权重</summary>
 <section id="mpCompact" hidden>
@@ -1829,6 +1845,26 @@ if(d.landRivals){
   $('RivalsShow').onclick=()=>{$('AlignedImage').value=pick.value;$('MixSelect').value='rival_tile';$('SeeMix').click()};
  }
 }
+if(d.newMaps){
+ const pick=$('RecoveredClass');
+ $('Recovered').hidden=false;
+ d.landConsensus.labels.slice(1).forEach(l=>pick.add(new Option(l,l)));
+ pick.value='道路';
+ pick.onchange=()=>{
+  const l=pick.value,a=d.maskLimits.land.rows[l];
+  $('RecoveredNote').textContent='原 15 份候选共同漏掉 '+num(a.shared_fn)+' 个'+l+'像素，共同误报 '+num(a.shared_fp)+' 个。下表每行是独立预测，各方案可能找回相同像素。';
+  const sum=x=>x.reduce((s,v)=>s+v,0);
+  const rows=[];
+  for(const study of Object.values(d.newMaps)){
+   for(const [k,r] of Object.entries(study.rows[l].rows)){
+    if(k===study.anchor)continue;
+    rows.push([pathNames[k]||alignedReaderNames[k],pct(r.iou),...[sum(r.recovered),sum(r.recovered.slice(2)),r.lost,sum(r.cleared),r.new_fp,r.fn,r.fp].map(num)]);
+   }
+  }
+  grid('RecoveredScores',['方案','该类 IoU','找回共同漏检','其中相距远或无参照','新增漏检','消除共同误报','新增误报','全部漏检','全部误报'],rows);
+ };
+ pick.onchange();
+}
 if(d.landPaths){
  const c=d.landPaths,a=c.audit,stage={train:'两组同步训练',validation:'已验证影像',complete:a?'已核验指令':'等待独立复核'}[c.stage];
  step('分层融合视觉特征',c.n,c.total,stage);
@@ -1838,6 +1874,7 @@ if(d.landPaths){
   const names={to_center:'原引导分类图',...pathNames},pick=$('PathsPick');
   decoderScores('PathsScores',a,names);
   samplingEffects('PathsEffects',a,[['十字卷积相对方形卷积','path_cross − path_square'],['方形卷积相对原分类图','path_square − to_center'],['十字卷积相对原分类图','path_cross − to_center']]);
+  $('PathsStage').textContent+=' 方形卷积七类 mIoU '+pct(a.rows.path_square.seven[0])+'、边界 F1 '+pct(a.rows.path_square.seven[1])+'。与十字卷积的两项配对区间均跨零。';
   $('PathsDetail').hidden=false;
   a.labels.slice(1).forEach((s,i)=>pick.add(new Option(s,i)));
   pick.onchange=()=>{
@@ -2239,16 +2276,51 @@ if(d.temporalVision){
  const t=d.temporalVision;
  $('PairVision').textContent='下一组对照 · 千问视觉特征。'+(t.checked?'已核验':'已保存')+' '+num(t.n)+' / 13,200 对训练影像的双时相特征。两期分别编码，保留原生分辨率。这一进度只统计训练数据准备。';
 }
+if(d.temporalBalance?.audit&&d.changeComponents?.audit){
+ const b=d.temporalBalance.audit,c=d.changeComponents.audit,pick=$('CDStudy');
+ const title={joint:'原变化专家',control:'正像素权重 5',equal:'正负等权',sparse:'按切片加权',local:'按局部加权',intersection:'两者交集',linked:'保留有支持的连通区域',regional:'小区保留、大区取交集',keep_small:'全部保留小区',switch:'按权重 5 的预测面积选',confirm:'两种预测都大才用权重 5',protect:'小预测退回原调度'};
+ const groups=[],add=(title,note,rows)=>{pick.add(new Option(title,groups.length));groups.push({note,rows})};
+ const routeNote=(v)=>'分割七类 mIoU '+pct(c.segment.seven[0])+'，边界 F1 '+pct(c.segment.seven[1])+'，目标检测 F1@50 '+pct(v.det)+'。';
+ const modes=(v,keys)=>[['原调度',v.baseline],...keys.map(k=>[title[k],v.modes[k].change])];
+ const first=c.rows.q_vision;
+ $('CDStudies').hidden=false;
+ $('CDResult').textContent='查询解码 4B 采用分区筛选后，小变化 IoU 从 '+pct(first.baseline.small)+' 到 '+pct(first.modes.regional.change.small)+'，全漏从 '+num(first.baseline.small_miss)+' 到 '+num(first.modes.regional.change.small_miss)+' 对，整体 IoU 从 '+pct(first.baseline.cd)+' 到 '+pct(first.modes.regional.change.cd)+'。';
+ if(d.sizeStudy){
+  const r=d.sizeStudy.rows.p_visual_kd;
+  $('CDResult').textContent+=' 高视觉学习率双监督 4B 使用两种专家共同确认大范围后，整体 IoU '+pct(r.baseline.cd)+' → '+pct(r.modes.confirm.change.cd)+'，小变化全漏 '+num(r.baseline.small_miss)+' → '+num(r.modes.confirm.change.small_miss)+' 对。六项误报都下降。';
+  for(const job of ['p_visual_kd','p_all','q_vision']){
+   const v=d.sizeStudy.rows[job];
+   add(job+' · 按预测面积选择',routeNote(v)+'千问预测面积超过 1% 时，按续训专家的预测面积选择整张掩膜。其余图沿用原调度。',modes(v,d.sizeStudy.modes));
+  }
+ }
+ for(const job of ['q_vision','p_all']){
+  const v=c.rows[job];
+  add(job+' · 连通区域',routeNote(v)+'仅对千问预测超过 1% 的影像调用下表方案，小区域按连通像素数占整图不超过 1% 判定。',modes(v,['control','equal','intersection','linked','regional','keep_small']));
+ }
+ const exp=['joint','control','equal','sparse','local'];
+ add('仅变化专家 · 前景权重','均使用同一批影像。续训控制组保持正像素权重 5，其他三组只改变训练时的前景权重。',exp.map(k=>[title[k],b.rows[k].change]));
+ for(const key of ['both_open','large_open']){
+  const all=key==='both_open';
+  add('q_land · '+(all?'同时复核小范围':'仅复核大范围'),'对千问预测面积超过 1% 的影像，直接选用对应专家。'+(all?'小范围仅在专家预测更小时换用专家。':'小范围保留千问预测。')+'“原调度”沿用同时复核小范围的原变化专家。',[['千问单模型',b.qwen],['原调度',b.reference],...exp.slice(1).map(k=>[title[k],b.rows[k].policy[key].change])]);
+ }
+ pick.onchange=()=>{
+  const {note,rows}=groups[+pick.value];
+  $('CDMeaning').textContent=note;
+  grid('CDScores',['方案','变化 IoU','小变化 IoU','小变化全漏','小变化 IoU ≥50%','极小变化全漏','通过历史限制'],rows.map(([k,v])=>[k,pct(v.cd),pct(v.small),num(v.small_miss),num(v.areas.small.half),num(v.tiny_miss),v.passed?'是':'否']));
+  grid('CDFalse',['方案','误报空图','≥0.1% 空图','≥1% 空图','空图误报像素','小变化误报像素','总误报像素'],rows.map(([k,v])=>[k,...[v.any_empty,v.medium_empty,v.large_empty,v.empty_fp,v.small_fp,v.fp].map(num)]));
+ };
+ pick.onchange();
+}
 if(d.temporalBalance){
  const t=d.temporalBalance,training=t.stage==='train';
- const stage=training?'同步续训':t.stage==='validation'?'整图验证':'等待独立复算';
+ const stage=t.audit?'已复核':training?'同步续训':t.stage==='validation'?'整图验证':'等待独立复算';
  step('双时相专家 · 四组前景权重',training?t.step:t.validated,training?3300:22248,stage);
  $('BalanceStage').hidden=false;
  $('BalanceStage').textContent='双时相专家续训 · '+stage+'。针对较大变化外扩和小变化漏检，对比原权重、等权、按切片和按局部面积调节。已训练 '+num(t.step)+' / 3,300 步，验证 '+num(t.validated)+' / 22,248 对。';
 }
 if(d.changeComponents){
  const t=d.changeComponents,stage={waiting:'等待八个分片及其复算通过',score:'按图统计',check:'独立复算'};
- const label=t.active?stage[t.stage]:t.stage==='check'&&t.n===t.total?'等待结果核验':'控制器未运行';
+ const label=t.audit?'已复核':t.active?stage[t.stage]:t.stage==='check'&&t.n===t.total?'等待结果核验':'控制器未运行';
  $('ComponentStage').hidden=false;
  $('ComponentStage').textContent='按连通区域复核 · '+label+(t.n?' '+num(t.n)+' / '+num(t.total)+' 对':'')+'。千问预测变化超过图幅 1% 时，比较两位专家逐像素取交集和保留双方支持的小区域。其余影像沿用原方案。';
 }
@@ -2849,7 +2921,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

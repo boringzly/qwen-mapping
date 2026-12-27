@@ -991,7 +991,7 @@ fi
                $a.index -ne 'a4edf1e0c45ea15f09543e90ac774df90e4a0a9f8a2563859546799f83623cc6' -or
                !$d.registration.audit -or $a.cache.index -ne $d.samLand.index -or
                $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100 -or
-               !$a.effects['path_cross − path_square'] -or !$a.effects['path_square − to_center'] -or
+               !$a.effects['path_square − path_cross'] -or !$a.effects['path_square − to_center'] -or
                !$a.effects['path_cross − to_center']){throw 'Unverified feature paths'}
             foreach($i in 1..10){
                 $label=$a.labels[$i]
@@ -2887,6 +2887,128 @@ if($d.maskLimits -and (Test-Path -LiteralPath $consensusFile)){
     }
     $d.landConsensus=$a
 }
+function Read-CheckedStudy([string]$Folder,[string]$Name,[string]$Hash,[string]$Seal,[int]$Lines){
+    if($Folder -notin 'cd-balance','cd-components','cd-size','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
+    $file=Join-Path $PSScriptRoot "../docs/$($Name)_AUDIT.json"
+    if(!(Test-Path -LiteralPath $file)){return}
+    if($Hash -ne (Get-FileHash -LiteralPath $file).Hash){throw "Changed archive $Folder"}
+    $cmd="cd work/runs/maps-v1/$Folder && "
+    $a=[IO.File]::ReadAllText($file)|ConvertFrom-Json -AsHashtable
+    if($Lines){
+        $proof=@((& $Connect -Command ($cmd+'sha256sum --check --status verified.sha256 && sha256sum audit.json verified.sha256 && wc -l < verified.sha256')) -split '\r?\n'|Where-Object {$_})
+        if($proof.Count -ne 3 -or $proof[0] -ne "$Hash  audit.json" -or $proof[1] -ne "$Seal  verified.sha256" -or
+           [int]$proof[2] -ne $Lines){throw "Unverified files $Folder"}
+    }else{
+        $proof=@((& $Connect -Command ($cmd+'sha256sum plan.json audit.json checked.json')) -split '\r?\n'|Where-Object {$_})
+        if($proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$Hash  audit.json" -or
+           $proof[2] -ne "$Seal  checked.json"){throw "Unverified replay $Folder"}
+    }
+    if($a.train -ne $d.train){throw 'Changed training split'}
+    return $a
+}
+$balHash='19005c85262558fa590a6e71865531f4c2d2d7d5dae5993d7f6375fe511e7a07'
+$compHash='6fbb0d77ecc0470950dba125043cf144f157f429925fc6dacad3516d25f653b3'
+$balance=Read-CheckedStudy 'cd-balance' 'TEMPORAL_BALANCE' $balHash 'af0e4f9b6061e489b8ef2c41f0679e964254474cb5ee2708f7356e960e8624b3' 13
+$parts=Read-CheckedStudy 'cd-components' 'CHANGE_COMPONENTS' $compHash '534284ce4c9e0f332c34f9269b9c6df132a4254d6fc32189d2ca386ec3d829b8' 3
+if($balance -and $d.temporalBalance -and $d.autoFusion){
+    if($balance.config.plan -ne $balancePlan -or $balance.config.inference -ne 'da92d8fb380118fb342e8a1c95b8aded5379593a0aefb744268b2901f17de330' -or
+       $d.temporalBalance.validated -ne 22248 -or $balance.n -ne 22248 -or $balance.anchor_differences -ne 0 -or
+       $balance.val -ne $d.scaleChange.val -or $balance.rows.Count -ne 5 -or $balance.shards.Count -ne 8){throw 'Changed temporal anchor'}
+    foreach($field in $limits+@('cd','small','small_miss','tiny_miss')){
+        if($balance.qwen[$field] -ne $d.transfers.q_land.rows.q_land.change[$field] -or
+           $balance.reference[$field] -ne $d.autoFusion.rows.q_land.change[$field] -or
+           $balance.rows.joint.policy.both_open.change[$field] -ne $balance.reference[$field]){throw 'Wrong temporal control'}
+    }
+    foreach($arm in $balance.rows.Values){
+        foreach($item in $arm.policy.Values){
+            $pair=@{change=$item.change;vs_control=$item.vs_system;vs_qwen=$item.vs_qwen}
+            Test-ChangeComparison $pair $balance.reference $balance.qwen $d.joint.tiles $limits
+        }
+    }
+    $d.temporalBalance.audit=$balance
+}
+if($parts -and $d.temporalBalance.audit -and $d.changeComponents -and $d.visionRoutes){
+    if($parts.parent -ne $balHash -or $parts.plan -ne $componentPlan -or $parts.val -ne $balance.val -or
+       $parts.n -ne 22248 -or $parts.rows.Count -ne 2 -or $d.changeComponents.n -ne 22248 -or
+       $d.changeComponents.stage -ne 'check'){throw 'Different region evaluation'}
+    foreach($i in 0..1){
+        if($parts.segment.seven[$i] -ne $d.visionRoutes.segment.seven[$i]){throw 'Different segmentation'}
+    }
+    foreach($job in 'q_vision','p_all'){
+        $src=if($job -eq 'q_vision'){$d.visionRoutes.rows[$job]}else{$d.autoCompact.rows[$job]}
+        $r=$parts.rows[$job]
+        if($r.weights -ne $src.weights -or $r.det -ne $src.det -or $r.modes.Count -ne 6){throw 'Different component model'}
+        foreach($field in $limits+@('cd','small','small_miss','tiny_miss')){
+            if($r.baseline[$field] -ne $src.change[$field]){throw 'Changed compact decision'}
+            foreach($k in 'control','equal'){
+                if($parts.independent[$k].change[$field] -ne $balance.rows[$k].change[$field]){throw 'Wrong component input'}
+            }
+        }
+        foreach($item in $r.modes.Values){
+            Test-ChangeComparison $item $r.baseline $d.transfers[$job].rows[$job].change $d.joint.tiles $limits
+        }
+    }
+    $d.changeComponents.audit=$parts
+}
+$sizeAudit=Read-CheckedStudy 'cd-size' 'CHANGE_SIZE' '37abbf22842769714c674dd098858d82e00195351caaf78fe74ae6dd25d0c04d' '0743ecf2c87ea74a0d0dcf239572d5717c2d786c27360bb33bc2ce31bb7b1de3' 0
+if($sizeAudit -and $d.changeComponents.audit -and $d.visionKD){
+    if($sizeAudit.n -ne 22248 -or $sizeAudit.val -ne $balance.val -or $sizeAudit.parent -ne $compHash -or
+       $sizeAudit.anchor -ne $balHash -or $sizeAudit.rows.Count -ne 3 -or $sizeAudit.threshold -ne .5 -or
+       $sizeAudit.area -ne .01 -or $sizeAudit.modes.Count -ne 5){throw 'Different size study'}
+    foreach($job in 'q_vision','p_all','p_visual_kd'){
+        $r=$sizeAudit.rows[$job]
+        $src=if($job -eq 'p_visual_kd'){$d.visionKD.rows[$job]}else{$parts.rows[$job]}
+        $ctrl=if($job -eq 'p_visual_kd'){$src.change}else{$src.baseline}
+        if($r.det -ne $src.det -or $r.weights -ne $src.weights){throw 'Different size source'}
+        foreach($field in $limits+@('cd','small','small_miss','tiny_miss')){
+            if($r.baseline[$field] -ne $ctrl[$field]){throw 'Changed size reference'}
+        }
+        foreach($k in $sizeAudit.modes){
+            $z=$r.modes[$k]
+            if(($z.routes|Measure-Object -Sum).Sum -ne 22248){throw 'Missing size decisions'}
+            $item=@{change=$z.change;vs_control=$z.vs_base;vs_qwen=$z.vs_control}
+            Test-ChangeComparison $item $ctrl $r.modes.control.change $d.joint.tiles $limits
+        }
+    }
+    $d.sizeStudy=$sizeAudit
+}
+$pairedMaps=@{}
+foreach($source in 'reader','paths'){
+    if($source -eq 'reader'){
+        $r=Read-CheckedStudy 'land-recovery/reader' 'LAND_RECOVERY_READER' '052a70a9918c0b1a59de2f3ba5baff0ee5462dde9c96f8b604118302a9f4d0d5' '17cb48e3346e83adc98355e20346f38ff8b49c04c5600d5c12fdf5792b37ceef' 0
+        $original=$d.registeredReader.audit
+        $expected='df3ebbc787b7e55e8d41bc252e6a5ed14bd4d6fdf65d36aa2a590592c93917d9'
+    }else{
+        $r=Read-CheckedStudy 'land-recovery/paths' 'LAND_RECOVERY_PATHS' '5ea107335a44c11a3096e4a024e2840bdba6648a867046a921155f3fbad12571' 'ab9e717820ec49d74c25b51d88551e5f921822476f800d13ec66b9b1bf5abd34' 0
+        $original=$d.landPaths.audit
+        $expected='358c44fc6a118f5226f40ee71ac4282ae9ee9f1eb93db8a151d4a174c1a80b67'
+    }
+    if(!$r -or !$original -or !$d.landConsensus){continue}
+    if($r.study -ne $source -or $r.source -ne $expected -or $r.model -ne $original.plan -or
+       $r.baseline -ne (Get-FileHash -LiteralPath $consensusFile).Hash -or $r.rows.Count -ne 10 -or
+       $r.val -ne $d.landConsensus.val -or !$r.diagnostic){throw 'Wrong shared-error study'}
+    foreach($label in $r.rows.Keys){
+        $row=$r.rows[$label]
+        $x=$d.maskLimits.land.rows[$label]
+        if($row.support[0] -ne $x.shared_fn -or $row.support[3] -ne $x.shared_fp){throw 'Different error support'}
+        foreach($k in $row.rows.Keys){
+            $v=$row.rows[$k]
+            $gain=($v.recovered|Measure-Object -Sum).Sum
+            $removed=($v.cleared|Measure-Object -Sum).Sum
+            if($v.fn -ne $x.shared_fn-$gain+$v.lost+$v.disputed_fn -or
+               $v.fp -ne $x.shared_fp-$removed+$v.new_fp+$v.disputed_fp){throw 'Incorrect shared-error counts'}
+            if($k -eq $r.anchor){
+                if($gain+$removed+$v.new_fp+$v.lost -ne 0){throw 'Wrong negative control'}
+            }else{
+                foreach($f in 'tp','fp','fn'){
+                    if($v[$f] -ne $original.rows[$k].counts[$label][$f]){throw 'Changed map counts'}
+                }
+            }
+        }
+    }
+    $pairedMaps[$source]=$r
+}
+if($pairedMaps.Count){$d.newMaps=$pairedMaps}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable
