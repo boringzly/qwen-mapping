@@ -273,7 +273,8 @@
 <p id="mpPathDispatchNote"></p>
 <div class="scroll" id="mpPathDispatchScores"></div>
 <button type="button" id="mpPathDispatchLink" hidden>查看生成图和真值</button>
-<p class="small">同一份 p_visual_kd，变化检测和目标检测都保留原规则。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。auto-generated 仅在颜色接近图例且邻域内有同类支持时采用生成结果。</p>
+<button type="button" id="mpVoteDetails" hidden>查看变化表决与六项误报</button>
+<p class="small">同一份 p_visual_kd，检测框均来自千问。仅 auto-consensus 在原双时相专家选择后继续复核部分大面积预测。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。auto-generated 仅在颜色接近图例且邻域内有同类支持时采用生成结果。</p>
 </section>
 <section id="mpQueryDispatch" hidden>
 <h3>生成地图相同，换一份 4B 权重能少漏多少小变化？</h3>
@@ -2040,7 +2041,17 @@ if(d.pathDispatch){
    showMapComparison();
   };
  }
- grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],rows.map(([name,s])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(a.det)]));
+ if(d.voteDispatch){
+  const y=d.voteDispatch;
+  rows.push(['auto-consensus',y.segment,y.change]);
+  $('PathDispatchNote').textContent+=' 在 auto-generated 上增加变化表决，实际修改 '+num(y.modified)+' 对掩膜。小变化 IoU 差值 '+ci(y.vs_base.small)+' 个百分点，整体变化 IoU 差值 '+ci(y.vs_base.all)+' 个百分点。小变化召回率从 '+pct(v.areas.small.recall)+' 到 '+pct(y.change.areas.small.recall)+'。';
+  $('VoteDetails').hidden=false;
+  $('VoteDetails').onclick=()=>{
+   $('IslandPick').value=y.job;$('IslandPick').onchange();
+   location.hash='mpChangeVote';showMapComparison();
+  };
+ }
+ grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],rows.map(([name,s,change=v])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(change.cd),pct(change.small),num(change.small_miss),pct(a.det)]));
 }
 if(d.generatedQuery){
  const q=d.generatedQuery,ref=$('QueryRef');

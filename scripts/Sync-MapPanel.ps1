@@ -3564,6 +3564,32 @@ if($d.generatedDispatch -and $d.visionAll -and $d.visionKD -and (Test-Path -Lite
     }
     $d.generatedQuery=$q
 }
+$voteFile=Join-Path $PSScriptRoot '../docs/CONSENSUS_DISPATCH_AUDIT.json'
+if($d.generatedDispatch -and $d.islands.consensus -and (Test-Path -LiteralPath $voteFile)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/auto-consensus && sha256sum plan.json smoke.json audit.json checked.json') -split '\r?\n'|Where-Object {$_})
+    $v=[IO.File]::ReadAllText($voteFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $voteFile).Hash
+    $prior=$d.generatedDispatch
+    $r=$d.islands.consensus.rows.p_visual_kd
+    $approved=$r.modes.vote
+    if($proof.Count -ne 4 -or $proof[0] -ne "$($v.plan)  plan.json" -or $proof[1] -ne "$($v.smoke)  smoke.json" -or
+       $proof[2] -ne "$sha  audit.json" -or $proof[3] -ne 'a0fbf840fb582a1182ddef478b45f991a895f87c1ea8364d56a20a0c3762b2bf  checked.json' -or
+       $sha -ne '2ecce40ce032fb48c8d5a1f0a011736a1a10d01dd1cb22d52e95aa38617ed26c' -or $v.plan -ne '5f7a827c96ab2c8fb1bbb40bf14b03685f1682e973476845620fc3647e41b3ee' -or $v.policy -ne 'auto-consensus' -or
+       $v.arm -ne 'vote' -or $v.reference -ne 'b4a12813164a7890283e5b381e5816fa66807b9303fcbb62756fd28944dafb1b' -or $v.vote -ne '05a40977f3ea3a1d5a1340a76e286b26a051c46e882181d181fd7694776ef7a7' -or
+       $v.job -ne $prior.job -or $v.weights -ne $prior.weights -or $v.weights -ne $r.weights -or
+       $v.train -ne $prior.train -or $v.sat -ne $prior.val -or $v.cd -ne $prior.cd -or $v.n -ne 22248 -or
+       $v.det -ne $prior.det -or $v.detector_n -ne 2784 -or $v.eligible -ne $r.eligible -or
+       $v.modified -le 0 -or $v.modified -gt $v.eligible -or $v.segment.n -ne 1000 -or
+       $v.segment.unique -ne 500 -or $v.segment.groups -ne 79 -or $v.segment.wordings -ne 2 -or
+       ($v.segment.seven -join ',') -ne ($prior.segment.seven -join ',') -or
+       ($v.segment.ten -join ',') -ne ($prior.segment.ten -join ',')){throw 'Changed vote inputs'}
+    foreach($field in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+        if($v.change[$field] -ne $approved.change[$field]){throw 'Different consensus vote'}
+    }
+    $pair=@{change=$v.change;vs_control=$v.vs_base;vs_qwen=$v.vs_base}
+    Test-ChangeComparison $pair $prior.change $prior.change $d.joint.tiles $limits
+    $d.voteDispatch=$v
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable

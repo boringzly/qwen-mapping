@@ -2,6 +2,8 @@
 
 [同一份 4B 的三种调度](http://127.0.0.1:17869/#mpPathDispatch) · [对照原图、生成图、真值与误差](http://127.0.0.1:17869/#mpPathReview) · [匿名评分](GENERATED_DISPATCH_AUDIT.json)
 
+[144 版三任务命令](CONSENSUS_DISPATCH.md)可在同一份 p_visual_kd 上启用生成地图与变化表决，默认行为不变。
+
 **使用同一份千问 4B 联合权重，额外挂载地图和变化专家。** 千问先识别任务并返回原预测，程序按任务、指令和输入尺寸选择分支。此轮新增选项 `--experts auto-generated`，没有改变默认命令，没有训练内部 MoE 路由。专家推理有额外计算开销，尚未测量生产时延。
 
 ## 在项目镜像内使用

@@ -2,6 +2,8 @@
 
 [三组同清单结果](http://127.0.0.1:17869/#mpChangeVote) · [逐像素判定](../qwen_rs/change_consensus.py) · [完整复算](../scripts/change_consensus.py) · [匿名汇总](CHANGE_CONSENSUS_AUDIT.json)
 
+[144 版三任务命令](CONSENSUS_DISPATCH.md)可在同一份 p_visual_kd 上启用生成地图与变化表决，默认行为不变。
+
 **逐像素表决能减少误报，改善小变化 IoU，仍会损失部分命中像素。** 在 p_visual_kd 上与原调度相比，小变化 IoU 从 23.45% 到 24.07%，全漏从 622 到 621 对。整体变化 IoU 从 43.07% 到 43.11%，差值区间仍跨零。这里用固定预测重放，表决为附加对照，保留同一批验证集反复比较的局限。
 
 ## 实验条件

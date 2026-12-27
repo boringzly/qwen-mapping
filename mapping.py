@@ -108,13 +108,14 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
-    r.add_argument("--experts", choices=("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","sam","joint","aligned","fusion","vote","pyramid","support",
+    r.add_argument("--experts", choices=("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","auto-consensus","sam","joint","aligned","fusion","vote","pyramid","support",
                                           "sam-land","sam-centered","latent-map","latent-boundary",
                                           "sam-flux","sam-flux-centered","temporal","temporal-small"),
                    help="auto dispatch, auto-review for a second change opinion, auto-fusion for the "
                         "Qwen and FLUX.2 temporal decoder, auto-compact for two temporal decoders, "
                         "auto-paths for independent land decoding with compact change review, "
-                        "auto-generated for local review with a generated FLUX.2 VAE map, SAM, joint review, "
+                        "auto-generated for local review with a generated FLUX.2 VAE map, "
+                        "auto-consensus for the same map with temporal pixel voting, SAM, joint review, "
                         "512 RGB land experts, temporal review or temporal-small "
                         "whole-mask selection (aligned 512 or 1024 RGB pairs)")
     r.add_argument("--compare-masks", action="store_true",

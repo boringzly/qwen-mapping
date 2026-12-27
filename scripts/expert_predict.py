@@ -26,7 +26,7 @@ def check_reference(z,sam,code,valid,label,reference_codes):
 
 
 def route(task,prompt,shape,mode):
-    if mode in ("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated"):
+    if mode in ("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","auto-consensus"):
         from qwen_rs.auto_experts import decide
         return decide(task,prompt,[shape]*(2 if task=="change" else 1))[:2]
     if task=="detect":
@@ -56,13 +56,13 @@ def route(task,prompt,shape,mode):
 
 @torch.inference_mode()
 def experts(pred,inputs,prompt,folder,mode):
-    if mode in ("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated"):
+    if mode in ("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","auto-consensus"):
         from qwen_rs.auto_experts import LAND, TEMPORAL, decide
         shapes = [tuple(image.shape[-2:]) for image in inputs.get("native",())]
         choice,label,reason = decide(pred["task"],prompt,shapes)
         if choice in (LAND,TEMPORAL):
             images = [v.permute(1,2,0).contiguous().cpu().numpy() for v in inputs["native"]]
-            if choice==LAND and mode=="auto-generated":
+            if choice==LAND and mode in ("auto-generated","auto-consensus"):
                 from scripts.generated_land_predict import predict
                 info = predict(images[0],label,folder)
             elif choice==LAND and mode=="auto-paths":
@@ -71,6 +71,9 @@ def experts(pred,inputs,prompt,folder,mode):
             elif choice==LAND:
                 from scripts.code_predict import predict
                 info = predict(images[0],label,folder,choice)
+            elif mode=="auto-consensus":
+                from scripts.consensus_change_predict import predict
+                info = predict(images,folder)
             elif mode in ("auto-compact","auto-paths","auto-generated"):
                 from scripts.compact_change_predict import predict
                 info = predict(images,folder)
