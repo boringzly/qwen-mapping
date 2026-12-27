@@ -3621,6 +3621,34 @@ if($d.voteDispatch -and (Test-Path -LiteralPath $overlapFile)){
     }
     $d.changeOverlap=$o
 }
+$sharedLand=Join-Path $PSScriptRoot '../docs/LAND_SHARED_AUDIT.json'
+if($d.maskLimits -and $d.pathReader.audit -and $d.pathReview.audit -and (Test-Path -LiteralPath $sharedLand)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/land-overlap-25 && sha256sum plan.json audit.json checked.json ../path-reader/verified.sha256 ../path-reader/audit.json') -split '\r?\n'|Where-Object {$_})
+    $a=[IO.File]::ReadAllText($sharedLand)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $sharedLand).Hash
+    if($proof.Count -ne 5 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne '1c55a35675f6fe152b91b84028a818d4b8d9deca5af5009628b2d5ec24815455  checked.json' -or $sha -ne 'df7866663aa800206f9e35845b975e17e282efe4ab912123e18fa8dd118e67a9' -or
+       $proof[3] -ne "$($a.reader_seal)  ../path-reader/verified.sha256" -or
+       $proof[4] -ne "$($a.reader)  ../path-reader/audit.json" -or $a.reader -ne '23d132d2f7188895bcd4ea8ed3b137b1826cef85f7a0c48e931173b63c4bc407' -or
+       $a.plan -ne 'f6edc12f073aa5e729e5654b4a283414a6a76c675eed1f6fe66d111da0cca5b6' -or $a.early -ne '8cc163116ac81e38b6599bfec5e0448b70905ca73ac36a15b6d3db5cb8404fbd' -or
+       $a.review -ne '7a69a1af7f771cc885ee9fa2d080120221a0a2848417c9f2f06556dc4c44c5e5' -or
+       $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or !$a.diagnostic -or
+       $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or $a.rows.Count -ne 10 -or
+       $a.arms.Count -ne 25 -or ($a.arms[0..14] -join '|') -ne ($d.maskLimits.land.arms -join '|') -or
+       $a.observed -ne $d.pathReview.audit.rows.local_hard.seven[0] -or
+       $a.macro[0].pixel -ne $d.maskLimits.land.pixel){throw 'Unexpected 25 map protocol'}
+    foreach($label in $a.labels[1..10]){
+        $v=$a.rows[$label]
+        $src=$d.maskLimits.land.rows[$label]
+        if($v.gold -ne $src.gold -or $v.stages[0].pixel -ne $src.pixel -or
+           $v.stages[2].pixel -lt $v.stages[1].pixel -or $v.stages[1].pixel -lt $src.pixel -or
+           $v.stages[2].whole.mask -gt $v.stages[2].pixel -or
+           ($v.distance[0]|Measure-Object -Sum).Sum -ne $v.stages[2].fn -or
+           ($v.distance[1]|Measure-Object -Sum).Sum -ne $v.stages[2].fp -or
+           ($v.unanimous|Measure-Object -Sum).Sum -ne $v.same){throw 'Different shared pixel counts'}
+    }
+    $d.sharedLand=$a
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable

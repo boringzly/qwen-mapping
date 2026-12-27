@@ -27,6 +27,26 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<section id="mpWeekendResult" hidden>
+<h3>4B 同一组权重 · 完整验证结果</h3>
+<label>调用方案 <select id="mpWeekendPick"><option value="generated">生成地图复核 · auto-generated</option><option value="vote">生成地图与变化表决 · auto-consensus</option></select></label>
+<div id="mpWeekendMetrics" class="mp-grid"></div>
+<p id="mpWeekendExplain"></p>
+<p class="small" id="mpWeekendTraining" hidden></p>
+<nav class="mp-key" aria-label="地图与变化对照"><a href="#mpPathReview">影像、生成图与真值</a><a href="#mpPathDispatch">四种调度</a><a href="#mpPathReader">生成编码实验</a><a href="#mpSharedLand">分割共同错误</a><a href="#mpChangeOverlap">变化共同错误</a><a href="#mpChangeVote">六项误报</a></nav>
+<p class="small">卫星 RGB 500 幅 · 1,000 条指令及改写 · 变化 22,248 对 · 目标检测 2,784 张。固定验证预测重放并用实际命令核对接入。两种方案均需外部专家权重。各项上限单独计算，仅供诊断。</p>
+</section>
+<details id="mpSharedLand" hidden>
+<summary>25 张分类与生成地图仍然共同漏掉了哪些地物？</summary>
+<p id="mpSLNote"></p>
+<p class="small">“当前实测”列来自实际调度。其余上限用真值事后计算，不能视作模型分数。原 15 张加入多尺度分类、两张生成图、四张复核图，最后加入三张读出器地图。每条指令可独立选取，逐像素选择只在已有预测间切换。</p>
+<div class="scroll" id="mpSLScores"></div>
+<label>查看共同错误 <select id="mpSLPick"></select></label>
+<p id="mpSLExplain"></p>
+<div class="scroll" id="mpSLDistance"></div>
+<div class="scroll" id="mpSLConfusion"></div>
+<p class="small">漏检距离从真值到任一候选的同类预测，误报距离从共同误报到同类真值。距离按原图八邻域像素计。错分类别只统计当前指令，不能把多条指令当成不同影像。候选存在共享特征，一致错分本身不足以认定标注有误。</p>
+</details>
 <details id="mpMaskLimits" hidden open>
 <summary>只在现有掩膜中选一张，能否达到 80%？</summary>
 <p id="mpLimitNote"></p>
@@ -991,6 +1011,11 @@ if(d.reserve){
  const names=['分割加 SAM 边界 0.3','分割加 SAM 边界 0.8','仅分割监督 0.8','仅分割监督 0.1'];
  const state=k=>({inactive:'未运行',cutoff:'已截止',waiting:'等待原队列',pending:'未启动',paused:'暂停',blocked:'受阻',running:'运行中',complete:'完成',legacy:'检测评测',change:'变化评测',segment:'分割评测',train:'训练中'}[k]||st(k));
  $('Reserve').hidden=false;
+ const activeJobs=d.reserve.jobs.map((state,j)=>j).filter(j=>d.reserve.jobs[j]!=='pending');
+ if(activeJobs.length){
+  $('WeekendTraining').hidden=false;
+  $('WeekendTraining').textContent='补充分割实验 · '+d.reserve.sampled+' 采样。'+activeJobs.map(j=>names[j]+' · '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('。')+'。';
+ }
  $('Reserve').textContent='查询解码补充实验按卡接续。12 月 28 日 08 时后不再开新组，已启动的组继续完成验证。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('、')).join('。')+'。';
 }
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
@@ -1970,6 +1995,46 @@ if(d.landContrast){
   $('ContrastShow').hidden=false;
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
  }
+}
+if(d.sharedLand&&d.voteDispatch&&d.generatedDispatch&&d.changeOverlap){
+ $('WeekendResult').hidden=false;
+ const box=$('WeekendMetrics'),pick=$('WeekendPick');
+ pick.onchange=()=>{
+  const vote=pick.value==='vote',v=vote?d.voteDispatch:d.generatedDispatch;
+  const [m,b]=v.segment.seven,c=v.change;
+  box.replaceChildren();
+  for(const [label,value,small] of [
+   ['七类分割 mIoU',pct(m),'距目标 '+(80-100*m).toFixed(2)+' 个百分点'],
+   ['分割边界 F1',pct(b),'按七类平均'],
+   ['变化前景 IoU',pct(c.cd),'距目标 '+(80-100*c.cd).toFixed(2)+' 个百分点'],
+   ['小变化 IoU',pct(c.small),'全漏 '+num(c.small_miss)+' / '+num(c.areas.small.n)+' 对'],
+   ['目标检测 F1@50',pct(v.det),'保持原始检测框']
+  ]){
+   const tile=document.createElement('article'),score=document.createElement('strong');
+   score.textContent=value;tile.append(label,score,small);box.append(tile);
+  }
+  const e=d.voteDispatch.vs_base;
+  $('WeekendExplain').textContent=vote?'加入表决后，误报像素减少 '+num(-e.fp_delta.fp)+'，小变化全漏少 '+num(d.generatedDispatch.change.small_miss-c.small_miss)+' 对。较大变化召回率由 '+pct(d.generatedDispatch.change.areas.large.recall)+' 降至 '+pct(c.areas.large.recall)+'。整体 IoU 差值的 95% 区间跨零。':'千问识别任务后，支持的分割指令使用 SAM 3.1 与 FLUX.2 VAE 生成地图做局部复核。双时相影像沿用原专家选择，保留较多变化像素。';
+ };
+ pick.onchange();
+}
+if(d.sharedLand){
+ const a=d.sharedLand,ls=a.labels.slice(1),pick=$('SLPick'),m=a.macro;
+ $('SharedLand').hidden=false;
+ $('SLNote').textContent='卫星七类 mIoU 实测 '+pct(a.observed)+'。只允许在 25 张现成地图里选，整图上限 '+pct(m[2].whole)+'，逐像素上限 '+pct(m[2].pixel)+'。';
+ const line=(n,v,stages)=>[n,pct(v),...stages.map(x=>pct(x.whole.mask??x.whole)),...stages.map(x=>pct(x.pixel))];
+ grid('SLScores',['地类','当前实测','15 张整图','22 张整图','25 张整图','15 张逐像素','22 张逐像素','25 张逐像素'],
+  [line('七类均值',a.observed,m),...ls.map(k=>line(k,a.rows[k].observed,a.rows[k].stages))]);
+ ls.forEach(k=>pick.add(new Option(k,k)));
+ pick.onchange=()=>{
+  const k=pick.value,v=a.rows[k],z=v.stages[2],p=v.stages[0],r=v.distance[0];
+  const share=(x,n)=>n?pct(x/n):'—';
+  $('SLExplain').textContent=k+'的共同漏检从 '+num(p.fn)+' 变为 '+num(z.fn)+' 像素，仍占该类标注的 '+share(z.fn,v.gold)+'。其中 '+share(r[2]+r[3],z.fn)+' 在 8 像素内没有同类预测。25 张均判为同一错误类别的有 '+num(v.same)+' 个像素。';
+  grid('SLDistance',['共同错误','1–2 像素','3–8 像素','超过 8 像素','图内无对应类','合计'],v.distance.map((row,i)=>[i?'误报':'漏检',...row.map(num),num(i?z.fp:z.fn)]));
+  const ranks=a.labels.map((name,i)=>[name,v.confusion[0][i],v.unanimous[i],v.confusion[1][i]]).filter(r=>r[1]+r[3]>0).sort((x,y)=>y[1]+y[3]-x[1]-x[3]);
+  grid('SLConfusion',['混淆地类','共同漏检中当前方案判为该类','其中 25 张一致','共同误报中真值为该类'],ranks.map(([name,...z])=>[name,...z.map(num)]));
+ };
+ pick.value='道路';pick.onchange();
 }
 if(d.changeOverlap){
  const a=d.changeOverlap,m=a.routed.change,e=a.routed.vs_base;
@@ -3371,7 +3436,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpIslands','mpChangeOverlap','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpQueryDispatch','mpAnchors','mpChangeVote','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpIslands','mpWeekendResult','mpSharedLand','mpChangeOverlap','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpQueryDispatch','mpAnchors','mpChangeVote','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
