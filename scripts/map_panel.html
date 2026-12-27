@@ -146,6 +146,17 @@
 <details id="mpCross" hidden><summary>相对偏移校正与局部采样能否共同改善边界</summary>
 <p id="mpCrossStage"></p><div class="scroll" id="mpCrossScores"></div>
 <div class="scroll" id="mpCrossEffects"></div></details>
+<section id="mpHierarchy" hidden>
+<b>从 30 个细类学习大类分割</b>
+<p id="mpHierarchyStage"></p>
+<p class="small" id="mpHierarchyData"></p>
+<div class="flex"><label>查看训练标注 <select id="mpChildPick"></select></label></div>
+<div class="scroll" id="mpChildTable"></div>
+<p class="small">仅统计训练集。图像和空间组以至少包含一个该类像素计，同图可以出现多个细类。前景比例是原位标注的像素占比，不代表地区地类分布。</p>
+<div class="scroll" id="mpHierarchyScores"></div>
+<div class="scroll" id="mpHierarchyEffects"></div>
+<button type="button" id="mpHierarchyShow" hidden>对照细类辅助监督与原分类模型</button>
+</section>
 <section id="mpLines" hidden>
 <b>原始分辨率与细线监督能否保留道路</b>
 <p id="mpLineStage"></p>
@@ -1198,6 +1209,7 @@ const comparePP=e=>'七类 mIoU '+rangePP(e.macro)+'，边界 F1 '+rangePP(e.edg
 const otherChecks={to_center_plain:'相对校正与普通生成',to_center_boundary:'相对校正与边界生成',mix_local_plain:'局部偏移与普通生成',mix_local_boundary:'局部偏移与边界生成'};
 const guardedNames={checked_plain:'普通续训加校核',checked_boundary:'加强边界加校核'};
 const codeNames={code_plain:'普通续训',code_boundary:'加强边界',code_class:'单元内地类监督',code_joint:'边界和地类监督'};
+const hierarchyNames={hier_resume:'仅续训',hier_broad:'辅助监督 · 大类',hier_fine:'辅助监督 · 30 个细类'};
 const contrastNames={line_mass:'保持各类总权重',line_pair:'强调边界两侧类别差异'};
 const lineNames={line_average:'平均后修正',line_native:'原始分辨率修正',line_thin:'原始分辨率加细线监督'};
 const regionNames={cell_only:'逐格修正',region_pool:'分区与整图汇总',region_area:'分区与整图汇总加面积占比监督'};
@@ -1381,7 +1393,7 @@ if(d.mixer){
   $('MixResult').hidden=false;
   $('MixFinding').textContent='局部偏移的七类 mIoU 为 '+pct(m.audit.rows.mix_local.seven[0])+'，边界 F1 为 '+pct(m.audit.rows.mix_local.seven[1])+'。相对固定网格，整图偏移和局部偏移都改善边界，区域得分的差值区间均跨零。两种偏移之间的差异尚不明确。';
   samplingEffects('MixEffects',m.audit,[['局部偏移与原双分支','mix_local − dual'],['局部偏移与固定网格','mix_local − mix_fixed'],['整图偏移与固定网格','mix_tile − mix_fixed'],['整图偏移与局部偏移','mix_tile − mix_local']]);
-  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{})}))$('MixSelect').add(new Option(v,k));
+  for(const [k,v] of Object.entries({...mixNames,...(d.cross?.audit?crossNames:{}),...(d.groupOffsets?.audit?peerNames:{}),...(d.landContext?.audit?regionNames:{}),...(d.landLines?.audit?lineNames:{}),...(d.landContrast?.audit?contrastNames:{}),...(d.landHierarchy?.audit?hierarchyNames:{})}))$('MixSelect').add(new Option(v,k));
   $('MixSelect').value='mix_local';
  }
 }
@@ -1404,6 +1416,30 @@ if(d.offsets?.peers){
    $('PeerShow').onclick=()=>{$('MixSelect').value='peer_all';$('SeeMix').click()};
    decoderScores('PeerScores',c.audit,{to_center:'原相对校正',...peerNames});
    samplingEffects('PeerEffects',c.audit,[['仅改变有效区','own_only − to_center'],['增加高一致性同组估计','peer_tight − own_only'],['增加全部符合条件的同组估计','peer_all − own_only'],['扩展到其余同组估计','peer_all − peer_tight']]);
+  }
+ }
+}
+if(d.landChildren&&d.registration?.audit){
+ const a=d.landChildren,names=d.registration.audit.labels,pick=$('ChildPick'),c=d.landHierarchy;
+ const valid=a.pixels.slice(0,31).reduce((s,v)=>s+v,0);
+ const total=i=>a.mapping.reduce((s,v,k)=>s+(v===i?a.pixels[k]:0),0);
+ $('Hierarchy').hidden=false;
+ $('HierarchyData').textContent='已逐像素核对 '+num(a.scenes)+' 景原图、'+num(a.groups)+' 个空间组的 '+num(a.n)+' 张切片。把细类合并后与原训练掩膜完全一致。耕地、林地、草地合计占有效像素的 '+pct((total(1)+total(2)+total(4))/valid)+'，道路占 '+pct(total(6)/valid)+'。推理仍使用 RGB。';
+ for(const i of [1,2,3,4,5,6,7,8,9,10,0])pick.add(new Option(names[i]+' · '+pct(total(i)/valid),String(i)));
+ pick.onchange=()=>{
+  const group=+pick.value,chosen=a.codes.filter(k=>k<31&&a.mapping[k]===group);
+  grid('ChildTable',['细类编码','包含该类的切片','覆盖空间组','有效像素','在本大类中占比','在全部训练标注中占比'],chosen.map(k=>[String(k),num(a.tiles[k]),num(a.coverage[k]),num(a.pixels[k]),pct(a.pixels[k]/total(group)),pct(a.pixels[k]/valid)]));
+ };
+ pick.value='2';pick.onchange();
+ if(c){
+  const stage={train:'三组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];
+  step('细类与大类监督',c.n,c.total,stage);
+  $('HierarchyStage').textContent=stage+' '+num(c.n)+' / '+num(c.total)+'。对照只续训、增加大类监督、增加细类监督。三组使用同一批影像和训练步数。';
+  if(c.audit){
+   decoderScores('HierarchyScores',c.audit,{to_center:'原分类模型',...hierarchyNames});
+   samplingEffects('HierarchyEffects',c.audit,[['仅续训相对原模型','hier_resume − to_center'],['大类辅助相对仅续训','hier_broad − hier_resume'],['细类辅助相对大类辅助','hier_fine − hier_broad'],['细类辅助相对原模型','hier_fine − to_center']]);
+   $('HierarchyShow').hidden=false;
+   $('HierarchyShow').onclick=()=>{$('MixSelect').value='hier_fine';$('SeeMix').click()};
   }
  }
 }
@@ -2128,7 +2164,7 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
  if(d.fusionGallery){
   for(const [k,label] of Object.entries({vae:'局部 RGB 加 FLUX 编码',qwen:'局部 RGB 加千问视觉',joint:'局部 RGB 加两种特征'}))$('Decoder').add(new Option(label,k));
  }
- const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
+ const refinements={...supportNames,...denseNames,...pointNames,...registrationNames,...mixNames,...crossNames,...peerNames,...regionNames,...lineNames,...contrastNames,...hierarchyNames,fine:'高分辨率融合',edge:'高分辨率加边界监督',focal:'边界与难分像素监督',expand:'SAM 邻类扩展',mutual:'SAM 两侧确认'};
  for(const [k,label] of Object.entries(refinements)){
   if(d.fusionGallery?.length===10&&d.fusionGallery.every(x=>x.arms[k]))$('Decoder').add(new Option(label,k));
  }
@@ -2182,8 +2218,8 @@ if(d.alignedGallery&&cases.every((x,i)=>d.alignedGallery[i]?.prompt===x.prompt))
   const matched=!!registrationNames[k]&&k!=='same_area',after=!!supportNames[k],dense=!!denseNames[k],points=!!pointNames[k]||!!registrationNames[k]||!!mixNames[k];
   const cross=!!crossNames[k],corrected=cross&&k.startsWith('center_');
   const peer=!!peerNames[k],control=k==='own_only';
-  const prior=contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
-  const parent=refinements[k]?d.fusionGallery[i].arms[contrastNames[k]?'line_native':(regionNames[k]||lineNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
+  const prior=contrastNames[k]?'原始分辨率修正':(regionNames[k]||lineNames[k]||hierarchyNames[k])?'冻结的原模型':peer?(control?'原相对校正':'同有效区单图校正'):cross?(corrected?'校正标注双分支':'原位双分支'):matched?'同一有效区原位':points?'SAM 双分支':dense?'联合监督':after?'续训前':'原融合';
+  const parent=refinements[k]?d.fusionGallery[i].arms[contrastNames[k]?'line_native':(regionNames[k]||lineNames[k]||hierarchyNames[k])?'to_center':peer?(control?'to_center':'own_only'):cross?(corrected?'to_center':'same_area'):matched?'same_area':points?'dual':dense?'both':after?'edge':'joint']:null;
   const compare=parent?[prior+'地图',parent.map]:vote?['三图类别分歧区',vote.disagreement]:view?['原编码地图',a.maps.rgb_vae]:['局部 RGB 地图',a.maps.rgb];
   $('Disputed').textContent=vote?'分歧图中白色表示三张图给出的类别不完全相同。其中，有 '+num(vote.disputed)+' 个像素在是否属于当前指令地类上存在分歧。此图由预测生成，无需查看标签。':'';
   $('AlignedGallery').replaceChildren();

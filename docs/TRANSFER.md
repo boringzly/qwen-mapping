@@ -296,7 +296,7 @@ for job in p_change q_change p_both q_both p_all q_all p_strong q_strong; do
 done
 ```
 
-十二组均已复算并归档。下一对为 `p_vision` 和 `q_vision`，待各自三项完整验证后只需运行 `transfer_audit`。它们只提高视觉学习率，未使用专家监督。首次生成汇总时去掉 `--check`。只同步 SHA-256 一致的汇总到 `docs/TRANSFER_AUDITS`，逐对预测与权重留在服务器。
+十二组和仅提高视觉学习率的 `p_vision`、`q_vision` 均已复算并归档。正在验证的 `p_visual_kd` 和 `q_visual_kd` 同时使用双专家监督和较高视觉学习率。等两组完整验证和实时报告齐全后，先运行 `transfer_audit`，再运行 `transfer_controls`。首次生成汇总时去掉 `--check`，之后加回该参数复核。只同步 SHA-256 一致的汇总到 `docs/TRANSFER_AUDITS`，逐对预测与权重留在服务器。
 
 ## 后备实验
 
