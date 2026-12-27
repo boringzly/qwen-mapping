@@ -4,6 +4,14 @@
 
 ## 当前实验
 
+**12 月 27 日 13:31（北京时间）。** [105 版细线复核](LAND_LINES.md)已完成。对 SAM 3.1 锐化引导的 FLUX.2 VAE 生成图，恢复连续细线后七类边界 F1 由 23.02% 提至 24.85%，但七类 mIoU 仅从 53.83% 到 53.88%，差值区间跨零。四种处理的全图错误都增加。给定地类的后处理结果单列，自动推理保持不变。已在[本机看板](http://127.0.0.1:17869/#mpTrace)核对 28 个生成对照、十类样图及道路直达按钮。
+
+- 104 版三组原始分辨率分割已训练 1,050 / 4,552 步。使用 `tools/maps-1227-104` 和 `work/runs/maps-v1/land-lines`。日志 `logs/maps-land-lines-104.log`，控制器自动验证、复算，持有 `run.lock`。等六项摘要齐全后按[复核步骤](LAND_LINES.md)检查，核对 SHA-256 后只归档 `docs/LAND_LINES_AUDIT.json`。看板已支持进度、配对对照和图库，优先比较 line_thin 与 line_native，同时看道路精确率和空标误报。
+- 99 版四组变化专家到 2,850 / 3,300 步。先查 `logs/maps-cd-balance-99.log` 和锁，控制器会接续分片验证。沿用[双时相复核](TEMPORAL_BALANCE.md)流程。保持现有训练和验证任务。
+- 两卡 p_vision、q_vision 正在评测变化，训练与分割标记齐全。等两组四项标记、状态 complete 和进度报告全部齐全，再用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_vision q_vision` 及 `--check`，只归档同名匿名汇总。两组没有专家监督，不用 transfer_controls。后续 visual_kd 才与 both、vision 分别配对。GPU 锁正常，候补队列等待，余 629 GB，未见新 Xid。
+
+## 12:34 交接
+
 **12 月 27 日 12:34（北京时间）。** [大范围复核](TEMPORAL_BALANCE.md)的 12 份检查点均已复算。与各自原自动融合相比，六项误报全部减少，小变化 IoU 增加 1.24 至 1.35 个百分点，但每组全漏增加 2 至 7 对。新增 [`--experts auto-compact`](AUTO_EXPERTS.md) 可选命令。p_all 组合七类分割 55.45%、边界 25.93%、变化 42.98%、小变化 23.48%、全漏 626 对、检测 57.81%。默认保持不变，离 80% 仍有差距。
 
 - 99 版四组双时相专家在 CPU 镜像中独立续训到 700 / 3,300 步。沿用 `tools/maps-1227-99` 和 `work/runs/maps-v1/cd-balance`。不要另开训练或验证。先看日志 `logs/maps-cd-balance-99.log` 和锁，控制器将依次冻结、按 8 个分片预测、封存再计分。按[完整复核步骤](TEMPORAL_BALANCE.md)核对原专家与重跑结果。
