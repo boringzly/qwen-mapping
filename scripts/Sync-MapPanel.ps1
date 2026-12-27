@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -885,6 +885,35 @@ fi
                    $e.band_before -ne $comparison.edits.code_boundary.band_wrong -or
                    $e.wrong -ne $comparison.edits.code_boundary.wrong+$e.damaged-$e.corrected){
                     throw 'Inconsistent palette pixel counts'
+                }
+            }
+        }
+        if($Study -eq 'land-presence'){
+            $archive=Join-Path $PSScriptRoot '../docs/LAND_PRESENCE_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/land-presence && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne 'be5cdaf67c78726ae54b439421606b91ebe97c634d1c91f0463801ab68cdfee8  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               !$d.registration.audit -or $a.counts.Count -ne 10 -or $a.omissions.Count -ne 4 -or
+               ($a.counts -join ',') -ne '5590,6799,4624,7830,5164,6593,1609,2841,3308,3985' -or
+               $a.rows.to_center.seven[0] -ne $d.registration.audit.rows.to_center.seven[0] -or
+               $a.rows.to_center.seven[1] -ne $d.registration.audit.rows.to_center.seven[1]){
+                throw 'Unverified class presence study'
+            }
+            foreach($k in (@('to_center')+$Arms)){
+                if($a.omissions[$k].Count -ne 10 -or ($k -ne 'to_center' -and !$a.effects["$k − to_center"])){
+                    throw 'Missing presence comparison'
+                }
+                foreach($i in 1..10){
+                    $name=$a.labels[$i]
+                    $m=$a.omissions[$k][$name]
+                    $v=$a.rows[$k].counts[$name]
+                    if(!$m -or $a.counts[$i-1] -le 0 -or $a.counts[$i-1] -ge 9100 -or
+                       $v.n -ne 100 -or $v.empty -ne 20 -or $m.fp -ne $v.empty_fp -or
+                       $m.blank -gt 20 -or $m.missed -gt 80 -or $m.pixels -gt $v.fn){
+                        throw 'Wrong whole-tile error counts'
+                    }
                 }
             }
         }
@@ -997,7 +1026,7 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines','landContrast','landHierarchy' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross','groupOffsets','landContext','landLines','landContrast','landHierarchy','landPresence' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
            ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
            ($Key -eq 'groupOffsets' -and (!$d.registration.audit -or $a.offsets -ne $offsetAudit -or
@@ -1182,6 +1211,8 @@ if($childProof.Count -gt 0){
     Add-MapDecoderStudy 'land-hierarchy' 'landHierarchy' '02f83ed79831c389424054b9f1f97d4a256bf50f774d496dc893f76ea9d08eae' `
         '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('hier_resume','hier_broad','hier_fine') 4552
 }
+Add-MapDecoderStudy 'land-presence' 'landPresence' '8a0d8db235e35ab78aa09f1cdc9f1fa74a7893e20feebef656e840daa1c1c595' `
+    '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('presence_down','presence_up','presence_both') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
