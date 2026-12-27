@@ -4,6 +4,13 @@
 
 ## 当前实验
 
+**12 月 27 日 08:08（北京时间）。** [89 版变化复核](AUTO_EXPERTS.md)通过 13 项测试。RGB 加 VAE 复核组已完成两次复算和摘要核对，[结果](DECISION_RGB_VAE_AUDIT.json)与[本机看板](http://127.0.0.1:17869/#mpAuto)已同步。q_all 相比原自动模式少漏 73 对，空图误报多 202 对。三份检查点的对照、六项误报及原有图库通过浏览器核对。
+
+- 22 版双时相 cd-fusion 合计 18,512 / 22,248 对。等待 73 版复算完毕，按[文档](TEMPORAL_FUSION.md)核验并归档 `docs/TEMPORAL_FUSION_AUDIT.json`。89 版 match 复核已排好，日志 `logs/maps-decision-match-89.log`，等 73 版释放锁后自动接续。保持 `tools/maps-1227-89` 冻结，含原自动入口的代码摘要。待 `work/runs/maps-v1/decision-match` 锁释放，检查其中两项 `verified.sha256` 并在 89 版容器执行 `python -m scripts.decision_review match check`。按 SHA-256 核对后把该目录 `audit.json` 存为 `docs/DECISION_MATCH_AUDIT.json`。看板在两份归档齐全后增加第二个选择项。无需重新训练。
+- 88 版已训练完毕，正在逐图验证，08:07 到 140 / 500。p_strong、q_strong 正陆续转入评测，三项验证未完成，后续核验流程见下文。两张卡的原始调度和后备控制器保持不动。可用磁盘约 632 GB。
+
+## 同组校正和地图生成进度
+
 **12 月 27 日 07:04（北京时间）。** [80 版同组校正](LAND_OFFSETS.md)完成。控制器已退出，6 项摘要与独立复算通过，[汇总](LAND_GROUP_AUDIT.json)已归档。同一有效区内增加 3,318 张训练标注位置校正后，七类边界 F1 增加 0.295 个百分点，七类 mIoU 差值区间跨零，保留原调用方式。看板的同组校正入口、10 种同图对照、18 种地图模式、三组自动调度和 88 版训练进度均通过浏览器实测。
 
 - [88 版地图生成](LAND_CODE_LOSS.md)于 07:00 正式启动，07:04 到 600 / 4,552 步。仅使用 `tools/maps-1227-88`、`work/runs/maps-v1/palette-guidance-v3` 和 `logs/maps-palette-guidance-88.log`。86、87 版在试跑时发现 SAM 缓存来源及与千问索引同名的问题，未启动正式训练。88 版分别核验两个索引，15 项测试、训练图两步试跑和原生 RGB 三路解码均通过。原生 RGB 测试使用旧生成层和临时目录。训练、逐图验证、汇总与复算由一个控制器顺序执行。等待锁释放和七项摘要齐全后，按文档独立复算，再按 SHA-256 归档 `docs/PALETTE_GUIDANCE_AUDIT.json`。看板在此之前只显示进度。

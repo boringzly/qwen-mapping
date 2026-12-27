@@ -1953,6 +1953,49 @@ if($d.changeExpert.stage -eq 'complete' -and $d.transfers.q_land -and $d.transfe
     }
     $d.changeExpert.audit=$pair
 }
+if($d.autoExperts -and $d.changeExpert.audit){
+    $decisionPlans=@{rgb_vae='2862fd8c15dd8e54b60e377071e7e9331ed9fba343e99a39e18d651cce0044a3'
+                     match='394ef8da19c1fcc2d33c718ab69c7bb8ad680776d8c58a2d9680adbda4da15cc'}
+    foreach($model in 'rgb_vae','match'){
+        $archive=Join-Path $PSScriptRoot ("../docs/DECISION_"+$model.ToUpperInvariant()+"_AUDIT.json")
+        if(!(Test-Path -LiteralPath $archive)){continue}
+        $expected=$pairHash
+        if($model -eq 'match'){
+            $prior=Join-Path $PSScriptRoot '../docs/TEMPORAL_FUSION_AUDIT.json'
+            if(!(Test-Path -LiteralPath $prior)){continue}
+            $expected=(Get-FileHash -LiteralPath $prior).Hash
+        }
+        $proof=@((& $Connect -Command "cd work/runs/maps-v1/decision-$model && sha256sum -c --status verified.sha256 && sha256sum plan.json audit.json") -split '\r?\n'|Where-Object {$_})
+        $doc=[IO.File]::ReadAllText($archive)|ConvertFrom-Json -AsHashtable
+        if($proof.Count -ne 2 -or $proof[0] -ne "$($decisionPlans[$model])  plan.json" -or
+           $proof[1] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or $doc.plan -ne $decisionPlans[$model] -or
+           $doc.n -ne 22248 -or $doc.val -ne $d.scaleChange.val -or $doc.train -ne $d.train -or
+           $doc.source -ne $expected -or $doc.base -ne $autoDigest -or $doc.reviewer -cne $model -or
+           $doc.rows.Count -ne 3){throw 'Unverified change review'}
+        foreach($job in 'q_all','p_all','q_change'){
+            $ctrl=$d.autoExperts.rows[$job]
+            $ref=$d.transfers[$job].rows[$job].change
+            $variants=$doc.rows[$job]
+            if($variants.Count -ne 3 -or $variants.clear.shrink -ne 0 -or $variants.shrink.clear -ne 0 -or
+               $variants.both.clear -ne $variants.clear.clear -or $variants.both.shrink -ne $variants.shrink.shrink){
+                throw 'Change decisions overlap'
+            }
+            foreach($action in 'clear','shrink','both'){
+                $row=$variants[$action]
+                if($row.retained -ne $row.clear+$row.shrink -or $row.clear -gt $ctrl.cleared -or
+                   $row.shrink -gt $ctrl.selected-$ctrl.cleared -or $row.vs_control.empty.removed -ne 0 -or
+                   $row.vs_qwen.empty.added -ne 0){throw 'Invalid protected set'}
+                Test-ChangeComparison $row $ctrl.change $ref $d.joint.tiles $limits
+            }
+            foreach($field in ($limits+@('small_miss','tiny_miss'))){
+                if($variants.clear.change[$field]+$variants.shrink.change[$field] -ne
+                   $ctrl.change[$field]+$variants.both.change[$field]){throw 'Disjoint decisions do not add up'}
+            }
+        }
+        if(!$d.decisionReview){$d.decisionReview=@{}}
+        $d.decisionReview[$model]=$doc.rows
+    }
+}
 $extra=@((& $Connect -Command @'
 root=work/runs/land-transfer-v1
 test -s "$root/ready.json" || exit 0
