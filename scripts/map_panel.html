@@ -275,6 +275,16 @@
 <button type="button" id="mpPathDispatchLink" hidden>查看生成图和真值</button>
 <p class="small">同一份 p_visual_kd，变化检测和目标检测都保留原规则。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。auto-generated 仅在颜色接近图例且邻域内有同类支持时采用生成结果。</p>
 </section>
+<section id="mpQueryDispatch" hidden>
+<h3>生成地图相同，换一份 4B 权重能少漏多少小变化？</h3>
+<p id="mpQuerySummary"></p>
+<div class="scroll" id="mpQueryScores"></div>
+<div class="scroll" id="mpQueryFP"></div>
+<label>用查询解码与 SAM 边界监督的权重对比 <select id="mpQueryRef"></select></label>
+<p id="mpQueryDelta"></p>
+<div class="scroll" id="mpQueryRoutes"></div>
+<p class="small">全漏指预测与变化真值没有任何重叠。两次选择相同的外部专家时结果固定。选择改变包括从千问切到外部专家、切回千问或更换专家。误报像素差为新方案减去所选对照。差值区间按 22,248 对配对重采样计算。</p>
+</section>
 <section id="mpRecovered" hidden>
 <b>新地图能找回多少原先共同漏掉的地物？</b>
 <label>地类 <select id="mpRecoveredClass"></select></label>
@@ -616,6 +626,14 @@
 <div class="scroll" id="mpIslandDelta"></div>
 <div class="scroll" id="mpIslandPaired"></div>
 <p class="small">全漏、找回、达到 50% IoU 的对数都限于 3,964 对小变化。改动和回退按全量影像与“只限面积”方案比较。两张差值表分别以原调度和只限面积为基准。同一份 4B 权重按影像对配对比较，方括号内为 95% 区间，IoU 差值单位为百分点。</p>
+<div id="mpChangeVote" hidden>
+<h4>两份变化专家逐像素表决，能否减少过度收缩？</h4>
+<p id="mpChangeVoteNote"></p>
+<div class="scroll" id="mpChangeVoteScores"></div>
+<div class="scroll" id="mpChangeVoteFP"></div>
+<div class="scroll" id="mpChangeVoteEffects"></div>
+<p class="small">只在原预测和候选都大于图幅 1% 的组复核。主比较把另一专家也支持的原像素补回。附加对照让原掩膜、保护小斑块后的候选和另一专家逐像素表决。若结果为空或超过原面积，回退原掩膜。表中的差值以百分点计，方括号内为 95% 配对区间。</p>
+</div>
 <div id="mpRegimes" hidden>
 <h4>原预测与候选的面积会影响结果吗？</h4>
 <p class="small">每行只在指定范围内补回分离小斑块并限面积，其他影像对保留原调度。小指预测面积不超过图幅 1%，大指超过 1%。按补回前的候选面积分组，未用真值选方案。每行指标都在全部 22,248 对上复算，最后一行合并前两行。</p>
@@ -763,6 +781,13 @@
 <div class="scroll" id="mpPathReviewEffects"></div>
 <div class="scroll" id="mpPathReviewEdits"></div>
 <p class="small">改对和改错均相对多尺度分类图，在完整有效区统计。每类精度按指令计分，图例是固定示例。点击任一预览可放大。</p>
+<div id="mpAnchors" hidden>
+<h4>利用原始影像的颜色和边缘，能否修正生成标签的位置？</h4>
+<p id="mpAnchorNote"></p>
+<div class="scroll" id="mpAnchorScores"></div>
+<div class="scroll" id="mpAnchorDelta"></div>
+<p class="small">仅在生成图改变了直接分类的位置复核。9 × 9 内两类都能找到分类和生成一致的参考像素才比较。路径最多四步，沿途最强的颜色突变越弱越好。差值相对邻域复核，单位为百分点，方括号内为 95% 配对区间。边界带改对统计逐像素分类，边界 F1 允许 2 像素偏差。</p>
+</div>
 <label>地类 <select id="mpPathReviewClass"></select></label>
 <label>采用条件 <select id="mpPathReviewRule"></select></label>
 <p id="mpPathReviewPrompt"></p>
@@ -2017,6 +2042,32 @@ if(d.pathDispatch){
  }
  grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],rows.map(([name,s])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(a.det)]));
 }
+if(d.generatedQuery){
+ const q=d.generatedQuery,ref=$('QueryRef');
+ const order=['p_visual_kd','q_visual_kd','p_visual_all','q_visual_all'];
+ const names=['常规 · 双监督','查询 · 双监督','常规 · 双监督加 SAM','查询 · 双监督加 SAM'];
+ const signed=v=>(v>0?'+':'')+num(v),ci=x=>x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
+ $('QueryDispatch').hidden=false;
+ $('QuerySummary').textContent='同一份生成地图和局部复核，四组七类 mIoU 均为 '+pct(q.segment.seven[0])+'，边界 F1 均为 '+pct(q.segment.seven[1])+'。查询解码加 SAM 比原常规双监督少漏 9 对，但误报空图多 108 对，保留原配置。';
+ grid('QueryScores',['高视觉学习率','变化 IoU','小变化 IoU','全漏 / 3,964','极小全漏','IoU ≥50%','检测 F1@50'],order.map((k,i)=>{
+  const x=q.rows[k],m=x.change;
+  return [names[i],pct(m.cd),pct(m.small),num(m.small_miss),num(m.tiny_miss),num(m.areas.small.half),pct(x.det)];
+ }));
+ grid('QueryFP',['模型','误报空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],order.map((k,i)=>{
+  const m=q.rows[k].change;
+  return [names[i],...[m.any_empty,m.medium_empty,m.large_empty,m.empty_fp,m.small_fp,m.fp].map(num)];
+ }));
+ order.slice(0,3).forEach((k,i)=>ref.add(new Option(names[i]+' ('+k+')',k)));
+ ref.onchange=()=>{
+  const z=q.contrasts[ref.value],e=z.effect,m=z.localization;
+  $('QueryDelta').textContent='变化 IoU 和小变化 IoU 的差值分别为 '+ci(e.all)+'、'+ci(e.small)+' 个百分点。新找回 '+num(e.transition.gain[0])+' 对，其中 '+num(m.matrix[0][1])+' 对的 IoU 不足 10%。新增全漏 '+num(e.transition.loss[0])+' 对，达到 50% 的净变化 '+signed(m.gained_half-m.lost_half)+' 对。空图新增误报 '+num(e.empty.added)+' 对，消除 '+num(e.empty.removed)+' 对。';
+  grid('QueryRoutes',['前后两次的选择','全部影像对','小变化','找回','新增全漏','小变化误报像素差','总误报像素差'],[['都用千问','both_qwen'],['同一外部专家','shared_expert'],['选择改变','switched']].map(([name,k])=>{
+   const m=z.by_route[k];
+   return [name,...[m.n,m.small,m.gained,m.lost].map(num),signed(m.small_fp),signed(m.fp)];
+  }));
+ };
+ ref.onchange();
+}
 if(d.newMaps){
  const pick=$('RecoveredClass');
  $('Recovered').hidden=false;
@@ -2527,6 +2578,15 @@ if(d.islands){
     const m=r.modes[k],e=m.vs_shrink;
     return [names[k],fmt(e.all),fmt(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.change.areas.small.half-ref.areas.small.half)];
    }));
+   if(s.consensus){
+    const x=s.consensus.rows[pick.value],m=x.modes.vote,e=m.vs_base;
+    const values=[['原调度',x.baseline],['双方都大时缩小',x.control],['补回支持像素',x.modes.restore.change],['逐像素表决',m.change]];
+    $('ChangeVote').hidden=false;
+    $('ChangeVoteNote').textContent='本组 '+num(x.eligible)+' 对进入复核。相对原调度，逐像素表决让小变化 IoU 从 '+pct(x.baseline.small)+' 到 '+pct(m.change.small)+'，误报总像素减少 '+num(-e.fp_delta.fp)+'，小变化命中像素减少 '+num(x.baseline.areas.small.tp-m.change.areas.small.tp)+'。';
+    grid('ChangeVoteScores',['方案','变化 IoU','小变化 IoU','小变化精确率','小变化召回率','全漏','极小全漏','小变化达标','较大变化达标'],values.map(([name,v])=>[name,pct(v.cd),pct(v.small),pct(v.areas.small.precision),pct(v.areas.small.recall),num(v.small_miss),num(v.tiny_miss),num(v.areas.small.half),num(v.areas.large.half)]));
+    grid('ChangeVoteFP',['方案','误报空图','空图 ≥0.1%','空图 ≥1%','空图误报像素','小变化误报像素','总误报像素'],values.map(([name,v])=>[name,...[v.any_empty,v.medium_empty,v.large_empty,v.empty_fp,v.small_fp,v.fp].map(num)]));
+    grid('ChangeVoteEffects',['对照','变化 IoU 差值','小变化 IoU 差值','较大变化 IoU 差值','找回','新增全漏'],[['补回减缩小',x.modes.restore.vs_bounded],['表决减缩小',m.vs_bounded],['表决减原调度',e]].map(([name,z])=>[name,fmt(z.all),fmt(z.small),fmt(z.large),num(z.transition.gain[0]),num(z.transition.loss[0])]));
+   }
    if(s.regimes){
     $('Regimes').hidden=false;
     const arms=s.regimes.arms, names={both_small:'原小、候选小',crossing:'原大、候选小',both_large:'原大、候选大',proposal_small:'所有小候选'};
@@ -3016,6 +3076,20 @@ if(d.pathReview){
    const v=a.edits[k];
    return [label,...[v.changed,v.corrected,v.damaged,v.corrected-v.damaged,v.band_corrected-v.band_damaged].map(num),pct(v.band_wrong/v.band)];
   }));
+  const extra=d.mapAnchors;
+  if(extra){
+   const options={anchor_space:'与参考像素距离最近',anchor_color:'与参考像素颜色最接近',anchor_path:'路径颜色突变最小'};
+   const ci=v=>v[0].toFixed(3)+' ['+v[1].toFixed(3)+', '+v[2].toFixed(3)+']';
+   $('Anchors').hidden=false;
+   $('AnchorNote').textContent='共 '+num(extra.eligible)+' 个像素能同时找到两个地类的参考点。三种方案均减少边界带错分，但边界 F1 均下降。保留原有邻域检查。可在下方切换采用条件，查看同图掩膜。';
+   decoderScores('AnchorScores',extra,{local_hard:'原邻域复核',...options});
+   grid('AnchorDelta',['相对原邻域复核','七类 mIoU 差值','边界 F1 差值','修改像素','全图净改对','边界带净改对'],Object.entries(options).map(([k,label])=>{
+    const v=extra.edits[k],e=extra.effects[k+' − local_hard'];
+    return [label,ci(e.macro),ci(e.edge),num(v.changed),num(v.corrected-v.damaged),num(v.band_corrected-v.band_damaged)];
+   }));
+   Object.assign(names,options);
+   Object.assign(arms,options);
+  }
   a.labels.slice(1).forEach((name,i)=>cls.add(new Option(name,i)));
   for(const [k,label] of Object.entries(arms))rule.add(new Option(label,k));
   $('PathReviewClose').onclick=()=>zoom.close();
@@ -3023,7 +3097,7 @@ if(d.pathReview){
    const i=+cls.value,k=rule.value,c=cases[i],ex=d.fusionGallery[i],m=ex.arms,raw=d.latentDecoded.raw[i],label=a.labels[i+1];
    $('PathReviewPrompt').textContent='验证指令「'+ex.prompt+'」';
    grid('PathReviewClassScores',['当前地类 · '+label,'IoU','边界 F1','命中像素','误报像素','漏检像素','空标误报像素'],['path_square','path_soft','path_hard',k].map(n=>{
-    const r=a.rows[n],v=r.counts[label];return [names[n],...r.classes[label].map(pct),...[v.tp,v.fp,v.fn,v.empty_fp].map(num)];
+    const r=a.rows[n]||extra.rows[n],v=r.counts[label];return [names[n],...r.classes[label].map(pct),...[v.tp,v.fp,v.fn,v.empty_fp].map(num)];
    }));
    gridEl.replaceChildren();
    for(const [title,src] of [['原始 RGB 影像',c.image],['人工地图标签',c.label],['多尺度分类',m.path_square.map],['复核后地图',m[k].map],
@@ -3257,7 +3331,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpIslands','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpIslands','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpQueryDispatch','mpAnchors','mpChangeVote','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

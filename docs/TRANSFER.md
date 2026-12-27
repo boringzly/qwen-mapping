@@ -32,7 +32,7 @@
 | 查询 · 高学习率，无 SAM 边界 | 42.98% | 23.49% | 628 | 683 | 2,357 | 1,445 | 331 | 8,179,597 | 13,418,183 | 90,601,675 |
 | 查询 · 高学习率，含 SAM | 43.04% | 23.51% | 613 | 689 | 2,386 | 1,452 | 327 | 8,201,988 | 13,588,712 | 90,931,912 |
 
-**保留原部署。** 新查询组合相对同解码器 visual_kd 组合少漏 15 对，达到 50% 的多 6 对，但六项误报中有五项增加。与原常规 p_visual_kd 相比，少漏 9 对，误报空图多 108 对，整体变化 IoU 略低。新常规组合的整体变化 IoU 为 43.10%，同时比 p_visual_kd 多漏 9 对。141 版会对这四种组合用同一生成地图做逐对复核，拆开千问预测变化和专家选择变化的影响。未据此改变默认设置。
+**保留原部署。** 新查询组合相对同解码器 visual_kd 组合少漏 15 对，达到 50% 的多 6 对，但六项误报中有五项增加。与原常规 p_visual_kd 相比，少漏 9 对，误报空图多 108 对，整体变化 IoU 略低。新常规组合的整体变化 IoU 为 43.10%，同时比 p_visual_kd 多漏 9 对。[141 版](GENERATED_DISPATCH.md)已核对四组生成地图调度，少漏的 9 对全部来自两次都使用千问原预测的组。未据此改变默认设置。
 
 原 68、81 版分别核验[常规](TRANSFER_AUDITS/p_visual_all.json)、[查询](TRANSFER_AUDITS/q_visual_all.json)与各自的[常规对照](TRANSFER_AUDITS/p_visual_all-controls.json)、[查询对照](TRANSFER_AUDITS/q_visual_all-controls.json)。原 106b 版 `scripts.vision_routes visual_all` 完成 prepare、score、check。调度[匿名汇总](VISION_ALL_ROUTES_AUDIT.json)经独立重算。计划 `cbd45c7095d1262bf532ac07c2ce5d16b55ee75fb4f921c6a6dbd9419d35b4b7`，结果 `43c08266f19e42983f436a6f7dd7fd3cc1074a911be9e97cc3908cae894d2aff`，核验 `5fcc7e078d059e4ee58d242ee9c6857431acf9235b681293aeb2ad9e0c90ac26`。
 
@@ -461,3 +461,26 @@ q_land 改善了卫星大类分割和整体变化，边界收益尚不明确。�
 新增 `--map-teacher land_sam`，使用 9,100 张训练切片的分割概率和其中 4,096 张的 SAM 边界。无 SAM 的切片仍可使用分割监督。镜像内 11 项单元测试通过。另取真实训练输入，核验两项损失相加和梯度，确认缺少 SAM 的分割样本只接收分割专家监督，变化样本不接收这两项额外监督。12 月 28 日 05:50，q_land_sam、q_land_strong 已分别在两卡启动，暂未完成三项验证。
 
 [训练配置](../scripts/land_transfer.py)和[队列控制器](../scripts/run_land_transfer.sh)部署在 `tools/maps-1226-59`。每卡控制器持有各自的后备锁，等待原 transfer 同卡完整退出，再依次获取 transfer、scale、atlas、refine 原锁并检查显存。手动暂停标记、磁盘不足和设备忙碌都会阻止启动。独立目录为 `work/runs/land-transfer-v1`，计划摘要 `ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88`。控制器已启动，不需重复执行。北京时间 2026 年 12 月 28 日 08 时后不再启动新组，允许在途组完成。
+
+## 预备核验两组后备实验
+
+[145 版复核脚本](../scripts/land_transfer_audit.py)与 59 版的训练目录匹配。对照为原主队列 q_land。两组均保留千问查询解码，使用用于训练的 9,100 张分割切片。q_land_sam 额外利用其中 4,096 张的 SAM 边界，q_land_strong 单独提高分割专家监督权重。均沿用 q_land 的初始化、视觉学习率和验证清单。
+
+已在独立部署 `tools/maps-1228-145` 的 CPU 镜像中重新读取 q_land 的完整分割、变化和检测结果，逐项匹配原汇总。两个尚在训练的后备组均通过提前拒绝测试，没有写入未完成的分数。原主队列的状态脚本已结束，额外实验使用自己的训练计划和完成标志。看板单独显示两卡进度。
+
+等单组的 train、segment、change、legacy 四项完成且状态为 complete，按实际已完成的组运行。命令只核对结果，不会训练。每次检查原位卫星指令及改写、79 个空间组、22,248 对变化、3,964 对小变化、2,784 张检测和 3,736 个框。检查点、源清单、配对区间、小变化定位转移、六项误报和检测变化在同一份报告中复核。
+
+```bash
+run_land_check() {
+  bash tools/maps-1228-145/scripts/flux_container.sh env OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 \
+    nice -n 17 python -u -m scripts.land_transfer_audit "$@"
+}
+run_land_check preflight
+for job in q_land_sam q_land_strong; do
+  if grep -qx complete "work/runs/land-transfer-v1/$job.state"; then
+    run_land_check score "$job" && run_land_check check "$job" || exit 1
+  fi
+done
+```
+
+核对两次输出的摘要完全相同后，才归档 `work/runs/maps-v1/land-transfer-audit` 的匿名统计。不要改写原来的 22 组。

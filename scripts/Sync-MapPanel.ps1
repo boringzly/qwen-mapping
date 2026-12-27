@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','path-reader','land-rivals','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','path-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','path-reader','land-rivals','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','path-review','map-anchors','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -3036,7 +3036,7 @@ if($d.maskLimits -and (Test-Path -LiteralPath $consensusFile)){
     $d.landConsensus=$a
 }
 function Read-CheckedStudy([string]$Folder,[string]$Name,[string]$Hash,[string]$Seal,[int]$Lines){
-    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','cd-geometry','cd-regimes','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
+    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','cd-geometry','cd-regimes','cd-consensus','map-anchors','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
     $file=Join-Path $PSScriptRoot "../docs/$($Name)_AUDIT.json"
     if(!(Test-Path -LiteralPath $file)){return}
     if($Hash -ne (Get-FileHash -LiteralPath $file).Hash){throw "Changed archive $Folder"}
@@ -3352,6 +3352,74 @@ if($bySize -and $d.islands.audit){
     }
     $d.islands.regimes=$bySize
 }
+$consensus=Read-CheckedStudy 'cd-consensus' 'CHANGE_CONSENSUS' '05a40977f3ea3a1d5a1340a76e286b26a051c46e882181d181fd7694776ef7a7' '11a349ba0063f33348d50ba50deeaf81e680bc23e3383a963919d167768291b6' 2
+if($consensus -and $d.islands.regimes){
+    $prev=$d.islands.regimes
+    if($consensus.reference -ne 'f98d551d743a32e201f612a4a7ed6f6c6395f55132a20f42d019bc9e8bef1e73' -or
+       $consensus.plan -ne '1af0c945653bd45c5a09dc27d759889973b18293ff33752a523b5e86fe506d9c' -or $consensus.val -ne $prev.val -or
+       $consensus.n -ne 22248 -or $consensus.threshold -ne .5 -or $consensus.small -ne .01 -or
+       $consensus.primary -ne 'p_visual_kd restore - both_large' -or
+       ($consensus.arms -join ',') -ne 'restore,vote' -or $consensus.rows.Count -ne 3 -or
+       ($consensus.segment.seven -join ',') -ne ($prev.segment.seven -join ',')){throw 'Unverified pixel review'}
+    foreach($job in 'p_visual_kd','p_all','q_vision'){
+        $row=$consensus.rows[$job]
+        $r=$prev.rows[$job]
+        if($row.weights -ne $r.weights -or $row.det -ne $r.det -or $row.modes.Count -ne 2 -or
+           $row.eligible -ne $r.pieces.both_large.eligible){throw 'Changed pixel review inputs'}
+        foreach($metric in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+            if($row.baseline[$metric] -ne $r.baseline[$metric] -or
+               $row.control[$metric] -ne $r.pieces.both_large.change[$metric]){throw 'Changed area controls'}
+        }
+        foreach($arm in $consensus.arms){
+            $z=$row.modes[$arm]
+            $t=@{change=$z.change;vs_control=$z.vs_bounded;vs_qwen=$z.vs_base}
+            Test-ChangeComparison $t $row.control $row.baseline $d.joint.tiles $limits
+            if($z.change.any_empty -ne $row.baseline.any_empty -or $z.change.blank -ne $row.baseline.blank -or
+               $z.change.areas.small.half-$row.baseline.areas.small.half -ne $z.localization.gained_half-$z.localization.lost_half -or
+               $z.change.areas.small.half-$row.control.areas.small.half -ne $z.matched.gained_half-$z.matched.lost_half){
+                throw 'Wrong pixel transitions'
+            }
+        }
+    }
+    $d.islands.consensus=$consensus
+}
+$anchors=Read-CheckedStudy 'map-anchors' 'MAP_ANCHORS' 'ed254cf3f9182c971fd7ce3d695250b2c43f7712a1c1872293cccc003fb0857f' '33155490e0abe218e49c40fbc5118a87a94851ba153c10ff941d811f86c27126' 5
+if($anchors -and $d.pathReview.audit){
+    $ref=$d.pathReview.audit
+    if($anchors.reference -ne '7a69a1af7f771cc885ee9fa2d080120221a0a2848417c9f2f06556dc4c44c5e5' -or
+       $anchors.plan -ne '07dbfde756eb57b5277313a1f19e62a2a4c7fcc59ee1ce2300288c58bd0475a5' -or $anchors.val -ne $ref.val -or
+       $anchors.unique -ne 500 -or $anchors.n -ne 1000 -or $anchors.groups -ne 79 -or
+       $anchors.eligible -le 0 -or $anchors.rows.Count -ne 5 -or $anchors.edits.Count -ne 3 -or
+       $anchors.effects.Count -ne 8 -or $anchors.weights -ne $ref.weights){throw 'Unverified map anchors'}
+    foreach($k in 'path_square','local_hard'){
+        foreach($name in $ref.rows[$k].counts.Keys){
+            foreach($field in $ref.rows[$k].counts[$name].Keys){
+                if($anchors.rows[$k].counts[$name][$field] -ne $ref.rows[$k].counts[$name][$field]){
+                    throw 'Different anchor baseline'
+                }
+            }
+        }
+    }
+    $branches='anchor_space','anchor_color','anchor_path'
+    foreach($k in $branches){
+        $v=$anchors.edits[$k]
+        $net=0
+        foreach($i in 0..10){$net+=$anchors.rows[$k].matrix[$i][$i]-$anchors.rows.local_hard.matrix[$i][$i]}
+        if($v.changed -gt $anchors.eligible -or $v.corrected+$v.damaged -gt $v.changed -or
+           $v.corrected-$v.damaged -ne $net -or $v.band_before -ne $ref.edits.local_hard.band_wrong -or
+           $v.band -ne $ref.edits.local_hard.band -or $v.valid -ne $ref.edits.local_hard.valid -or
+           $v.band_wrong -ne $v.band_before+$v.band_damaged-$v.band_corrected){throw 'Wrong anchor totals'}
+        foreach($name in 'local_hard','path_square'){
+            $x=$anchors.effects["$k − $name"]
+            if(!$x -or [Math]::Abs(($anchors.rows[$k].seven[0]-$ref.rows[$name].seven[0])*100-$x.macro[0]) -gt 1e-8 -or
+               [Math]::Abs(($anchors.rows[$k].seven[1]-$ref.rows[$name].seven[1])*100-$x.edge[0]) -gt 1e-8){
+                throw 'Different anchor effects'
+            }
+        }
+    }
+    Import-VerifiedMapGallery 'map-anchors' $anchors.gallery $anchors.scores $branches
+    $d.mapAnchors=$anchors
+}
 $pairedMaps=@{}
 foreach($source in 'reader','paths'){
     if($source -eq 'reader'){
@@ -3446,6 +3514,55 @@ if($d.pathDispatch -and $d.pathReview.audit -and (Test-Path -LiteralPath $genera
         if($r.change[$f] -ne $prev.change[$f]){throw 'Different change response'}
     }
     $d.generatedDispatch=$r
+}
+$queryFile=Join-Path $PSScriptRoot '../docs/GENERATED_QUERY_AUDIT.json'
+if($d.generatedDispatch -and $d.visionAll -and $d.visionKD -and (Test-Path -LiteralPath $queryFile)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/generated-query && sha256sum plan.json smoke.json audit.json checked.json') -split '\r?\n'|Where-Object {$_})
+    $q=[IO.File]::ReadAllText($queryFile)|ConvertFrom-Json -AsHashtable
+    $prior=$d.generatedDispatch
+    $hash=(Get-FileHash -LiteralPath $queryFile).Hash
+    if($proof.Count -ne 4 -or $proof[0] -ne "$($q.plan)  plan.json" -or $proof[1] -ne "$($q.smoke)  smoke.json" -or
+       $proof[2] -ne "$hash  audit.json" -or $proof[3] -ne 'cd759465f4137f27fa160db2d9e198a3705ab52610027dd8c47bc80243f162c1  checked.json' -or
+       $hash -ne '5fe37baf23a654713835a194e2df5d4993fd2d549db8a8ea2738af45aab4d14b' -or $q.plan -ne '1184695643722c561827be5c36c356318dae7a9ad8103897ef9521f264457468' -or
+       $q.reference -ne 'b4a12813164a7890283e5b381e5816fa66807b9303fcbb62756fd28944dafb1b' -or $q.vision.visual_kd -ne $prior.reference -or
+       $q.vision.visual_all -ne '43c08266f19e42983f436a6f7dd7fd3cc1074a911be9e97cc3908cae894d2aff' -or
+       $q.train -ne $prior.train -or $q.sat -ne $prior.val -or $q.cd -ne $prior.cd -or
+       $q.policy -ne 'auto-generated' -or ($q.primary -join ',') -ne 'p_visual_kd,q_visual_all' -or
+       $q.n -ne 22248 -or $q.detector_n -ne 2784 -or $q.rows.Count -ne 4 -or $q.contrasts.Count -ne 3 -or
+       $q.segment.unique -ne 500 -or $q.segment.n -ne 1000 -or $q.segment.wordings -ne 2 -or
+       $q.segment.groups -ne 79 -or ($q.segment.seven -join ',') -ne ($prior.segment.seven -join ',')){
+        throw 'Unverified query checkpoint'
+    }
+    $high=$q.rows.q_visual_all.change
+    foreach($k in 'p_visual_kd','q_visual_kd','p_visual_all','q_visual_all'){
+        $src=if($k.EndsWith('_all')){$d.visionAll}else{$d.visionKD}
+        $r=$q.rows[$k]
+        $a=$src.rows[$k]
+        if($q.sources[$k] -ne $src.sources[$k] -or $r.weights -ne $a.weights -or
+           $r.det -ne $a.det -or ($r.routes -join ',') -ne ($a.routes -join ',') -or
+           $r.change.areas.small.half -ne $a.change.areas.small.half){throw 'Wrong query sources'}
+        foreach($f in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+            if($r.change[$f] -ne $a.change[$f]){throw 'Different query change result'}
+        }
+        if($k -eq 'q_visual_all'){continue}
+        $b=$q.contrasts[$k]
+        $m=$b.localization
+        $e=$b.effect
+        $comp=@{change=$high;vs_control=$e;vs_qwen=$e}
+        Test-ChangeComparison $comp $r.change $r.change $d.joint.tiles $limits
+        $totals=@{n=22248;small=3964;gained=$e.transition.gain[0];lost=$e.transition.loss[0];fp=$e.fp_delta.fp;small_fp=$e.fp_delta.small_fp}
+        foreach($field in $totals.Keys){
+            $u=$b.by_route
+            if($u.shared_expert[$field]+$u.both_qwen[$field]+$u.switched[$field] -ne $totals[$field]){
+                throw 'Query route totals differ'
+            }
+        }
+        if($m.gained_half-$m.lost_half -ne $high.areas.small.half-$r.change.areas.small.half -or
+           $m.matrix[0][0] -ne $e.transition.both_missed -or $e.empty.added-$e.empty.removed -ne $e.fp_delta.any_empty){
+            throw 'Query localization totals differ'
+        }
+    }
+    $d.generatedQuery=$q
 }
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){

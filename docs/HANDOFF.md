@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 28 日 06:46（北京时间）。** [141 版换权重](GENERATED_DISPATCH.md)已核验四组、六条实际命令和三个全量配对。查询组少漏的 9 对全部来自两次都保留千问原预测的部分，误报空图多 108 对。[142 版](MAP_ANCHORS.md)已核验五项摘要、三种 RGB 边界复核和原对照，保留 local_hard。[143 版](CHANGE_CONSENSUS.md)两次重放、三种 4B、两种表决、六项误报和转移矩阵均核验。附加的 vote 对照减少总误报 9,176,323 像素，小变化 IoU 提高 0.612 个百分点，仍损失部分命中，未修改默认策略。浏览器核验 25 个链接、840 张地图预览、84 次放大和原 22 组对照通过。[对照看板](http://127.0.0.1:17869/#mpChangeVote)
+
+- 144 版于 06:39 在 `tools/maps-1228-144` 验证同份 p_visual_kd 增加像素表决的可选推理入口。日志 `logs/maps-auto-consensus-144.log`，独立目录 `work/runs/maps-v1/auto-consensus`。计划 `5f7a827c96ab2c8fb1bbb40bf14b03685f1682e973476845620fc3647e41b3ee`。需核对六条命令、全量结果、check 摘要，再和 139 版地图、143 版 vote 逐项比对。
+- [145 版](TRANSFER.md)后备组复核部署于 `tools/maps-1228-145`，复用 59 版未变更的脚本及 81 版转移矩阵。preflight 已逐项复算 q_land，未完成拒绝测试通过。训练组尚无成绩。q_land_sam、q_land_strong 各 2,665、2,865 / 6,792，两卡仍由原控制器持锁，08:00 后不启动新组。完整验证后按 145 版说明依次 score、check。138 版完成训练，正在原图逐张验证，最近标记 160 / 500，按 05:40 指南接续。60 次分钟采样两卡峰值 89、92°C，软件温控 59、51 次，未采到硬件温控和新 Xid。磁盘余 602 GB，未改设备设置。
+
 **12 月 28 日 05:59（北京时间）。** [22 组主队列](TRANSFER.md)全部完成，两卡 05:50 在原控制器下接续分割监督。原进度脚本按预期写入 `done=true` 后退出。p_visual_all、q_visual_all 在 68、81 版分别复算，106b 版固定专家调度通过二次重放，汇总已归档。不应重启主队列。新 [auto-generated](GENERATED_DISPATCH.md) 已用 p_visual_kd 完成六次实际命令、完整冻结验证和独立复算。七类 mIoU 56.21%、边界 F1 27.27%、变化 IoU 43.07%、小变化全漏 622、检测 F1@50 58.02%。[看板](http://127.0.0.1:17869/#mpPathDispatch)三种调度、480 张预览、48 次放大、22 组模型、24 个成对比较、六个视觉学习率选项、两卡步数均已用浏览器核验。默认推理不变。
 
 - 141 版查询解码的生成地图调度比较在 05:57 启动。部署 `tools/maps-1228-141`，输出 `work/runs/maps-v1/generated-query`，锁 `logs/maps-generated-query-141.lock`，日志 `logs/maps-generated-query-141.log`。依次执行 `scripts.generated_query` 的 prepare、score、check。等控制器锁及 run.lock 释放、核对 plan（`1184695643722c561827be5c36c356318dae7a9ad8103897ef9521f264457468`）、smoke、audit、checked 四项及计划与结果摘要关系。按 [141 版方案](GENERATED_DISPATCH.md)核对四组检查点与 139、106b 两份调度对照，确认三项差值、路由分组及六项误报后再归档。保持 139 部署和固定脚本摘要。新查询检查点成绩暂不发布。
