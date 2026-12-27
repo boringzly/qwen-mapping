@@ -13,6 +13,10 @@
 #maps .mp-shifts figure{margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 #maps .mp-shifts img{grid-area:2/1;display:block;width:100%;max-width:512px;height:auto}
 #maps .mp-shifts figcaption{font-size:13px;font-weight:600}
+#mpErrorRange .distance-bar{display:flex;height:18px;background:#e4eeee;overflow:hidden;border-radius:5px;margin:6px 0 10px}
+#mpErrorRange .distance-bar i{display:block;min-width:0}
+#mpErrorRange .mp-key{font-size:13px}
+#mpErrorRange .mp-grid{grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
@@ -174,10 +178,26 @@
 <b>能否保留细线，又减少误判为道路的地物</b>
 <p id="mpContrastStage"></p>
 <p class="small">沿用 9,100 张训练图和同一解码器。第一组让每类的监督总权重保持不变，第二组只在细线两侧强调相邻像素的类别差异。复用上次相同分辨率的两组对照。</p>
+<p id="mpContrastFinding"></p>
 <div class="scroll" id="mpContrastScores"></div>
 <div class="scroll" id="mpContrastEffects"></div>
 <div class="scroll" id="mpContrastRoad"></div>
+<p id="mpContrastMassNote" class="small"></p>
+<details id="mpContrastMassFold" hidden><summary>检查细线加权对各类训练权重的影响</summary>
+<div class="scroll" id="mpContrastMass"></div></details>
 <button type="button" id="mpContrastShow" hidden>对照边界两侧监督与原始分辨率模型</button>
+</section>
+<section id="mpErrorRange" hidden>
+<b>错分像素离正确地物有多远</b>
+<p class="small">对照封存的分类图和生成地图。误报看最近的同类真值，漏检看最近的同类预测。按横纵距离较大者分组，同一切片里找不到同类的单列。每类 100 条指令，包括 20 条空标。</p>
+<p>分类与生成复核图中，草地误报像素有 85.31% 在周围 8 像素内找不到草地真值。大棚漏检像素有 82.30% 在同样范围内找不到预测。优先检查这些地物是否被识别出来。</p>
+<div class="flex"><label>方案 <select id="mpErrorRangeMode"></select></label><label>地类 <select id="mpErrorRangeClass"></select></label></div>
+<div class="mp-grid" id="mpErrorRangeBars"></div>
+<div class="scroll" id="mpErrorRangePixels"></div>
+<p id="mpErrorRangeNote"></p>
+<details><summary>如果近处错分都能改对，七类平均还差多少</summary>
+<p class="small">以下假设利用真值，按每条二值指令把范围内的误报全部删除、漏检全部补回，其他预测不动。结果只用于定位问题。不能当作实验成绩，也不能说明这些错分都是配准偏移造成的。</p>
+<div class="scroll" id="mpErrorRangeLimit"></div></details>
 </section>
 <section id="mpRegion" hidden>
 <b>区域信息能否减少草地、裸地与林地混淆</b>
@@ -1456,9 +1476,51 @@ if(d.landContrast){
    const r=c.audit.rows[k],road=r.counts['道路'];
    return [l,pct(r.classes['道路'][1]),num(road.fp),num(road.empty_fp),...[1,4,2].map(i=>num(r.matrix[i][6]))];
   }));
+  const [mass,extraWeight]=c.audit.training_mass,weights=[.6,1,1,1.3,1.4,1.2,2.2,1.8,1.5,1.1,1.3];
+  const sums=mass.map((n,i)=>n*weights[i]),boosted=mass.map((n,i)=>(n+extraWeight[i])*weights[i]);
+  const share=(a,i)=>a[i]/a.reduce((x,y)=>x+y,0);
+  $('ContrastMassFold').hidden=false;
+  $('ContrastMassNote').textContent='按相同训练批次重新统计，原细线监督让道路占交叉熵总权重的比例由 '+pct(share(sums,6))+' 升至 '+pct(share(boosted,6))+'。这是训练系数的占比，实际梯度还与预测有关。';
+  grid('ContrastMass',['地类','训练有效像素','原总权重占比','额外加权后占比','该类总权重倍数'],c.audit.labels.map((l,i)=>[l,num(mass[i]),pct(share(sums,i)),pct(share(boosted,i)),(boosted[i]/sums[i]).toFixed(2)+' 倍']));
+  $('ContrastFinding').textContent='对比同一分辨率的原模型，强调边界两侧差异后，七类边界 F1 从 '+pct(c.audit.rows.line_native.seven[1])+' 提高到 '+pct(c.audit.rows.line_pair.seven[1])+'，七类 mIoU 的变化区间跨零。道路边界更准，但面积 IoU 下降，保留原推理。';
   $('ContrastShow').hidden=false;
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
  }
+}
+if(d.landErrorDistance){
+ const a=d.landErrorDistance,sel=$('ErrorRangeMode'),cls=$('ErrorRangeClass');
+ const names={to_center:'SAM 融合分类',center_sharp:'FLUX.2 VAE 直接生成',to_center_boundary:'分类与生成复核',...lineNames,...contrastNames};
+ const sections=['1–2 像素','3–8 像素','超过 8 像素'],colors=['#16766c','#4c8dc0','#d17b31','#823e63'];
+ const sum=arr=>arr.reduce((x,y)=>x+y,0);
+ $('ErrorRange').hidden=false;
+ for(const k of a.arms)sel.add(new Option(names[k],k));
+ for(const name of a.labels.slice(1))cls.add(new Option(name,name));
+ function drawDistance(){
+  const c=a.rows[sel.value].classes[cls.value],cards=$('ErrorRangeBars');
+  cards.replaceChildren();
+  const pixels=[];
+  for(const [field,label,empty] of [['fp','误报','图内无该类真值'],['fn','漏检','图内无该类预测']]){
+   const values=c[field],total=sum(values),head=[...sections,empty],card=document.createElement('article');
+   const bar=document.createElement('div'),legend=document.createElement('div'),title=document.createElement('b');
+   bar.className='distance-bar';legend.className='mp-key';
+   title.textContent=label+' · '+num(total)+' 个像素';
+   values.forEach((v,j)=>{
+    const rate=total?v/total:0,part=document.createElement('i'),item=document.createElement('span'),dot=document.createElement('i');
+    dot.style.background=part.style.background=colors[j];part.style.width=100*rate+'%';
+    part.title=head[j]+' · '+num(v)+' 个像素';bar.append(part);
+    item.append(dot,head[j]+' '+pct(rate));legend.append(item);
+   });
+   card.append(title,bar,legend);cards.append(card);
+   pixels.push([label,...values.map(num),pct(total?(values[2]+values[3])/total:0)]);
+  }
+  grid('ErrorRangePixels',['像素数','1–2 像素','3–8 像素','超过 8 像素','图内无对应类别','8 像素内找不到同类'],pixels);
+  $('ErrorRangeNote').textContent=cls.value+'的实测 IoU 为 '+pct(c.iou)+'。假设依据真值消除 2 像素内的全部错误，理论值为 '+pct(c.oracle2)+'。扩大到 8 像素，理论值为 '+pct(c.oracle8)+'。';
+ }
+ sel.value='to_center_boundary';cls.value='道路';sel.onchange=cls.onchange=drawDistance;drawDistance();
+ grid('ErrorRangeLimit',['地图方案','实测七类 mIoU','假设修正 2 像素内错误','假设修正 8 像素内错误','此时距 80% 的缺口'],a.arms.map(k=>{
+  const m=a.rows[k].seven;
+  return [names[k],pct(m.iou),pct(m.oracle2),pct(m.oracle8),Math.max(0,80-100*m.oracle8).toFixed(2)+' 个百分点'];
+ }));
 }
 if(d.landLines){
  const c=d.landLines,stage={train:'三组同步训练',validation:'已验证影像',complete:c.audit?'已核验指令':'等待独立复核'}[c.stage];

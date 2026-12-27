@@ -2661,6 +2661,53 @@ if($d.paletteReview -and $d.landZones -and (Test-Path -LiteralPath $lineReviewFi
     Import-VerifiedMapGallery 'map-lines' $a.gallery $a.scores @('trace_raw','trace_auto','trace_guard','thin_guard')
     $d.mapLines=$a
 }
+$distanceFile=Join-Path $PSScriptRoot '../docs/LAND_ERROR_DISTANCE_AUDIT.json'
+if($d.paletteReview -and $d.landContrast.audit -and (Test-Path -LiteralPath $distanceFile)){
+    $cmd='cd work/runs/maps-v1/land-error-distance && sha256sum plan.json audit.json && base64 -w0 checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    $a=[IO.File]::ReadAllText($distanceFile)|ConvertFrom-Json -AsHashtable
+    $digest=(Get-FileHash -LiteralPath $distanceFile).Hash
+    $contrastFile=Join-Path $PSScriptRoot '../docs/LAND_CONTRAST_AUDIT.json'
+    $expected='to_center','center_sharp','to_center_boundary','line_native','line_thin','line_mass','line_pair'
+    if($proof.Count -ne 3 -or $a.plan -ne '7d61db06999be6160a2d60ecd93d6ab18f8d39e811e449aad20641757da0bf63' -or $digest -ne '817c4a7d60666cbd9715fe47d3ff098f0131ec3de6eaf8718f519b9550c6807a' -or
+       $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or
+       $a.contrast -ne (Get-FileHash -LiteralPath $contrastFile).Hash -or
+       $a.palette -ne (Get-FileHash -LiteralPath $reviewFile).Hash -or
+       $a.n -ne 1000 -or $a.groups -ne 79 -or $a.unique -ne 500 -or
+       $a.rows.Count -ne 7 -or ($a.arms -join ',') -ne ($expected -join ',') -or
+       ($a.radii -join ',') -ne '2,8' -or ($a.labels -join ',') -ne ($d.paletteReview.labels -join ',') -or
+       $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$digest  audit.json"){
+        throw 'Changed same-class distance analysis'
+    }
+    $stamp=ConvertFrom-MapPanelPayload $proof[2]
+    if($stamp.plan -ne $a.plan -or $stamp.sha -ne $digest){throw 'Missing distance replay'}
+    foreach($arm in $expected){
+        $ref=if($arm.StartsWith('line_')){$d.landContrast.audit.rows[$arm]}else{$d.paletteReview.rows[$arm]}
+        $m=$a.rows[$arm]
+        $mean=@(0.0,0.0,0.0)
+        foreach($i in 1..10){
+            $label=$a.labels[$i]
+            $v=$m.classes[$label]
+            $c=$ref.counts[$label]
+            if($c.n -ne 100 -or $c.empty -ne 20 -or $c.tp -ne $v.tp -or $c.empty_fp -ne $v.fp[3] -or
+               $v.fp.Count -ne 4 -or $v.fn.Count -ne 4 -or $c.fp -ne ($v.fp|Measure-Object -Sum).Sum -or
+               $c.fn -ne ($v.fn|Measure-Object -Sum).Sum){throw 'Changed distance counts'}
+            $hit=$c.tp
+            $union=$c.tp+$c.fp+$c.fn
+            foreach($j in 0..2){
+                if($j -gt 0){$hit+=$v.fn[$j-1];$union-=$v.fp[$j-1]}
+                $field=@('iou','oracle2','oracle8')[$j]
+                if([math]::Abs($v[$field]-$hit/$union) -gt 1e-10){throw 'Inconsistent error accounting'}
+                if($i -le 7){$mean[$j]+=$hit/$union/7}
+            }
+        }
+        foreach($j in 0..2){
+            $field=@('iou','oracle2','oracle8')[$j]
+            if([math]::Abs($m.seven[$field]-$mean[$j]) -gt 1e-10){throw 'Incorrect distance average'}
+        }
+    }
+    $d.landErrorDistance=$a
+}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){
