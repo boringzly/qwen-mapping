@@ -2936,7 +2936,7 @@ if($d.maskLimits -and (Test-Path -LiteralPath $consensusFile)){
     $d.landConsensus=$a
 }
 function Read-CheckedStudy([string]$Folder,[string]$Name,[string]$Hash,[string]$Seal,[int]$Lines){
-    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','cd-geometry','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
+    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','cd-geometry','cd-regimes','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
     $file=Join-Path $PSScriptRoot "../docs/$($Name)_AUDIT.json"
     if(!(Test-Path -LiteralPath $file)){return}
     if($Hash -ne (Get-FileHash -LiteralPath $file).Hash){throw "Changed archive $Folder"}
@@ -3208,6 +3208,50 @@ fi
     $summary.audit=$a
 }
 Add-ChangeIslands
+$bySize=Read-CheckedStudy 'cd-regimes' 'CHANGE_REGIMES' 'f98d551d743a32e201f612a4a7ed6f6c6395f55132a20f42d019bc9e8bef1e73' 'afd7a49febb7f8d97fe314fca62b28860c440d9d3963a628de0546eb5d54329f' 2
+if($bySize -and $d.islands.audit){
+    $original=$d.islands.audit
+    if($bySize.parent -ne $original.plan -or $bySize.plan -ne '2e0e2e53db36c218b2c3f012cba828c60e8d9832deaad56277afc3a1d2fcf377' -or
+       $bySize.reference -ne '9ebe82e66a37473509af278bff896c0220210e076883b2c529064ea4d2192244' -or $bySize.val -ne $original.val -or
+       $bySize.predictions -ne $original.predictions -or $bySize.n -ne 22248 -or
+       $bySize.threshold -ne .5 -or $bySize.small -ne .01 -or $bySize.rows.Count -ne 3 -or
+       $bySize.primary -ne 'p_visual_kd proposal_small - compact' -or
+       ($bySize.arms -join ',') -ne 'both_small,crossing,both_large,proposal_small'){
+        throw 'Unexpected foreground-size comparison'
+    }
+    foreach($job in 'p_visual_kd','p_all','q_vision'){
+        $v=$bySize.rows[$job]
+        $ref=$original.rows[$job]
+        if($v.weights -ne $ref.weights -or $v.det -ne $ref.det -or $v.pieces.Count -ne 4){
+            throw 'Wrong change model for size comparison'
+        }
+        foreach($arm in $bySize.arms){
+            $q=$v.pieces[$arm]
+            if($q.eligible -ne $q.empty+$q.small_n+$q.large_n -or
+               $q.tp_large -ne $q.change.areas.large.tp-$v.baseline.areas.large.tp -or
+               $q.fp_large -ne $q.change.areas.large.fp-$v.baseline.areas.large.fp -or
+               $q.change.blank -ne $v.baseline.blank -or $q.vs_base.empty.added -or $q.vs_base.empty.removed){
+                throw 'Different change subset'
+            }
+            $item=@{change=$q.change;vs_control=$q.vs_base;vs_qwen=$q.vs_base}
+            Test-ChangeComparison $item $v.baseline $v.baseline $d.joint.tiles $limits
+        }
+        $b=$v.pieces
+        if($b.proposal_small.eligible -ne $b.both_small.eligible+$b.crossing.eligible -or
+           $b.proposal_small.eligible+$b.both_large.eligible -ne $ref.joint+$ref.match){
+           throw 'Invalid coverage by predicted mask size'
+        }
+        foreach($field in $limits+@('small_miss','tiny_miss','blank','disjoint')){
+            $n=$v.baseline[$field]
+            if($n -ne $ref.baseline[$field] -or $v.bounded[$field] -ne $ref.modes.bounded.change[$field] -or
+               $b.proposal_small.change[$field]-$n -ne $b.both_small.change[$field]+$b.crossing.change[$field]-2*$n -or
+               $v.bounded[$field] -ne $b.proposal_small.change[$field]+$b.both_large.change[$field]-$n){
+                throw 'Non-additive change error counts'
+            }
+        }
+    }
+    $d.islands.regimes=$bySize
+}
 $pairedMaps=@{}
 foreach($source in 'reader','paths'){
     if($source -eq 'reader'){

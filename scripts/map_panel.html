@@ -608,6 +608,15 @@
 <div class="scroll" id="mpIslandDelta"></div>
 <div class="scroll" id="mpIslandPaired"></div>
 <p class="small">全漏、找回、达到 50% IoU 的对数都限于 3,964 对小变化。改动和回退按全量影像与“只限面积”方案比较。两张差值表分别以原调度和只限面积为基准。同一份 4B 权重按影像对配对比较，方括号内为 95% 区间，IoU 差值单位为百分点。</p>
+<div id="mpRegimes" hidden>
+<h4>原预测与候选的面积会影响结果吗？</h4>
+<p class="small">每行只在指定范围内补回分离小斑块并限面积，其他影像对保留原调度。小指预测面积不超过图幅 1%，大指超过 1%。按补回前的候选面积分组，未用真值选方案。每行指标都在全部 22,248 对上复算，最后一行合并前两行。</p>
+<p id="mpRegimeNote"></p>
+<div class="scroll" id="mpRegimeScores"></div>
+<div class="scroll" id="mpRegimeErrors"></div>
+<div class="scroll" id="mpRegimeSize"></div>
+<p class="small">第二张表为相对原调度的六项误报增减。第三张表列出入组影像对的真值构成、其中较大变化影像上命中与误报像素的增减。真值仅用于统计。</p>
+</div>
 </div>
 </details>
 <details id="mpCDGap" hidden>
@@ -2443,6 +2452,17 @@ if(d.islands){
     const m=r.modes[k],e=m.vs_shrink;
     return [names[k],fmt(e.all),fmt(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.change.areas.small.half-ref.areas.small.half)];
    }));
+   if(s.regimes){
+    $('Regimes').hidden=false;
+    const arms=s.regimes.arms, names={both_small:'原小、候选小',crossing:'原大、候选小',both_large:'原大、候选大',proposal_small:'所有小候选'};
+    const parts=s.regimes.rows[pick.value].pieces, p=parts.proposal_small;
+    const alt=parts.both_large;
+    const build=fn=>arms.map(k=>[names[k],...fn(parts[k])]);
+    $('RegimeNote').textContent='主比较只替换小候选。相对原调度，变化 IoU 差值 '+fmt(p.vs_base.all)+'，小变化 IoU 差值 '+fmt(p.vs_base.small)+'，单位为百分点，方括号内为 95% 配对区间。探索性对照只替换两边都大的预测，小变化 IoU 差值 '+fmt(alt.vs_base.small)+'，整体差值 '+fmt(alt.vs_base.all)+'。较大变化达到 50% IoU 的从 '+num(r.baseline.areas.large.half)+' 对变为 '+num(alt.change.areas.large.half)+' 对。';
+    grid('RegimeScores',['替换范围','符合条件','变化 IoU','小变化 IoU','较大变化 IoU','小变化全漏','小变化达标'],build(z=>[num(z.eligible),pct(z.change.cd),pct(z.change.small),pct(z.change.areas.large.iou),num(z.change.small_miss),num(z.change.areas.small.half)]));
+    grid('RegimeErrors',['替换范围','误报空图','≥0.1% 空图','≥1% 空图','空图误报像素','小变化误报像素','总误报像素'],build(z=>['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(k=>num(z.vs_base.fp_delta[k]))));
+    grid('RegimeSize',['替换范围','无变化','小变化','较大变化','较大变化命中增减','较大变化误报增减'],build(z=>[z.empty,z.small_n,z.large_n,z.tp_large,z.fp_large].map(num)));
+   }
   };
   pick.onchange();
  }
