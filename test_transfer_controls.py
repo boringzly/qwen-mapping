@@ -6,6 +6,16 @@ from scripts.transfer_controls import TARGETS, difference, localization
 
 
 class ControlTest(unittest.TestCase):
+    def test_change_review_strong_is_weight_only(self):
+        from scripts.transfer_agreement import TEACHERS
+        for prefix in ("p_", "q_"):
+            self.assertEqual(TEACHERS[prefix+"strong"], "both")
+            self.assertEqual(difference(prefix+"both", prefix+"strong"), "weight")
+            for name in ("both", "all", "change"):
+                self.assertEqual(TEACHERS[prefix+name], name)
+            self.assertNotIn(prefix+"vision", TEACHERS)
+            self.assertNotIn(prefix+"sam", TEACHERS)
+
     def test_match(self):
         for target,controls in TARGETS.items():
             for source in controls:

@@ -385,6 +385,13 @@
 <p class="small">四组共用一套图例和 FLUX.2 VAE。分别使用原分类分支或经相对校正训练的 SAM 融合分支，生成前保留地类概率或加大候选类别之间的差距。原分支未锐化组复用已封存的边界加权结果。只训练另三组的地图修正层。</p>
 <div class="scroll" id="mpPaletteScores"></div><div class="scroll" id="mpPaletteEffects"></div>
 <div class="scroll" id="mpPaletteEdits"></div>
+<p id="mpPaletteSummary"></p>
+<div id="mpPaletteReviewed" hidden>
+<b>让生成地图复核 SAM 分类图</b>
+<p class="small">检验改进生成后，对同一分类图的复核是否也更准。三组均按现有规则保留图例色距不超过 48 且 9×9 邻域内出现过的类别，其余位置沿用分类。按下方按钮可同时查看原自动方式和新方案。</p>
+<div class="scroll" id="mpReviewedScores"></div>
+<div class="scroll" id="mpReviewedEffects"></div>
+</div>
 <div id="mpPalettePrompt" hidden><label>对照方案 <select id="mpPalettePick"></select></label>
 <button id="mpPaletteShow" type="button">查看当前地类的地图和掩膜</button></div>
 </section>
@@ -1502,6 +1509,7 @@ if(d.guidance){
   };
  }
 }
+const reviewedNames={guard_original_sharp:'复核 · 原分支锐化',guard_center_soft:'复核 · SAM 原概率',guard_center_sharp:'复核 · SAM 锐化'};
 const paletteNames={original_sharp:'原分类分支 · 锐化',center_soft:'SAM 引导 · 原概率',center_sharp:'SAM 引导 · 锐化'};
 if(d.paletteGuide){
  const p=d.paletteGuide,stage={train:'三组同步训练步数',validation:'已解码影像',complete:p.audit?'已核验指令':'等待复核'}[p.stage];
@@ -1517,6 +1525,19 @@ if(d.paletteGuide){
    $('PalettePick').add(new Option(label,k));
    return [label,pct(v.near/v.valid),pct(v.band_wrong/v.band),num(v.corrected),num(v.damaged),num(v.corrected-v.damaged)];
   }));
+  const before=a.rows.code_boundary,after=a.rows.center_sharp;
+  $('PaletteSummary').textContent='直接生成地图的七类 mIoU 从 '+pct(before.seven[0])+' 升至 '+pct(after.seven[0])+'，边界 F1 从 '+pct(before.seven[1])+' 升至 '+pct(after.seven[1])+'。空标指令误报像素从 '+num(emptyPixels(before))+' 增至 '+num(emptyPixels(after))+'。';
+  if(d.paletteReview){
+   const r=d.paletteReview;
+   $('PaletteReviewed').hidden=false;
+   decoderScores('ReviewedScores',r,{to_center:'冻结的 SAM 融合分类图',to_center_boundary:'原自动方式',...reviewedNames});
+   const pairs=[];
+   for(const [k,label] of Object.entries(reviewedNames)){
+    $('PalettePick').add(new Option(label,k));
+    for(const [ref,name] of [['to_center_boundary','原自动方式'],['to_center','分类图'],[k.slice(6),'直接生成图']])pairs.push([label+' 相对'+name,k+' − '+ref]);
+   }
+   samplingEffects('ReviewedEffects',r,pairs);
+  }
   $('PalettePrompt').hidden=false;
  }
 }
@@ -1592,7 +1613,7 @@ if(d.latentDecoded?.audit){
  const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
  const more={supported:'拒绝邻域外类别',projected:'邻域内最近色',strict:'邻域和色距双重检查',rotated_strict:'旋转后双重检查'};
  const learned=d.codeLoss?.audit,guide=d.paletteGuide?.audit;
- const labels={...names,...(p?more:{}),...(learned?codeNames:{}),...(d.codeCheck?guardedNames:{}),...(d.samCodeCheck?otherChecks:{}),...(guide?paletteNames:{})},sel=$('LatentMode'),example=$('LatentExample');
+ const labels={...names,...(p?more:{}),...(learned?codeNames:{}),...(d.codeCheck?guardedNames:{}),...(d.samCodeCheck?otherChecks:{}),...(guide?paletteNames:{}),...(d.paletteReview?reviewedNames:{})},sel=$('LatentMode'),example=$('LatentExample');
  $('LatentReview').hidden=false;jumpTo('LatentStudy','SeeLatent');
  const b=a.rows.both,c=a.rows.semantic,g=a.rows.generated;
  $('LatentFinding').textContent='七类 mIoU 依次为既有分割专家 '+pct(b.seven[0])+'、联合训练的分类分支 '+pct(c.seven[0])+'、局部修正生成图 '+pct(g.seven[0])+'。生成图相对只旋转修正量，'+comparePP(a.effects['generated − rotated']);
@@ -1608,12 +1629,12 @@ if(d.latentDecoded?.audit){
  d.fusionGallery.forEach((v,i)=>example.add(new Option(v.prompt,i)));
  function showLatent(){
   const i=+example.value,k=sel.value,v=d.fusionGallery[i],out=v.arms[k],row=cases[i];
-  const aligned=paletteNames[k]?'code_boundary':otherChecks[k]?k.slice(0,k.lastIndexOf('_')):guardedNames[k]?k.replace('checked_','code_'):codeNames[k]?'generated':k==='semantic'?'both':'semantic';
-  const compare=v.arms[aligned],effect=(paletteNames[k]?guide:otherChecks[k]?d.samCodeCheck:guardedNames[k]?d.codeCheck:codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
-  const reference=codeNames[aligned]||({to_center:'相对校正',mix_local:'局部偏移'})[aligned]||(aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支');
+  const aligned=reviewedNames[k]?'to_center_boundary':paletteNames[k]?'code_boundary':otherChecks[k]?k.slice(0,k.lastIndexOf('_')):guardedNames[k]?k.replace('checked_','code_'):codeNames[k]?'generated':k==='semantic'?'both':'semantic';
+  const compare=v.arms[aligned],effect=(reviewedNames[k]?d.paletteReview:paletteNames[k]?guide:otherChecks[k]?d.samCodeCheck:guardedNames[k]?d.codeCheck:codeNames[k]?learned:more[k]?p:a).effects[k+' − '+aligned];
+  const reference=codeNames[aligned]||({to_center_boundary:'原自动方式',to_center:'相对校正',mix_local:'局部偏移'})[aligned]||(aligned==='both'?'原联合监督':aligned==='generated'?'原始生成图':'分类分支');
   const panels=[['遥感原图',row.image],['人工地图标签',row.label],[reference+'地图',compare.map],[labels[k],out.map],
     ['指令真值',row.truth],[reference+'掩膜',compare.mask],['本组掩膜',out.mask],['本组误差',out.errors]];
-  const rawKey=otherChecks[k]?'code_'+k.split('_').pop():guardedNames[k]?aligned:k;
+  const rawKey=reviewedNames[k]?k.slice(6):otherChecks[k]?'code_'+k.split('_').pop():guardedNames[k]?aligned:k;
   const raw=data.raw?.[i]?.[rawKey];
   if(raw)panels.push(['生成模型输出的原始颜色',raw]);
   $('LatentCI').textContent=effect?'相对'+reference+'，'+comparePP(effect):'此组为旋转对照。主要配对结果见上表。';

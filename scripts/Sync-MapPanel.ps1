@@ -30,8 +30,32 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
            [Math]::Abs(($score.cd-$ref.cd)*100-$effect.all[0]) -gt 1e-8){throw "Change effect mismatch $name"}
     }
 }
+function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Source,[string[]]$Arms) {
+    $paths=@{'land-code-check'='private-code-loss-raw.json';'palette-review'='private-palette-raw.json'}
+    if(!$paths[$Study] -or $Hash -cnotmatch '^[0-9a-f]{64}$'){throw 'Unexpected color preview'}
+    $rawFile=Join-Path $Dir $paths[$Study]
+    if(!(Test-Path -LiteralPath $rawFile) -or (Get-FileHash -LiteralPath $rawFile).Hash -ne $Hash){
+        $tmp="$rawFile.$PID.tmp"
+        try{
+            & $Connect -Download "work/runs/maps-v1/$Study/private-raw.json" -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $Hash){throw 'Unverified generated color previews'}
+            [IO.File]::Move($tmp,$rawFile,$true)
+        }finally{
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $rawBundle=[IO.File]::ReadAllText($rawFile)|ConvertFrom-Json -AsHashtable
+    if($rawBundle.source -ne $Source -or $rawBundle['items'].Count -ne 10){throw 'Wrong preview source'}
+    foreach($i in 0..9){
+        foreach($arm in $Arms){
+            $image=$rawBundle['items'][$i][$arm]
+            if($image -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid map preview'}
+            $d.latentDecoded.raw[$i][$arm]=$image
+        }
+    }
+}
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -1407,26 +1431,7 @@ if($d.codeLoss.audit -and $d.latentDecoded.projection -and (Test-Path -LiteralPa
         }
     }
     Import-VerifiedMapGallery 'land-code-check' $a.gallery $a.scores @('checked_plain','checked_boundary')
-    $rawFile=Join-Path $Dir 'private-code-loss-raw.json'
-    if(!(Test-Path -LiteralPath $rawFile) -or (Get-FileHash -LiteralPath $rawFile).Hash -ne $a.raw){
-        $tmp="$rawFile.$PID.tmp"
-        try{
-            & $Connect -Download 'work/runs/maps-v1/land-code-check/private-raw.json' -Destination $tmp
-            if((Get-FileHash -LiteralPath $tmp).Hash -ne $a.raw){throw 'Unverified generated color previews'}
-            [IO.File]::Move($tmp,$rawFile,$true)
-        }finally{
-            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
-        }
-    }
-    $rawBundle=[IO.File]::ReadAllText($rawFile)|ConvertFrom-Json -AsHashtable
-    if($rawBundle.source -ne $a.source -or $rawBundle['items'].Count -ne 10){throw 'Wrong preview source'}
-    foreach($i in 0..9){
-        foreach($arm in 'code_plain','code_boundary','code_class','code_joint'){
-            $image=$rawBundle['items'][$i][$arm]
-            if($image -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid map preview'}
-            $d.latentDecoded.raw[$i][$arm]=$image
-        }
-    }
+    Import-VerifiedColorPreviews 'land-code-check' $a.raw $a.source @('code_plain','code_boundary','code_class','code_joint')
     $d.codeCheck=$a
 }
 $joinedFile=Join-Path $PSScriptRoot '../docs/SAM_CODE_CHECK_AUDIT.json'
@@ -1452,6 +1457,42 @@ if($d.codeCheck -and $d.registration.audit -and $d.mixer.audit -and (Test-Path -
     }
     Import-VerifiedMapGallery 'sam-code-check' $a.gallery $a.scores @('to_center_plain','to_center_boundary','mix_local_plain','mix_local_boundary')
     $d.samCodeCheck=$a
+}
+$reviewFile=Join-Path $PSScriptRoot '../docs/PALETTE_REVIEW_AUDIT.json'
+if($d.paletteGuide.audit -and $d.samCodeCheck -and (Test-Path -LiteralPath $reviewFile)){
+    $command='cd work/runs/maps-v1/palette-review && test "$(wc -l < verified.sha256)" -eq 6 && sha256sum -c --status verified.sha256 && sha256sum plan.json index.json scores.json audit.json private-gallery.json private-raw.json'
+    $proof=@((& $Connect -Command $command) -split '\r?\n' | Where-Object { $_ })
+    $a=[IO.File]::ReadAllText($reviewFile)|ConvertFrom-Json -AsHashtable
+    $source=$d.paletteGuide.audit
+    if($proof.Count -ne 6 -or $a.plan -ne '80b12eedf2267628e95937fed9d918b0df9192b9e4f3236805b1503087585dbf' -or
+       $a.reference -ne 'c399c221d10d9ef0948d5ec5dd272ebc74c0f20f9ed13ac943843c61efd427a4' -or
+       $a.control -ne (Get-FileHash -LiteralPath $joinedFile).Hash -or
+       $a.source_scores -ne $source.scores -or $a.weights -ne $source.weights -or
+       $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or $a.groups -ne 79 -or $a.unique -ne 500 -or
+       $a.n -ne 1000 -or $a.effects.Count -ne 11 -or $a.rows.Count -ne 8 -or $a.edits.Count -ne 3 -or
+       $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$($a.index)  index.json" -or
+       $proof[2] -ne "$($a.scores)  scores.json" -or
+       $proof[3] -ne "$((Get-FileHash -LiteralPath $reviewFile).Hash)  audit.json" -or
+       $proof[4] -ne "$($a.gallery)  private-gallery.json" -or $proof[5] -ne "$($a.raw)  private-raw.json"){
+        throw 'Unverified map review'
+    }
+    $guides=@('original_sharp','center_soft','center_sharp')
+    foreach($name in @('to_center','to_center_boundary')+$guides){
+        $ref=if($name -eq 'to_center_boundary'){$d.samCodeCheck.rows[$name]}else{$source.rows[$name]}
+        foreach($j in 0,1){
+            if($a.rows[$name].seven[$j] -ne $ref.seven[$j]){throw 'Different review baseline'}
+        }
+    }
+    $guarded=@($guides|ForEach-Object {"guard_$_"})
+    foreach($name in $guarded){
+        if(!$a.effects["$name − to_center_boundary"] -or !$a.effects["$name − to_center"] -or
+           !$a.effects["$name − $($name.Substring(6))"] -or $a.edits[$name].valid -ne $source.edits.center_sharp.valid){
+            throw 'Different map contrasts'
+        }
+    }
+    Import-VerifiedMapGallery 'palette-review' $a.gallery $a.scores $guarded
+    Import-VerifiedColorPreviews 'palette-review' $a.raw $a.reference $guides
+    $d.paletteReview=$a
 }
 $transfer=(& $Connect -Command @'
 cd work/runs/maps-v1/transfer-fusion/land 2>/dev/null || exit 0
