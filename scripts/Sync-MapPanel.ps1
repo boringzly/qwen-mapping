@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -770,7 +770,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-latent','land-code-loss','palette-guidance-v3'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-latent','land-code-loss','palette-guidance-v3'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -778,7 +778,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -834,6 +834,20 @@ fi
                 }
             }
         }
+        if($Study -eq 'land-context-v2'){
+            $archive=Join-Path $PSScriptRoot '../docs/LAND_CONTEXT_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            if($lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               $a.source -ne 'a5e38fa4a3202d14bef7c6b588a8301fe51b79007f0331efd76046efd8712b09' -or
+               !$d.registration.audit -or $a.offsets -ne $offsetAudit -or
+               !$a.effects['region_area − region_pool'] -or !$a.effects['region_pool − cell_only'] -or
+               !$a.effects['region_area − to_center'] -or
+               $a.rows.to_center.seven[0] -ne $d.registration.audit.rows.to_center.seven[0] -or
+               $a.rows.to_center.seven[1] -ne $d.registration.audit.rows.to_center.seven[1]){
+                throw 'Unverified regional decoder results'
+            }
+        }
         if($Study -eq 'land-cross'){$pairs=21;$expectedRows=6}
         if($Study -eq 'land-latent'){$pairs=7}
         if($Study -eq 'land-code-loss'){$pairs=13;$expectedRows=$Arms.Count+2}
@@ -865,7 +879,7 @@ fi
            ($Key -eq 'registration' -and ($a.offsets -ne $offsetAudit -or
               $digest -ne '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_REGISTRATION_AUDIT.json')).Hash -ne $digest)) -or
-           ($Key -in 'mixer','cross','groupOffsets' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
+           ($Key -in 'mixer','cross','groupOffsets','landContext' -and ($a.cache.index -ne $d.samLand.index -or $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100)) -or
            ($Key -eq 'mixer' -and ($digest -ne 'ef8fd0cc1b458fa7673aeafa32b958d9422af70df8c629665049f44e8989d965' -or
               (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot '../docs/LAND_MIXER_AUDIT.json')).Hash -ne $digest)) -or
            ($Key -eq 'groupOffsets' -and (!$d.registration.audit -or $a.offsets -ne $offsetAudit -or
@@ -1027,6 +1041,8 @@ Add-MapDecoderStudy 'land-cross' 'cross' 'bc305e436aa400da23ac612ebafd635b878ca1
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('raw_fixed','raw_local','center_fixed','center_local') 4552
 Add-MapDecoderStudy 'land-group' 'groupOffsets' 'de9a7b877738a5c337310ce9e136fbb442ae4f4fbb326a7687ef38f61d0ac3f8' `
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('own_only','peer_tight','peer_all') 4552
+Add-MapDecoderStudy 'land-context-v2' 'landContext' 'e7996d9c6e71068a54b7b379d6a07c0772fab871604b41d8494aae883e9e9b8a' `
+    '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('cell_only','region_pool','region_area') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
