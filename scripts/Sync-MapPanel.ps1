@@ -2936,7 +2936,7 @@ if($d.maskLimits -and (Test-Path -LiteralPath $consensusFile)){
     $d.landConsensus=$a
 }
 function Read-CheckedStudy([string]$Folder,[string]$Name,[string]$Hash,[string]$Seal,[int]$Lines){
-    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
+    if($Folder -notin 'cd-balance','cd-components','cd-size','cd-presence','cd-geometry','land-recovery/reader','land-recovery/paths'){throw 'Unexpected study'}
     $file=Join-Path $PSScriptRoot "../docs/$($Name)_AUDIT.json"
     if(!(Test-Path -LiteralPath $file)){return}
     if($Hash -ne (Get-FileHash -LiteralPath $file).Hash){throw "Changed archive $Folder"}
@@ -3053,6 +3053,68 @@ if($presence -and $d.sizeStudy){
         }
     }
     $d.presenceStudy=$presence
+}
+$geometry=Read-CheckedStudy 'cd-geometry' 'CHANGE_GEOMETRY' '37348d90cb67fba6d4cca16af289633401bc64f28b26a0c4f0aa682f38fc2bbf' '01239307db7f9a4fd932184d0d3e967a500893890bedcb37204231d56902debb' 4
+if($geometry -and $d.presenceStudy){
+    $g=$geometry
+    if($g.plan -ne '006a9cb1f0c934f70d25a98bae76a0927a90483e5cca953e4c3dfd94d0242b42' -or $g.reference -ne 'e76a297766e0f5abbb793308b66bad0100dcf1498b82ed78e24a67fd089edafc' -or
+       $g.parent -ne $presence.plan -or $g.job -ne 'p_visual_kd' -or $g.val -ne $presence.val -or
+       $g.n -ne 22248 -or $g.small -ne 3964 -or $g.threshold -ne 0.5 -or $g.connectivity -ne 8 -or
+       $g.distance -ne 'chessboard' -or $g.rows.Count -ne 3 -or ($g.bins -join ',') -ne 'blank,1-2,3-8,9-32,33+'){
+        throw 'Wrong geometry report'
+    }
+    $expected=@()
+    foreach($method in 'confirm','stable','shrink'){
+        $ctx=$presence.rows.p_visual_kd.modes[$method]
+        foreach($directionGeo in 'lost','gained'){
+            $entry=$g.rows[$method][$directionGeo]
+            $geoTransitions=$ctx.transitions
+            $blank=$geoTransitions[$directionGeo+'_blank']
+            $other=$geoTransitions[$directionGeo+'_disjoint']
+            if($entry.blank -ne $blank -or $entry.gap_blank -ne $blank -or $entry.n -ne $blank+$other -or
+               $entry.partial+$entry.separate -ne $other -or $entry.from_match+$entry.from_joint -ne $entry.n -or
+               $entry.to_control+$entry.to_equal -ne $entry.n -or
+               $entry.'gap_1-2'+$entry.'gap_3-8'+$entry.'gap_9-32'+$entry.'gap_33+' -ne $other){
+                throw 'Unexpected geometry counts'
+            }
+            if($method -eq 'confirm'){
+                foreach($kind in 'blank','partial','separate'){
+                    if($entry[$kind] -gt 0){$expected+=($directionGeo+'_'+$kind)}
+                }
+            }
+        }
+    }
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/cd-geometry && sha256sum private-gallery.json private-index.json plan.json') -split '\r?\n'|Where-Object {$_})
+    if($proof.Count -ne 3 -or $proof[0] -ne "$($g.gallery)  private-gallery.json" -or
+       $proof[1] -ne "$($g.index)  private-index.json" -or $proof[2] -ne "$($g.plan)  plan.json"){
+        throw 'Changed transition gallery'
+    }
+    $place=Join-Path $Dir 'private-change-geometry.json'
+    if(!(Test-Path -LiteralPath $place) -or (Get-FileHash -LiteralPath $place).Hash -ne $g.gallery){
+        $tmp="$place.$PID.tmp"
+        try{
+            & $Connect -Download 'work/runs/maps-v1/cd-geometry/private-gallery.json' -Destination $tmp
+            if((Get-FileHash -LiteralPath $tmp).Hash -ne $g.gallery){throw 'Changed geometry gallery'}
+            [IO.File]::Move($tmp,$place,$true)
+        }finally{
+            if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+        }
+    }
+    $geometryGallery=[IO.File]::ReadAllText($place)|ConvertFrom-Json -AsHashtable
+    if($geometryGallery.Count -ne $expected.Count -or $g.examples.Count -ne $expected.Count){throw 'Incomplete case gallery'}
+    foreach($k in $expected){
+        $item=$geometryGallery[$k]
+        if(!$item.prompt -or $k -notin $g.examples -or $item.source -notin 'joint','match' -or
+           $item.expert -notin 'control','equal' -or $item.old.Count -ne 5 -or $item.new.Count -ne 5 -or
+           $item.old[3] -ne $item.new[3] -or $item.old[4] -ne $item.new[4] -or
+           $item.old[4] -notin 262144,1048576 -or $item.old[3] -le 0 -or $item.old[3]*100 -gt $item.old[4] -or
+           (($k -like 'lost_*') -ne ($item.old[0] -gt 0)) -or (($k -like 'gained_*') -ne ($item.new[0] -gt 0)) -or
+           (($k -like '*_blank') -ne ($null -eq $item.gap))){throw 'Unmatched geometry case'}
+        foreach($f in 'before','after','truth','original','candidate'){
+            if($item[$f] -cnotmatch '^data:image/png;base64,iVBORw0KGgo'){throw 'Invalid geometry preview'}
+        }
+    }
+    $d.changeGeometry=@{audit=$g;photos=$geometryGallery}
 }
 $pairedMaps=@{}
 foreach($source in 'reader','paths'){

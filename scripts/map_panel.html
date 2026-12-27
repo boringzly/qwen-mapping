@@ -596,6 +596,21 @@
 <div class="scroll" id="mpCDTransitions" hidden></div>
 <p class="small">固定 22,248 对，其中小变化 3,964 对、空图 12,603 对。小变化按真值面积不超过 1% 且非空统计。全漏指预测与真值零重合。误报列中的 0.1%、1% 为预测占空图面积至少达到该比例的图数。各组均保持原阈值。</p>
 </details>
+<details id="mpCDGap" hidden>
+<summary>小变化在哪一步漏掉了？看同一位置的两期影像和掩膜</summary>
+<p id="mpGapNote"></p>
+<div class="scroll" id="mpGapStats"></div>
+<p class="small">从命中一侧的掩膜中，找出与真值相交的八连通区域。若另一侧仍覆盖这些区域的一部分，计入“仍有重合”。“最近距离”取全图任一漏检侧的预测点到任一真值点的最少八邻域步数。未预测时不计算距离。统计不判断配准质量。</p>
+<div class="scroll" id="mpGapRange"></div>
+<div class="flex"><label>双确认案例 <select id="mpGapPick"></select></label>
+<label>同步查看 <select id="mpGapWindow"><option value="0">全图</option><option value="256">256 像素</option><option value="128" selected>128 像素</option></select></label>
+<button type="button" id="mpGapReset">回到命中位置</button></div>
+<p id="mpGapPrompt"></p>
+<div class="mp-grid" id="mpGapImages"></div>
+<div class="mp-key"><span><i style="background:#fff"></i>正确命中</span><span><i style="background:#f59135"></i>误报</span><span><i style="background:#3097f0"></i>漏检</span><span><i style="background:#000"></i>正确背景</span></div>
+<p class="small" id="mpGapLocation"></p>
+<p class="small">点击任一图可同步定位，查看其他斑块。每个非空分组取验证顺序中的第一对，窗口初始位置取最靠近命中像素中心的命中点。只用于结果查看。对照采用原 auto-compact 与双确认，未替换默认推理。</p>
+</details>
 <details id="mpDualCD" hidden open>
 <summary>双时相专家复核 · 12 份 4B 权重</summary>
 <section id="mpCompact" hidden>
@@ -2386,6 +2401,71 @@ if(d.temporalBalance?.audit&&d.changeComponents?.audit){
  };
  pick.onchange();
 }
+if(d.changeGeometry){
+ const {audit:a,photos}=d.changeGeometry,pick=$('GapPick'),mode=$('GapWindow'),box=$('GapImages');
+ const names={confirm:'双确认',stable:'保持空与非空',shrink:'保持空与非空且面积不增'},direction={lost:'新增全漏',gained:'找回'},kind={blank:'未命中侧为空',partial:'仍有重合',separate:'完全分离'};
+ const source={joint:'联合解码',match:'局部匹配',control:'前景权重 5',equal:'正负等权'};
+ $('CDGap').hidden=false;
+ const lost=a.rows.confirm.lost;
+ $('GapNote').textContent='高视觉学习率、双专家监督的 p_visual_kd。双确认新增全漏 '+num(lost.n)+' 对，其中 '+num(lost.blank)+' 对变为空掩膜，'+num(lost.partial)+' 对仍覆盖原命中区域的一部分，'+num(lost.separate)+' 对完全离开原命中区域。同期找回 '+num(a.rows.confirm.gained.n)+' 对。';
+ $('GapNote').textContent+=' 其中最近预测距真值超过 32 像素的有 '+num(lost['gap_33+'])+' 对。统一外扩 8 像素最多只能找回 '+num(lost['gap_1-2']+lost['gap_3-8'])+' 对，实际还要考虑新增误报。';
+ const byMode=Object.entries(names).flatMap(([k,label])=>Object.entries(direction).map(([type,word])=>[label,word,a.rows[k][type]]));
+ grid('GapStats',['相对原调度','小变化','合计','空掩膜','仍有重合','完全分离','原联合解码','原局部匹配'],byMode.map(([lab,word,r])=>[lab,word,...[r.n,r.blank,r.partial,r.separate,r.from_joint,r.from_match].map(num)]));
+ grid('GapRange',['最近距离（像素）','小变化','无预测','1–2','3–8','9–32','超过 32'],byMode.map(([lab,word,r])=>[lab,word,...a.bins.map(b=>num(r['gap_'+b]))]));
+ for(const t of ['lost','gained'])for(const g of ['partial','separate','blank']){
+  const k=t+'_'+g;
+  if(photos[k])pick.add(new Option(direction[t]+' · '+kind[g]+'（'+a.rows.confirm[t][g]+' 对）',k));
+ }
+ let generation=0,current=null;
+ function renderAt(x,y){
+  if(!current)return;
+  const {images,side}=current,span=+mode.value||side;
+  const offset=v=>Math.max(0,Math.min(side-span,Math.round(v-span/2)));
+  current.center=[x,y];const l=offset(x),top=offset(y);
+  box.querySelectorAll('canvas').forEach((el,i)=>{
+   el.width=span;el.height=span;
+   el.getContext('2d').drawImage(images[i],l,top,span,span,0,0,span,span);
+   el.onclick=e=>{
+    const rect=el.getBoundingClientRect(),px=l+(e.clientX-rect.left)*span/rect.width,py=top+(e.clientY-rect.top)*span/rect.height;
+    if(!+mode.value)mode.value='128';
+    renderAt(px,py);
+   };
+  });
+  $('GapLocation').textContent='原图 '+side+' × '+side+'，当前窗口左上角 ('+l+', '+top+')，边长 '+span+' 像素。';
+ }
+ $('GapReset').onclick=()=>{if(current)renderAt(...current.focus)};
+ mode.onchange=()=>{if(current)renderAt(...current.center)};
+ pick.onchange=async()=>{
+  const gen=++generation,k=pick.value,r=photos[k],loss=k.startsWith('lost_');
+  current=null;box.replaceChildren();$('GapLocation').textContent='正在载入同图结果…';
+  $('GapPrompt').textContent=r.prompt+' · 原调度采用'+source[r.source]+'，双确认采用'+source[r.expert]+'。真值 '+num(r.old[3])+' 像素，命中 '+num(r.old[0])+' → '+num(r.new[0])+' 像素。'+(r.gap==null?'未命中侧无预测。':'未命中侧离真值最近 '+num(r.gap)+' 像素。');
+  const images=['before','after','truth','original','candidate'].map(f=>{const im=new Image();im.src=r[f];return im});
+  try{
+   await Promise.all(images.map(im=>im.decode()));
+   if(gen!==generation)return;
+   const side=images[0].naturalWidth;
+   if(side*side!==r.old[4]||images.some(im=>im.naturalWidth!==side||im.naturalHeight!==side))throw Error('unaligned');
+   const scratch=document.createElement('canvas');scratch.width=side;scratch.height=side;
+   const ctx=scratch.getContext('2d');ctx.drawImage(images[loss?3:4],0,0);
+   const p=ctx.getImageData(0,0,side,side).data,hits=[];
+   let sx=0,sy=0;
+   for(let i=0;i<p.length;i+=4)if(p[i]===255&&p[i+1]===255&&p[i+2]===255){
+    const v=i/4;hits.push(v);sx+=v%side;sy+=Math.floor(v/side);
+   }
+   if(hits.length!==(loss?r.old:r.new)[0]||!hits.length)throw Error('different counts');
+   const distance=v=>(v%side-sx/hits.length)**2+(Math.floor(v/side)-sy/hits.length)**2;
+   const target=hits.reduce((a,b)=>distance(a)<=distance(b)?a:b);
+   current={images,side,focus:[target%side,Math.floor(target/side)]};
+   for(const label of ['前期影像','后期影像','人工标注','原调度误差','双确认误差']){
+    const card=document.createElement('article'),cv=document.createElement('canvas');
+    cv.setAttribute('aria-label',label);cv.style.cssText='display:block;width:100%;margin-top:8px;image-rendering:pixelated;cursor:crosshair';
+    card.append(label,cv);box.append(card);
+   }
+   renderAt(...current.focus);
+  }catch(e){if(gen===generation)$('GapLocation').textContent='图像尺寸、内容或命中数未通过检查。'}
+ };
+ pick.onchange();
+}
 if(d.temporalBalance){
  const t=d.temporalBalance,training=t.stage==='train';
  const stage=t.audit?'已复核':training?'同步续训':t.stage==='validation'?'整图验证':'等待独立复算';
@@ -2996,7 +3076,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpCDGap','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
