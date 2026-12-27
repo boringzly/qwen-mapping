@@ -4,6 +4,14 @@
 
 ## 当前实验
 
+**12 月 27 日 14:27（北京时间）。** [4B 视觉学习率实验](TRANSFER.md)两组与 [106 版调度对照](VISION_ROUTES_AUDIT.json)均已独立复算并归档。查询解码单模型七类 mIoU 46.22%，变化 IoU 37.43%，小变化全漏 753 → 680 对，四项误报增加。常规解码全漏 735 → 722 对，六项误报下降。未更换默认推理。[本机看板](http://127.0.0.1:17869/#mpVision)已核对四组单模型与专家对照、逐类跳转和六项误报。
+
+- 两张 GPU 正在训练 p_visual_kd 和 q_visual_kd，14:23 约 1,445、1,440 / 6,792 步。两条主队列和后备控制器保持原样。等两组 train、segment、change、legacy 标记、状态 complete 和进度报告全部齐全后，先用 `tools/maps-1226-68` 的 `scripts.transfer_audit p_visual_kd q_visual_kd` 及 `--check`，再用 `tools/maps-1227-81` 的 `scripts.transfer_controls p_visual_kd q_visual_kd` 及 `--check`。与 both 和 vision 的配对意义不同。按摘要核对归档 `docs/TRANSFER_AUDITS`。如要单独比较高低学习率对联合调度的影响，106b 版支持 `scripts.vision_routes visual_kd` 依次加 prepare、score、check，结果目录 `work/runs/maps-v1/vision-routes/visual_kd`，与 vision 分开。106 初版单元测试夹具维度错误，未跑评测，已在 106b 修复。最近磁盘余 626 GB，两卡软件温控时有触发，未见硬件温控或新 Xid。
+- 99 版四组变化专家已完成训练并冻结，八个分片在预测，14:26 合计进度 1,440 / 22,248。控制器仍持锁，日志 `logs/maps-cd-balance-99.log`。待 13 项摘要齐全后按[双时相复核](TEMPORAL_BALANCE.md)检查。104 版三组原分辨率分割已完成 4,552 步，进度 140 / 500 幅。等六项摘要齐全后按[细线复核](LAND_LINES.md)操作。
+- [107 版](MAP_REGISTRATION.md)在 `tools/maps-1227-107`，日志 `logs/maps-registered-107.log`。先重新编码 3,177 对训练地图，再三组共同训练和验证。不要另起容器重复缓存或训练。完成后核对八项摘要、独立 check，再归档 `docs/MAP_REGISTRATION_AUDIT.json`。看板已支持四阶段进度和核验后同图对照。计划绑定 CRLF 的 Python 与 LF 的 Shell 文件，复核直接使用服务器原部署。
+
+## 13:31 交接
+
 **12 月 27 日 13:31（北京时间）。** [105 版细线复核](LAND_LINES.md)已完成。对 SAM 3.1 锐化引导的 FLUX.2 VAE 生成图，恢复连续细线后七类边界 F1 由 23.02% 提至 24.85%，但七类 mIoU 仅从 53.83% 到 53.88%，差值区间跨零。四种处理的全图错误都增加。给定地类的后处理结果单列，自动推理保持不变。已在[本机看板](http://127.0.0.1:17869/#mpTrace)核对 28 个生成对照、十类样图及道路直达按钮。
 
 - 104 版三组原始分辨率分割已训练 1,050 / 4,552 步。使用 `tools/maps-1227-104` 和 `work/runs/maps-v1/land-lines`。日志 `logs/maps-land-lines-104.log`，控制器自动验证、复算，持有 `run.lock`。等六项摘要齐全后按[复核步骤](LAND_LINES.md)检查，核对 SHA-256 后只归档 `docs/LAND_LINES_AUDIT.json`。看板已支持进度、配对对照和图库，优先比较 line_thin 与 line_native，同时看道路精确率和空标误报。
