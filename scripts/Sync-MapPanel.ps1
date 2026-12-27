@@ -2827,6 +2827,38 @@ if($d.weightLight -and $d.landOverlap.audit -and (Test-Path -LiteralPath $limitF
     }
     $d.maskLimits=$a
 }
+$consensusFile=Join-Path $PSScriptRoot '../docs/LAND_CONSENSUS_AUDIT.json'
+if($d.maskLimits -and (Test-Path -LiteralPath $consensusFile)){
+    $a=[IO.File]::ReadAllText($consensusFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $consensusFile).Hash
+    $cmd='cd work/runs/maps-v1/land-consensus && sha256sum plan.json audit.json checked.json'
+    $proof=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
+    if($sha -ne 'e97c6acd5bd688e278a26150755330b8f52a21e81cdfa6ed17c809150926e727' -or $a.plan -ne '40a52a66107be23d1302b84b326d7932e39471ae1163211d05a2521bf94ad387' -or
+       $a.baseline -ne (Get-FileHash -LiteralPath $limitFile).Hash -or !$a.diagnostic -or
+       $a.n -ne 1000 -or $a.unique -ne 500 -or $a.groups -ne 79 -or $a.rows.Count -ne 10 -or
+       $a.train -ne $d.train -or $a.val -ne $d.scaleSegment.val -or
+       ($a.labels -join '|') -ne ($d.landOverlap.audit.labels -join '|') -or
+       ($a.arms -join '|') -ne ($d.maskLimits.land.arms -join '|') -or
+       $proof.Count -ne 3 -or $proof[0] -ne "$($a.plan)  plan.json" -or $proof[1] -ne "$sha  audit.json" -or
+       $proof[2] -ne '12a7f44d7732467fc166a00727b249129f49a4eb78e34d5eff450c3df69e923b  checked.json'){
+        throw 'Unverified shared errors'
+    }
+    foreach($i in 1..10){
+        $r=$a.rows[$a.labels[$i]]
+        $ref=$d.maskLimits.land.rows[$a.labels[$i]]
+        if($r.gold -ne $ref.gold -or ($r.fn|Measure-Object -Sum).Sum -ne $ref.shared_fn -or
+           ($r.fp|Measure-Object -Sum).Sum -ne $ref.shared_fp){throw 'Changed shared errors'}
+        foreach($j in 0..3){
+            if(($r.missed_as[$j]|Measure-Object -Sum).Sum -ne $r.fn[$j] -or
+               ($r.false_from[$j]|Measure-Object -Sum).Sum -ne $r.fp[$j] -or
+               $r.missed_as[$j][$i] -ne 0 -or $r.false_from[$j][$i] -ne 0){throw 'Wrong confusion counts'}
+            foreach($z in 0..10){
+                if($r.unanimous_as[$j][$z] -gt $r.missed_as[$j][$z]){throw 'Wrong agreement counts'}
+            }
+        }
+    }
+    $d.landConsensus=$a
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable

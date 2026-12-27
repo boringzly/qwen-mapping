@@ -26,10 +26,20 @@
 <p class="small">下表借助验证真值，计算给定候选的理论上限。实际预测无法看到真值。各列单独求最优，不能合并成同一个模型的成绩。</p>
 <div class="scroll" id="mpLimitSummary"></div>
 <details id="mpLimitDetail">
-<summary>逐类查看共同漏检，并比较六个 4B 检查点的变化候选</summary>
+<summary>逐类查看共同漏检、距离和错分类别，并比较六个 4B 检查点的变化候选</summary>
 <p class="small">每条分割指令可独立选择。3 张包括引导分类、直接生成、分类复核。9 张再加入位置训练与生成编码解码。15 张继续加入边界、图内类别与区域重叠监督。逐像素选择时仍需从 15 张原预测中取值。额外允许返回空图是另一种假设。</p>
 <div class="scroll" id="mpLimitClasses"></div>
 <p id="mpLimitRoad"></p>
+<div id="mpConsensus" hidden>
+<h4>15 张候选共同错在什么地方？</h4>
+<p id="mpConsensusNote"></p>
+<div class="scroll" id="mpConsensusTable"></div>
+<label>查看地类 <select id="mpConsensusClass"></select></label>
+<label>距同类像素 <select id="mpConsensusRange"><option value="all">全部距离</option><option value="0">1–2 像素</option><option value="1">3–8 像素</option><option value="2">超过 8 像素</option><option value="3">图内没有参照</option></select></label>
+<p id="mpConsensusDetail"></p>
+<div class="scroll" id="mpConsensusErrors"></div>
+<p class="small">两表均为像素数，距离单位为像素。共同漏检计算到任一候选检出该类位置的最短距离，错分方向以生成结果复核分类为参照。共同误报看最近的同类真值。距离按行、列差的较大值计算，只在本图有效区寻找参照。图内没有参照时单列。忽略未标注区域。</p>
+</div>
 <p class="small">每组变化候选为一份 4B 与两个双时相专家。最后一行放宽到全部六份 4B 和两位专家。小变化共 3,964 对。共同全漏指所有候选都与真值零重合。</p>
 <div class="scroll" id="mpLimitChanges"></div>
 </details>
@@ -924,6 +934,27 @@ if(d.scaleChange){
   grid('LimitChanges',['4B 检查点','实测调度','整张选择上限','加空图上限','小变化实测','小变化上限','实测全漏','共同全漏','至少一张达到 50% IoU'],[...Object.entries(b.rows),['全部候选',p]].map(([k,r])=>[
    k,r===p?'—':pct(r.cd),pct(r.all.mask),pct(r.all.with_empty),r===p?'—':pct(r.small_iou),pct(r.small.mask),r===p?'—':num(r.miss),num(r.small.common_misses),num(r.small.can_half)
   ]));
+ }
+ if(d.landConsensus){
+  const a=d.landConsensus,labels=a.labels.slice(1),pick=$('ConsensusClass'),range=$('ConsensusRange');
+  const sum=v=>v.reduce((x,y)=>x+y,0);
+  $('Consensus').hidden=false;
+  const far=l=>{const r=a.rows[l].fn;return pct((r[2]+r[3])/sum(r))};
+  $('ConsensusNote').textContent='共同漏掉的道路中，'+far('道路')+' 距任一候选检出的道路超过 8 像素或全图未检出道路。大棚这一比例是 '+far('大棚')+'。'+'共同漏检指 15 张图都没识别出真值类别，可能各自错成不同类别。共同误报要求 15 张图在同一位置都报出同一错误类别。两项按各自指令统计。';
+  grid('ConsensusTable',['地类','共同漏检','其中距预测 1–2 像素','3–8','超过 8','无同类预测','错成同一类','共同误报','其中无同类真值'],labels.map(l=>{
+   const r=a.rows[l];
+   return [l,...[sum(r.fn),...r.fn,sum(r.unanimous_as.flat()),sum(r.fp),r.fp[3]].map(num)];
+  }));
+  labels.forEach(l=>pick.add(new Option(l,l)));
+  pick.value='道路';
+  range.onchange=pick.onchange=()=>{
+   const l=pick.value,r=a.rows[l],select=v=>range.value==='all'?v:[v[Number(range.value)]];
+   const n=sum(select(r.fn)),f=sum(select(r.fp)),u=sum(select(r.unanimous_as).flat());
+   $('ConsensusDetail').textContent=l+'在所选范围共漏掉 '+num(n)+' 个像素，其中 '+num(u)+' 个被全部候选判成同一种其他地类。共同误报 '+num(f)+' 个像素。';
+   const cols=[r.missed_as,r.unanimous_as,r.false_from].map(select);
+   grid('ConsensusErrors',['地类','漏检时复核分类判成该类','其中全部候选都判成该类','误报位置的真值为该类'],a.labels.flatMap((k,i)=>k===l?[]:[[k,...cols.map(v=>num(sum(v.map(b=>b[i]))))]]));
+  };
+  pick.onchange();
  }
  if(d.weightLight){
   const a=d.weightLight,pick=$('WeightPick');
