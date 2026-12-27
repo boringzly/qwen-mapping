@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-rivals','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','land-rivals','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-paths' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-paths' || test 'STUDY' = 'land-rivals' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -952,6 +952,32 @@ fi
                    $e.near_correct -gt $e.corrected -or $e.near_damage -gt $e.damaged -or
                    $r.edits.center_sharp.valid-$correct -ne $r.edits.center_sharp.wrong+$e.damaged-$e.corrected){
                     throw 'Different readout errors'
+                }
+            }
+        }
+        if($Study -eq 'land-rivals'){
+            $archive=Join-Path $PSScriptRoot '../docs/LAND_RIVALS_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/land-rivals && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            if($proof -ne 'f6f07120e85c916a94767b7b4da49d5475057584b3369eb9fe1d29ee80681148  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               $a.index -ne 'a4edf1e0c45ea15f09543e90ac774df90e4a0a9f8a2563859546799f83623cc6' -or
+               !$d.landHierarchy.audit -or $a.cache.index -ne $d.samLand.index -or
+               $a.cache.plan -ne $samCache -or $a.cache.n -ne 9100 -or
+               !$a.effects['rival_tile − rival_pixel'] -or !$a.effects['rival_pixel − hier_resume'] -or
+               !$a.effects['rival_tile − hier_resume']){throw 'Unverified rival supervision'}
+            foreach($i in 1..10){
+                $label=$a.labels[$i]
+                $stored=$d.landHierarchy.audit.rows.hier_resume.counts[$label]
+                foreach($field in $stored.Keys){
+                    if($a.rows.hier_resume.counts[$label][$field] -ne $stored[$field]){throw 'Changed classifier control'}
+                }
+                foreach($k in $Arms){
+                    $v=$a.rows[$k].counts[$label]
+                    if($v.n -ne 100 -or $v.empty -ne 20 -or $v.tp+$v.fn -ne $stored.tp+$stored.fn){
+                        throw 'Different rival support'
+                    }
                 }
             }
         }
@@ -1388,6 +1414,8 @@ Add-MapDecoderStudy 'land-overlap' 'landOverlap' '1dfcfe971298a5e0c7e08b2cb6d5c6
     '83f47f44adf11b4a12e74d8c632a0147b3214c915bdc7ee53ae04c001d466275' @('iou_flat','iou_far') 4552
 Add-MapDecoderStudy 'land-paths' 'landPaths' 'd5555e84d94a81ddc2907ab6e4d2d9f8075920e46d48d5f5afc0681cc7c11d9e' `
     '405a3a46ece98d9467bdc184e272c14a2acc79b247416cd57f7b186da242b4ee' @('path_square','path_cross') 4552
+Add-MapDecoderStudy 'land-rivals' 'landRivals' 'e73ed53d9d9b133663215f932f6f750d0296b5ea472e59d39719ca2e8385b2ef' `
+    '4a946609dab1ea4d26953c796838cb14c33074ef3d532fc12d30e4b129582115' @('rival_pixel','rival_tile') 4552
 $draft=(& $Connect -Command @'
 cd work/runs/maps-v1/flux-draft 2>/dev/null || exit 0
 if test -s plan.json; then
