@@ -2,6 +2,8 @@
 
 [本机结果](http://127.0.0.1:17869/#mpPathDispatch) · [分割模型](LAND_PATHS.md) · [自动调度验证](../scripts/path_dispatch.py) · [匿名汇总](PATH_DISPATCH_AUDIT.json)
 
+后续 [139 版生成地图复核](GENERATED_DISPATCH.md)新增 `auto-generated` 选项，同一份 4B 的直接分类、生成复核以及原调度均可在上方看板比较。
+
 ## 在项目镜像中使用
 
 在已有模型和检查点挂载的项目目录下调用。示例中的影像路径换成镜像内可读路径。原有命令与默认输出保持不变。

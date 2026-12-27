@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 28 日 05:59（北京时间）。** [22 组主队列](TRANSFER.md)全部完成，两卡 05:50 在原控制器下接续分割监督。原进度脚本按预期写入 `done=true` 后退出。p_visual_all、q_visual_all 在 68、81 版分别复算，106b 版固定专家调度通过二次重放，汇总已归档。不应重启主队列。新 [auto-generated](GENERATED_DISPATCH.md) 已用 p_visual_kd 完成六次实际命令、完整冻结验证和独立复算。七类 mIoU 56.21%、边界 F1 27.27%、变化 IoU 43.07%、小变化全漏 622、检测 F1@50 58.02%。[看板](http://127.0.0.1:17869/#mpPathDispatch)三种调度、480 张预览、48 次放大、22 组模型、24 个成对比较、六个视觉学习率选项、两卡步数均已用浏览器核验。默认推理不变。
+
+- 141 版查询解码的生成地图调度比较在 05:57 启动。部署 `tools/maps-1228-141`，输出 `work/runs/maps-v1/generated-query`，锁 `logs/maps-generated-query-141.lock`，日志 `logs/maps-generated-query-141.log`。依次执行 `scripts.generated_query` 的 prepare、score、check。等控制器锁及 run.lock 释放、核对 plan（`1184695643722c561827be5c36c356318dae7a9ad8103897ef9521f264457468`）、smoke、audit、checked 四项及计划与结果摘要关系。按 [141 版方案](GENERATED_DISPATCH.md)核对四组检查点与 139、106b 两份调度对照，确认三项差值、路由分组及六项误报后再归档。保持 139 部署和固定脚本摘要。新查询检查点成绩暂不发布。
+- 05:58 的 138 版为 2,750 / 4,552，仍在训练，按下文等七项和独立重算。两张卡 q_land_sam、q_land_strong 各 390、420 / 6,792。继续使用 `tools/maps-1226-59`、`work/runs/land-transfer-v1` 独立计划和已有锁，08:00 后不启动其他组，已启动的训练及后续验证保留。核对四阶段标记，不能套用主队列的旧计划。磁盘余 605 GB，最近 60 次分钟采样峰值均 89°C，软件温控 44、12 次，未见硬件温控和新 Xid。未更改硬件设置。
+
 **12 月 28 日 05:40（北京时间）。** [131 版](PATH_PALETTE.md)八项摘要、两组历史对照和独立复算均通过。最高类别初始化的生成图七类 mIoU 54.44%，边界 F1 25.95%，错分像素中 59.35% 接近图例色。[137 版](PATH_REVIEW.md)按既定颜色和邻域条件融合，主比较七类 mIoU 56.21%、边界 F1 27.27%。六项摘要、三组基线、11 个配对和独立复算通过。[同图看板](http://127.0.0.1:17869/#mpPathReview)已核对 480 张预览、48 次放大以及固定的十种指令。两个实验分别部署在 `tools/maps-1228-131` 和 `tools/maps-1228-137`。
 
 - [138 版](PATH_READER.md)训练生成编码的三个读出器，05:40 到 700 / 4,552。部署 `tools/maps-1228-138`，日志 `logs/maps-path-reader-138.log`，私有目录 `work/runs/maps-v1/path-reader`。用 131 版冻结生成器。结束时等锁释放、七项校验、独立复算，逐行对照 131 版 path_hard 与 path_square 后再归档。未完成前只显示进度。

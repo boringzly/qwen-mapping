@@ -2799,7 +2799,7 @@ if($d.temporalReview -and (Test-Path -LiteralPath $compactArchive)){
 function Add-VisionRoutes($setting,$key,$file,$archiveHash,$planHash,$checkHash) {
     $visualArchive=Join-Path $PSScriptRoot "../docs/$file"
     if(!$d.autoCompact -or !(Test-Path -LiteralPath $visualArchive)){return}
-    $sourceCount=if($setting -eq 'visual_kd'){4}else{2}
+    $sourceCount=if($setting -in 'visual_kd','visual_all'){4}else{2}
     $digest=(Get-FileHash -LiteralPath $visualArchive).Hash
     $a=[IO.File]::ReadAllText($visualArchive)|ConvertFrom-Json -AsHashtable
     $cmd='cd work/runs/maps-v1/vision-routes/SETTING && sha256sum plan.json audit.json checked.json'
@@ -2823,10 +2823,11 @@ function Add-VisionRoutes($setting,$key,$file,$archiveHash,$planHash,$checkHash)
         $x=$d.transfers[$job]
         $base=$x.base
         $training=$x.rows
-        if($setting -eq 'visual_kd'){
-            $base=$prefix+'both'
+        if($setting -in 'visual_kd','visual_all'){
+            $mode=if($setting -eq 'visual_all'){'all'}else{'both'}
+            $base=$prefix+$mode
             $priorJob=$d.transfers[$base]
-            if($x.teacher -ne 'both' -or $x.weight -ne 0.3 -or $priorJob.base -ne $x.base -or
+            if($x.teacher -ne $mode -or $x.weight -ne 0.3 -or $priorJob.base -ne $x.base -or
                $x.teacher -ne $priorJob.teacher -or $x.weight -ne $priorJob.weight -or
                $priorJob.vision_lr -ne '1.5e-6' -or $d.transferControls[$job][$base].field -ne 'vision_lr' -or
                $a.sources[$base] -ne (Get-FileHash -LiteralPath (Join-Path $verifiedJobs "$base.json")).Hash){
@@ -2881,6 +2882,7 @@ Add-VisionRoutes 'visual_kd' 'visionKD' 'VISION_KD_ROUTES_AUDIT.json' `
     'fd78d947cb26b8e113bc38cc35d4cfef6fb00bd873a15553c5aaa99631dcaa59' `
     '8db20716201a6aa50a8a59ed74300e4d66aa92ada1a80a2ef9319e1f048f2f3a' `
     'e06852ef24e7dcb5895935ac69384494b7d8d738577ef3c027ee6afa5b0acec0'
+Add-VisionRoutes 'visual_all' 'visionAll' 'VISION_ALL_ROUTES_AUDIT.json' '43c08266f19e42983f436a6f7dd7fd3cc1074a911be9e97cc3908cae894d2aff' 'cbd45c7095d1262bf532ac07c2ce5d16b55ee75fb4f921c6a6dbd9419d35b4b7' '5fcc7e078d059e4ee58d242ee9c6857431acf9235b681293aeb2ad9e0c90ac26'
 function Add-WeightStudy($setting,$key,$mode,$file,$control,$weight,$digest,$planHash,$proofHash){
     $weightFile=Join-Path $PSScriptRoot "../docs/$file"
     if(!$d.visionKD -or !$control -or !(Test-Path -LiteralPath $weightFile)){return}
@@ -3410,6 +3412,41 @@ if($d.landPaths.audit -and $d.visionKD -and (Test-Path -LiteralPath $pathsArchiv
     }
     $d.pathDispatch=$r
 }
+$generatedFile=Join-Path $PSScriptRoot '../docs/GENERATED_DISPATCH_AUDIT.json'
+if($d.pathDispatch -and $d.pathReview.audit -and (Test-Path -LiteralPath $generatedFile)){
+    $proof=@((& $Connect -Command 'cd work/runs/maps-v1/auto-generated && sha256sum plan.json smoke.json audit.json checked.json') -split '\r?\n'|Where-Object {$_})
+    $r=[IO.File]::ReadAllText($generatedFile)|ConvertFrom-Json -AsHashtable
+    $sha=(Get-FileHash -LiteralPath $generatedFile).Hash
+    $prev=$d.pathDispatch
+    $review=$d.pathReview.audit
+    if($proof.Count -ne 4 -or $proof[0] -ne "$($r.plan)  plan.json" -or $proof[1] -ne "$($r.smoke)  smoke.json" -or
+       $proof[2] -ne "$sha  audit.json" -or $proof[3] -ne '85ec6fa85d6467f1f17bac08f88daf63ea1ec1c3c2db168e76a390921c216ec0  checked.json' -or $sha -ne 'b4a12813164a7890283e5b381e5816fa66807b9303fcbb62756fd28944dafb1b' -or
+       $r.policy -ne 'auto-generated' -or $r.arm -ne 'local_hard' -or $r.job -ne $prev.job -or
+       $r.prior -ne '8c2020afde6ff609b404dee907bf045f7dffab2c5bec8beca7bc28b4c7532235' -or
+       $r.land -ne '7a69a1af7f771cc885ee9fa2d080120221a0a2848417c9f2f06556dc4c44c5e5' -or $r.source -ne $prev.source -or
+       $r.weights -ne $prev.weights -or $r.train -ne $prev.train -or $r.val -ne $prev.val -or
+       $r.cd -ne $prev.cd -or $r.detector_n -ne 2784 -or $r.det -ne $prev.det -or
+       ($r.routes -join ',') -ne ($prev.routes -join ',') -or $r.segment.n -ne 1000 -or
+       $r.segment.unique -ne 500 -or $r.segment.groups -ne 79 -or $r.segment.wordings -ne 2 -or
+       $r.effects.Count -ne 3){throw 'Different generated dispatch'}
+    foreach($metric in 'seven','ten'){
+        foreach($i in 0..1){
+            if($r.segment[$metric][$i] -ne $review.rows.local_hard[$metric][$i] -or
+               $r.control[$metric][$i] -ne $prev.segment[$metric][$i] -or
+               $r.compact[$metric][$i] -ne $prev.control[$metric][$i]){throw 'Different generated scores'}
+        }
+    }
+    foreach($field in 'macro','edge'){
+        foreach($i in 0..2){
+            if($r.effects['generated − paths'][$field][$i] -ne $review.effects['local_hard − path_square'][$field][$i] -or
+               $r.effects['paths − compact'][$field][$i] -ne $prev.effect[$field][$i]){throw 'Changed paired comparison'}
+        }
+    }
+    foreach($f in $limits+@('cd','small','small_miss','tiny_miss','blank','disjoint')){
+        if($r.change[$f] -ne $prev.change[$f]){throw 'Different change response'}
+    }
+    $d.generatedDispatch=$r
+}
 $nonemptyFile=Join-Path $PSScriptRoot '../docs/NONEMPTY_CHANGE_AUDIT.json'
 if($d.visionKD -and (Test-Path -LiteralPath $nonemptyFile)){
     $a=[IO.File]::ReadAllText($nonemptyFile)|ConvertFrom-Json -AsHashtable
@@ -3748,11 +3785,22 @@ done
 for k in q_land_sam q_land_sam_strong q_land_strong q_land_light;do
     if test -s "$root/$k.state";then cat "$root/$k.state";else echo pending;fi
 done
+for k in q_land_sam q_land_sam_strong q_land_strong q_land_light;do
+    step=0
+    if test -e "$root/$k.train.done";then
+        step=6792
+    elif test -s "$root/$k.train.log";then
+        step=$(tail -n 32 "$root/$k.train.log" | awk -F"'" '/global_step\/max_steps/{for(i=1;i<NF-1;i++)if($i=="global_step/max_steps" && $(i+2)~/^[0-9]+\/6792$/){split($(i+2),a,"/");n=a[1]}}END{print n+0}')
+    fi
+    echo "$step"
+done
+TZ=Asia/Shanghai date '+%m-%d %H:%M'
 '@) -split '\r?\n'|Where-Object {$_})
 if($extra.Count){
-    if($extra.Count -ne 7 -or $extra[0] -ne 'ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88  work/runs/land-transfer-v1/ready.json' -or
+    if($extra.Count -ne 12 -or $extra[11] -notmatch '^\d\d-\d\d \d\d:\d\d$' -or $extra[0] -ne 'ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88  work/runs/land-transfer-v1/ready.json' -or
        @($extra[1..6]|Where-Object {$_ -cnotmatch '^[a-z-]+$'}).Count){throw 'Unexpected land transfer status'}
-    $d.reserve=@{lanes=$extra[1..2];jobs=$extra[3..6]}
+    if(@($extra[7..10]|Where-Object {$_ -cnotmatch '^[0-9]{1,4}$' -or [int]$_ -gt 6792}).Count){throw 'Invalid training progress'}
+    $d.reserve=@{lanes=$extra[1..2];jobs=$extra[3..6];steps=[int[]]$extra[7..10];sampled=$extra[11]}
 }
 $zoneArchive=Join-Path $PSScriptRoot '../docs/LAND_ZONE_AUDIT.json'
 if($d.landContext.audit -and $d.paletteGuide.audit -and (Test-Path -LiteralPath $zoneArchive)){

@@ -76,7 +76,7 @@
 </details>
 <div id="mpVisualCases" hidden>
 <div class="flex"><b>常规解码 4B · 同一权重调用专家前后</b>
-<button type="button" id="mpVisualCasesMore">查看四组视觉学习率与监督对照</button></div>
+<button type="button" id="mpVisualCasesMore">查看六组视觉学习率与监督对照</button></div>
 <p id="mpVisualCasesNote"></p>
 <div id="mpVisualCasesScores" class="scroll"></div>
 <details id="mpVisualCasesGallery" hidden open><summary>小变化定位与空图误报 · 六组得失对照</summary>
@@ -272,7 +272,8 @@
 <b>同一份千问 4B 自动调用地图专家</b>
 <p id="mpPathDispatchNote"></p>
 <div class="scroll" id="mpPathDispatchScores"></div>
-<p class="small">同一份 p_visual_kd，变化检测和目标检测都保留原规则。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。下方为两种地图结构的独立对照。</p>
+<button type="button" id="mpPathDispatchLink" hidden>查看生成图和真值</button>
+<p class="small">同一份 p_visual_kd，变化检测和目标检测都保留原规则。分割只对 512 × 512 RGB 的单地类正向指令换用新专家。三任务结果按完整固定预测重算，另分别用真实命令核对一例。auto-generated 仅在颜色接近图例且邻域内有同类支持时采用生成结果。</p>
 </section>
 <section id="mpRecovered" hidden>
 <b>新地图能找回多少原先共同漏掉的地物？</b>
@@ -437,7 +438,7 @@
 </details>
 <details id="mpVision" hidden open>
 <summary>4B 提高视觉学习率后，加上分割和变化监督有帮助吗</summary>
-<p>在同一解码器、相同训练样本下，把视觉学习率从 1.5×10⁻⁶ 提至 5×10⁻⁶。双专家监督指训练中加入两项权重为 0.3 的额外监督。推理时是否调用专家单独比较。</p>
+<p>在同一解码器、相同训练样本下，把视觉学习率从 1.5×10⁻⁶ 提至 5×10⁻⁶。双专家监督包含地图与变化两项，另有一组加上 SAM 边界监督。两种方案的训练权重参数均为 0.3。推理时是否调用专家单独比较。</p>
 <div class="flex"><label>解码器和训练监督 <select id="mpVisionPick"><option value="q_vision">查询解码 · 原始监督</option><option value="p_vision">常规解码 · 原始监督</option></select></label>
 <button type="button" id="mpVisionMore">查看单模型逐类成绩</button></div>
 <p id="mpVisionSummary"></p>
@@ -944,7 +945,7 @@ function step(name,n,total,caption){
  const a=document.createElement('article'),s=document.createElement('strong'),bar=document.createElement('progress');
  s.textContent=num(n)+' / '+num(total);bar.max=total;bar.value=n;a.append(name,s,bar,document.createElement('br'),caption);$('Steps').append(a);
 }
-$('Stamp').textContent=d.updated+' · 北京时间';
+$('Stamp').textContent=(d.reserve?.sampled?'看板采样 '+d.reserve.sampled+' · 主队列 '+d.updated:d.updated)+' · 北京时间';
 step('SAM 3.1 训练边界',d.evidence,4096,d.confirmed?'有边界证据 '+num(d.confirmed.nonempty)+' 张':'仅采纳与人工标签吻合的边缘');
 step('FLUX.2 生成标签',d.maps,200,'先核验 20 条，再汇总 200 条');
 const order=d.queue[0].flatMap((k,i)=>[k,d.queue[1][i]]);
@@ -952,7 +953,7 @@ if(d.reserve){
  const names=['分割加 SAM 边界 0.3','分割加 SAM 边界 0.8','仅分割监督 0.8','仅分割监督 0.1'];
  const state=k=>({inactive:'未运行',cutoff:'已截止',waiting:'等待原队列',pending:'未启动',paused:'暂停',blocked:'受阻',running:'运行中',complete:'完成',legacy:'检测评测',change:'变化评测',segment:'分割评测',train:'训练中'}[k]||st(k));
  $('Reserve').hidden=false;
- $('Reserve').textContent='查询解码后备实验按卡接续。12 月 28 日 08 时后不再开新组。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])).join('、')).join('。')+'。';
+ $('Reserve').textContent='查询解码补充实验按卡接续。12 月 28 日 08 时后不再开新组，已启动的组继续完成验证。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('、')).join('。')+'。';
 }
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
 const scaleTitles={tiles:'原 4B',expanded:'扩量 · 来源平衡',uniform:'扩量 · 等权',adapt:'等权 · 提高学习率',adapt_query:'提高学习率 · 查询解码'};
@@ -1170,9 +1171,14 @@ if(d.scaleChange){
    pick.add(new Option('常规解码 · 双专家监督','p_visual_kd'));
    pick.value='q_visual_kd';
   }
+  if(d.visionAll){
+   pick.add(new Option('查询解码 · 双专家与 SAM 边界监督','q_visual_all'));
+   pick.add(new Option('常规解码 · 双专家与 SAM 边界监督','p_visual_all'));
+   pick.value='q_visual_all';
+  }
   const difference=(n,unit)=>n===0?'不变':(n<0?'减少 ':'增加 ')+num(Math.abs(n))+unit;
   pick.onchange=()=>{
-   const k=pick.value,teacher=k.endsWith('_visual_kd'),a=teacher?d.visionKD:d.visionRoutes,t=d.transfers[k],b=a.pairs[k];
+   const k=pick.value,withSam=k.endsWith('_visual_all'),teacher=withSam||k.endsWith('_visual_kd'),a=withSam?d.visionAll:teacher?d.visionKD:d.visionRoutes,t=d.transfers[k],b=a.pairs[k];
    const single={...t.rows,[b]:teacher?d.transfers[b].rows[b]:t.rows[b]};
    const h=single[k].change,lo=single[b].change,up=a.rows[k].change;
    const effect=teacher?d.transferControls[k][b].effects:t.effects;
@@ -1187,7 +1193,12 @@ if(d.scaleChange){
    grid('VisionEffects',['提高学习率','变化 IoU [95% 区间]','小变化 IoU [95% 区间]','找回 / 对','新增全漏 / 对','跨过 50%','跌破 50%','误报增加项'],effects.map(([label,e,m])=>
     [label,ci(e.all),ci(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.gained_half),num(m.lost_half),fields.filter(f=>e.fp_delta[f]>0).length+' / 6']));
    fpTable('VisionFp',rows.map(([label,job,auto])=>[label,(auto?a.rows:single)[job].change]));
-   if(d.visionInteraction){
+   $('Interaction').hidden=true;
+   if(withSam){
+    const v=k[0]+'_visual_kd',p=d.transfers[v].rows[v],r=single[k],e=d.transferControls[k][v].effects;
+    $('VisionSummary').textContent+=' 固定高学习率，给双专家监督加上 SAM 边界监督后，单模型七类 mIoU 从 '+pct(p.satellite.seven[0])+' 到 '+pct(r.satellite.seven[0])+'，边界 F1 从 '+pct(p.satellite.seven[1])+' 到 '+pct(r.satellite.seven[1])+'。这两项的配对区间都跨过零。小变化 IoU 从 '+pct(p.change.small)+' 到 '+pct(h.small)+'，全漏'+difference(h.small_miss-p.change.small_miss,' 对')+'，IoU 达到 50% 的样本'+difference(h.areas.small.half-p.change.areas.small.half,' 对')+'，六项误报中有 '+fields.filter(f=>e.change.fp_delta[f]>0).length+' 项增加。';
+   }
+   if(d.visionInteraction&&!withSam){
     const x=d.visionInteraction.rows[k[0]],u=k[0]+'_vision',v=k[0]+'_visual_kd';
     const control=d.transferControls[v][u],c=control.effects.change,l=control.localization;
     const s=d.transfers[u].rows[u],z=d.transfers[v].rows[v];
@@ -1990,8 +2001,21 @@ if(d.landRivals){
 if(d.pathDispatch){
  const a=d.pathDispatch,v=a.change,ci=x=>(x[0]>0?'+':'')+x[0].toFixed(3)+' ['+x[1].toFixed(3)+', '+x[2].toFixed(3)+']';
  $('PathDispatch').hidden=false;
- $('PathDispatchNote').textContent='相对 auto-compact，七类 mIoU 和边界 F1 的配对差值分别为 '+ci(a.effect.macro)+'、'+ci(a.effect.edge)+' 个百分点。';
- grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],[['auto-compact',a.control],['auto-paths',a.segment]].map(([name,s])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(a.det)]));
+ $('PathDispatchNote').textContent='auto-paths 相对 auto-compact，七类 mIoU 和边界 F1 的配对差值分别为 '+ci(a.effect.macro)+'、'+ci(a.effect.edge)+' 个百分点。';
+ const rows=[['auto-compact',a.control],['auto-paths',a.segment]],g=d.generatedDispatch;
+ if(g){
+  rows.push(['auto-generated',g.segment]);
+  const e=g.effects['generated − paths'];
+  $('PathDispatchNote').textContent+=' 在 auto-paths 上加入生成图和邻域检查，七类 mIoU 与边界 F1 分别变化 '+ci(e.macro)+'、'+ci(e.edge)+' 个百分点。方括号内为 95% 配对区间。';
+  $('PathDispatchLink').hidden=false;
+  $('PathDispatchLink').onclick=()=>{
+   $('PathReviewRule').value='local_hard';
+   $('PathReviewRule').onchange();
+   location.hash='mpPathReview';
+   showMapComparison();
+  };
+ }
+ grid('PathDispatchScores',['推理选项','七类 mIoU','边界 F1','十类 mIoU','变化 IoU','小变化 IoU','小变化全漏','检测 F1@50'],rows.map(([name,s])=>[name,...s.seven.map(pct),pct(s.ten[0]),pct(v.cd),pct(v.small),num(v.small_miss),pct(a.det)]));
 }
 if(d.newMaps){
  const pick=$('RecoveredClass');
