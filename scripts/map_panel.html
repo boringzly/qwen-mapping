@@ -1,6 +1,13 @@
 <section id="maps" data-progress="__MAP_STATUS__" class="box">
 <style>
 #maps .mp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin:14px 0}
+#maps #mpPathReviewGrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+#maps #mpPathReviewGrid button{background:#f1f6f6;color:#17393d;text-align:left;white-space:normal;padding:10px;border-radius:8px;cursor:zoom-in;font-size:13px}
+#maps #mpPathReviewGrid button:focus-visible{outline:2px solid #005851}
+#mpPathReviewZoom{border:0;border-radius:12px;padding:15px;max-width:92vw;max-height:95vh}
+#mpPathReviewZoom::backdrop{background:rgba(9,31,36,.7)}
+#mpPathReviewLarge{display:block;margin:10px auto 0;width:min(82vw,76vh,870px);height:auto;image-rendering:pixelated}
+@media(max-width:850px){#maps #mpPathReviewGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #maps .mp-grid article{background:#f1f6f6;color:#17393d;padding:14px;border-radius:10px;font-size:13px}
 #maps .mp-grid strong{display:block;font-size:21px;font-weight:650;color:#005851;margin:4px 0}
 #maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
@@ -738,6 +745,35 @@
 <div class="scroll" id="mpReviewedScores"></div>
 <div class="scroll" id="mpReviewedEffects"></div>
 </div>
+<section id="mpPathReader" hidden>
+<h3>跳过颜色转换，直接读取生成的地图编码</h3>
+<p id="mpPathReaderStage"></p>
+<p class="small">冻结多尺度分类与生成模型，分别读取生成前的初始编码和生成后的 32 通道地图编码。主比较让两组都保留原分类分数。第三组单独使用生成编码，检验能否独立还原地类。</p>
+<div class="scroll" id="mpPathReaderScores"></div>
+<div class="scroll" id="mpPathReaderEffects"></div>
+<div class="scroll" id="mpPathReaderEdits"></div>
+</section>
+<section id="mpPathReview" hidden>
+<h3>生成的标签，哪些可以交给千问采用？</h3>
+<p id="mpPathReviewStage"></p>
+<p class="small">固定多尺度分类图。仅看颜色时，生成颜色与最近图例色的 RGB 距离不得超过 48。加入邻域检查时，该类别还须在原分类图同一位置的 9 × 9 窗口内出现。双图一致要求两个生成头都通过颜色检查且类别相同。其他像素保留原分类。</p>
+<div id="mpPathReviewDetail" hidden>
+<div class="scroll" id="mpPathReviewScores"></div>
+<div class="scroll" id="mpPathReviewEffects"></div>
+<div class="scroll" id="mpPathReviewEdits"></div>
+<p class="small">改对和改错均相对多尺度分类图，在完整有效区统计。每类精度按指令计分，图例是固定示例。点击任一预览可放大。</p>
+<label>地类 <select id="mpPathReviewClass"></select></label>
+<label>采用条件 <select id="mpPathReviewRule"></select></label>
+<p id="mpPathReviewPrompt"></p>
+<div class="scroll" id="mpPathReviewClassScores"></div>
+<p class="small">前两幅生成图显示 FLUX.2 VAE 解码的原色。规范色图按最近图例色转换。误差图中白色为命中，橙色为误报，蓝色为漏检，深灰色为无效区。</p>
+<div class="mp-grid" id="mpPathReviewGrid"></div>
+<dialog id="mpPathReviewZoom" aria-labelledby="mpPathReviewTitle">
+<strong id="mpPathReviewTitle"></strong> <button type="button" id="mpPathReviewClose">关闭</button>
+<img id="mpPathReviewLarge" alt="">
+</dialog>
+</div>
+</section>
 <section id="mpPathPalette" hidden>
 <b>换成多尺度地图引导，生成的颜色和地类能否同时更准？</b>
 <p id="mpPathPaletteStage"></p>
@@ -1886,6 +1922,21 @@ if(d.landContrast){
   $('ContrastShow').onclick=()=>{$('MixSelect').value='line_pair';$('SeeMix').click()};
  }
 }
+if(d.pathReader){
+ const s=d.pathReader,a=s.audit;
+ $('PathReader').hidden=false;
+ const stage={train:'三个读出器同步训练',validation:'验证影像',complete:a?'已核验指令':'等待独立复核'}[s.stage];
+ step('生成编码与原分类联合解码',s.n,s.total,stage);
+ $('PathReaderStage').textContent=stage+' '+num(s.n)+' / '+num(s.total)+'。';
+ if(a){
+  const arms={prior_skip:'初始编码加原分类',map_skip:'生成编码加原分类',map_only:'只用生成编码'};
+  decoderScores('PathReaderScores',a,{path_square:'多尺度分类',path_hard:'按生成图色读取',...arms});
+  samplingEffects('PathReaderEffects',a,[['加入生成信息','map_skip − prior_skip'],['相对原分类','map_skip − path_square'],['去掉原分类分数','map_only − map_skip'],['直接读出与图例色读取','map_only − path_hard']]);
+  grid('PathReaderEdits',['解码方式','相对原分类净改对','相对生成图净改对','边界错分率'],Object.entries(arms).map(([k,n])=>{
+   const v=a.edits[k];return [n,num(v.classifier_corrected-v.classifier_damaged),num(v.map_corrected-v.map_damaged),pct(v.band_wrong/v.band)];
+  }));
+ }
+}
 if(d.pathPalette){
  const c=d.pathPalette,a=c.audit,stage={train:'两组同步训练',validation:'已验证影像',complete:a?'已核验指令':'等待独立复核'}[c.stage];
  step('多尺度引导生成地图',c.n,c.total,stage);
@@ -2926,6 +2977,46 @@ if(d.latent){
  ]);
 }
 const cases=JSON.parse($('Cases').textContent);
+if(d.pathReview){
+ const s=d.pathReview,a=s.audit;
+ $('PathReview').hidden=false;
+ $('PathReviewStage').textContent=a?'已核验 500 幅图，1,000 条指令，79 个空间组。':'已固定预测 '+num(s.n)+' / 500 幅，等待完整评分和独立复算。';
+ if(a){
+  const arms={near_hard:'最高类别 · 仅看颜色',local_hard:'最高类别 · 邻域检查',local_soft:'概率加权 · 邻域检查',agree_local:'双图一致 · 邻域检查'};
+  const names={path_square:'多尺度分类',path_soft:'生成 · 概率加权',path_hard:'生成 · 最高类别',...arms};
+  const cls=$('PathReviewClass'),rule=$('PathReviewRule'),gridEl=$('PathReviewGrid'),zoom=$('PathReviewZoom');
+  $('PathReviewDetail').hidden=false;
+  decoderScores('PathReviewScores',a,names);
+  samplingEffects('PathReviewEffects',a,[['最高类别与直接分类','local_hard − path_square'],['仅看颜色与直接分类','near_hard − path_square'],['加入邻域检查','local_hard − near_hard'],['换成最高类别','local_hard − local_soft'],['再要求双图一致','agree_local − local_hard'],['双图一致与直接分类','agree_local − path_square']]);
+  grid('PathReviewEdits',['相对直接分类','修改像素','改对','改错','净改对','边界带净改对','边界带错分率'],Object.entries(arms).map(([k,label])=>{
+   const v=a.edits[k];
+   return [label,...[v.changed,v.corrected,v.damaged,v.corrected-v.damaged,v.band_corrected-v.band_damaged].map(num),pct(v.band_wrong/v.band)];
+  }));
+  a.labels.slice(1).forEach((name,i)=>cls.add(new Option(name,i)));
+  for(const [k,label] of Object.entries(arms))rule.add(new Option(label,k));
+  $('PathReviewClose').onclick=()=>zoom.close();
+  const draw=()=>{
+   const i=+cls.value,k=rule.value,c=cases[i],ex=d.fusionGallery[i],m=ex.arms,raw=d.latentDecoded.raw[i],label=a.labels[i+1];
+   $('PathReviewPrompt').textContent='验证指令「'+ex.prompt+'」';
+   grid('PathReviewClassScores',['当前地类 · '+label,'IoU','边界 F1','命中像素','误报像素','漏检像素','空标误报像素'],['path_square','path_soft','path_hard',k].map(n=>{
+    const r=a.rows[n],v=r.counts[label];return [names[n],...r.classes[label].map(pct),...[v.tp,v.fp,v.fn,v.empty_fp].map(num)];
+   }));
+   gridEl.replaceChildren();
+   for(const [title,src] of [['原始 RGB 影像',c.image],['人工地图标签',c.label],['多尺度分类',m.path_square.map],['复核后地图',m[k].map],
+    ['概率加权 · 生成原色',raw.path_soft],['最高类别 · 生成原色',raw.path_hard],['概率加权 · 规范色',m.path_soft.map],['最高类别 · 规范色',m.path_hard.map],
+    ['指令真值',c.truth],['原分类掩膜',m.path_square.mask],['复核后掩膜',m[k].mask],['复核后误差',m[k].errors]]){
+    const card=document.createElement('button'),img=new Image();
+    card.type='button';img.alt='';img.src=src;card.append(title,img);
+    card.onclick=()=>{
+     $('PathReviewTitle').textContent=label+' · '+title;
+     $('PathReviewLarge').alt=title;$('PathReviewLarge').src=src;zoom.showModal();
+    };
+    gridEl.append(card);
+   }
+  };
+  cls.value='5';rule.value='local_hard';rule.onchange=cls.onchange=draw;draw();
+ }
+}
 if(d.latentDecoded?.audit){
  const data=d.latentDecoded,a=data.audit,p=data.projection;
  const names={semantic:'联合训练 · 分类分支',palette:'色表混合',generated:'局部修正生成图',rotated:'旋转修正量对照'};
@@ -3142,7 +3233,7 @@ function gallery(){
 $('Image').onchange=$('Method').onchange=gallery;gallery();
 function showMapComparison(){
  const section=location.hash.slice(1);
- if(!['mpIslands','mpCDGap','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
+ if(!['mpIslands','mpCDGap','mpPathReview','mpPathReader','mpPathPalette','mpPathDispatch','mpRecovered','mpCDStudies','mpRivals','mpPaths','mpMaskLimits','mpWeight','mpReadAligned','mpNonempty','mpOverlap','mpGenDiff','mpMapReg','mpRegCheck','mpRegional','mpReader','mpPresence','mpHierarchy'].includes(section))return;
  const target=document.getElementById(section);
  if(!target||target.hidden)return;
  for(let el=target;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;

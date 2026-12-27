@@ -31,7 +31,7 @@ function Test-ChangeComparison($Row,$Prior,$Query,$Historical,[string[]]$Fields)
     }
 }
 function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Source,[string[]]$Arms) {
-    $paths=@{'land-code-check'='private-code-loss-raw.json';'palette-review'='private-palette-raw.json';'registered-review'='private-registered-raw.json'}
+    $paths=@{'land-code-check'='private-code-loss-raw.json';'palette-review'='private-palette-raw.json';'registered-review'='private-registered-raw.json';'path-review'='private-path-review-raw.json'}
     if(!$paths[$Study] -or $Hash -cnotmatch '^[0-9a-f]{64}$'){throw 'Unexpected color preview'}
     $rawFile=Join-Path $Dir $paths[$Study]
     if(!(Test-Path -LiteralPath $rawFile) -or (Get-FileHash -LiteralPath $rawFile).Hash -ne $Hash){
@@ -55,7 +55,7 @@ function Import-VerifiedColorPreviews([string]$Study,[string]$Hash,[string]$Sour
     }
 }
 function Import-VerifiedMapGallery([string]$Study,[string]$Hash,[string]$Scores,[string[]]$Arms) {
-    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','land-rivals','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
+    if($Study -notin 'fusion-sam','land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','path-reader','land-rivals','land-overlap','registered-reader','generated-reader','map-lines','land-latent','land-code-loss','land-code-check','sam-code-check','latent-projection','palette-guidance-v3','palette-review','registered-review','path-review','map-registration' -or $Hash -cnotmatch '^[0-9a-f]{64}$' -or
        $d.fusionGallery.Count -ne 10){throw 'Invalid map gallery source'}
     $dest=Join-Path $Dir "private-$Study.json"
     if(!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest).Hash -ne $Hash){
@@ -794,7 +794,7 @@ if($repair){
 }
 function Add-MapDecoderStudy([string]$Study,[string]$Key,[string]$Plan,[string]$Reference,
                               [string[]]$Arms,[int]$Steps) {
-    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','land-rivals','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
+    if($Study -notin 'land-pyramid-v2','land-support-v2','land-sam-features-v4','land-points','land-registration','land-mixer','land-cross','land-group','land-context-v2','land-lines','land-contrast','land-hierarchy','land-presence','region-presence','land-paths','path-palette','path-reader','land-rivals','land-overlap','registered-reader','generated-reader','land-latent','land-code-loss','palette-guidance-v3','map-registration'){throw 'Invalid study directory'}
     $command=@'
 cd work/runs/maps-v1/STUDY 2>/dev/null || exit 0
 if test -s status.json; then
@@ -802,7 +802,7 @@ if test -s status.json; then
     base64 -w0 status.json
     printf '\n'
     if test -s audit.json; then
-        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-paths' || test 'STUDY' = 'path-palette' || test 'STUDY' = 'land-rivals' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
+        if test 'STUDY' = 'land-points' || test 'STUDY' = 'land-registration' || test 'STUDY' = 'land-mixer' || test 'STUDY' = 'land-cross' || test 'STUDY' = 'land-group' || test 'STUDY' = 'land-context-v2' || test 'STUDY' = 'land-lines' || test 'STUDY' = 'land-contrast' || test 'STUDY' = 'land-hierarchy' || test 'STUDY' = 'land-presence' || test 'STUDY' = 'region-presence' || test 'STUDY' = 'land-paths' || test 'STUDY' = 'path-reader' || test 'STUDY' = 'path-palette' || test 'STUDY' = 'land-rivals' || test 'STUDY' = 'land-overlap' || test 'STUDY' = 'registered-reader' || test 'STUDY' = 'generated-reader' || test 'STUDY' = 'land-latent' || test 'STUDY' = 'land-code-loss' || test 'STUDY' = 'palette-guidance-v3' || test 'STUDY' = 'map-registration'; then
             test -s verified.sha256 || exit 0
             sha256sum --check --status verified.sha256 || exit 1
         fi
@@ -885,6 +885,41 @@ fi
                    $e.band_before -ne $comparison.edits.code_boundary.band_wrong -or
                    $e.wrong -ne $comparison.edits.code_boundary.wrong+$e.damaged-$e.corrected){
                     throw 'Inconsistent palette pixel counts'
+                }
+            }
+        }
+        if($Study -eq 'path-reader'){
+            $archive=Join-Path $PSScriptRoot '../docs/PATH_READER_AUDIT.json'
+            if(!(Test-Path -LiteralPath $archive)){return}
+            $pairs=10
+            $expectedRows=5
+            $proof=(& $Connect -Command 'cd work/runs/maps-v1/path-reader && test "$(wc -l < verified.sha256)" -eq 7 && sha256sum smoke.json') -join ''
+            $r=$d.pathPalette.audit
+            if(!$r -or $proof -ne '6ff451b04ee85d1f3faf915e8c94db7bdd5c26509bbe258252e25e50264ef34e  smoke.json' -or
+               $lines[8] -ne "$((Get-FileHash -LiteralPath $archive).Hash)  audit.json" -or
+               $lines[7] -ne "$($a.gallery)  private-gallery.json" -or $a.plan -ne $Plan -or
+               $a.cache.aligned -ne $r.cache.aligned -or $a.cache.labels.index -ne $binding.index -or
+               $a.cache.sam.index -ne $d.samLand.index -or $a.edits.Count -ne 3 -or
+               !$a.effects['map_skip − prior_skip'] -or !$a.effects['map_only − map_skip']){
+                throw 'Wrong inputs for generated code comparison'
+            }
+            foreach($k in 'path_hard','path_square'){
+                foreach($name in $r.rows[$k].counts.Keys){
+                    foreach($item in $r.rows[$k].counts[$name].Keys){
+                        if($a.rows[$k].counts[$name][$item] -ne $r.rows[$k].counts[$name][$item]){
+                            throw 'Different map reader control'
+                        }
+                    }
+                }
+            }
+            foreach($k in $Arms){
+                $v=$a.edits[$k]
+                $net=0
+                foreach($i in 0..10){$net+=$a.rows[$k].matrix[$i][$i]-$r.rows.path_square.matrix[$i][$i]}
+                if($v.valid -ne $r.edits.path_hard.valid -or $v.band -ne $r.edits.path_hard.band -or
+                   $v.wrong -ne $r.edits.path_hard.wrong+$v.map_damaged-$v.map_corrected -or
+                   $v.classifier_corrected-$v.classifier_damaged -ne $net){
+                    throw 'Inconsistent reader corrections'
                 }
             }
         }
@@ -1743,6 +1778,8 @@ if($latentLines.Count){
             'c399c221d10d9ef0948d5ec5dd272ebc74c0f20f9ed13ac943843c61efd427a4' @('map_area','map_center','map_fine') 4552
         Add-MapDecoderStudy 'path-palette' 'pathPalette' '6e8b0176f6a6bcc24004526b6cc2aeba7e2d556b0dc1abb02e178014fa46805a' `
             'b312ff749f45892cfaad1d1c2d749355cd4fe3ae3997e0057772f02b8f6baacc' @('path_soft','path_hard') 4552
+        Add-MapDecoderStudy 'path-reader' 'pathReader' '44e82992b9f4de06ecfcc680802171662b2c4f0794567a361031cdef4997dd69' `
+            'eed48a3b1502fbc26a59595e665ba7671cdc7e6c9c2fd861ff774ce62bb3798a' @('prior_skip','map_skip','map_only') 4552
         Add-MapDecoderStudy 'registered-reader' 'registeredReader' 'c7dfbae1f7ec2fabb6b30d66059f3f5608678129d36feb5f1fe125acc0cc3df7' `
             'b312ff749f45892cfaad1d1c2d749355cd4fe3ae3997e0057772f02b8f6baacc' @('decode_area','decode_center','decode_fine','decode_paired') 4552
         $pLines=@((& $Connect -Command @'
@@ -1945,6 +1982,67 @@ fi
         Import-VerifiedMapGallery 'registered-review' $a.gallery $a.scores @($names|ForEach-Object {"guard_$_"})
         Import-VerifiedColorPreviews 'registered-review' $a.raw $a.reference $names
         $d.registeredReview.audit=$a
+    }
+}
+$pathReviewFile=Join-Path $PSScriptRoot '../docs/PATH_REVIEW_AUDIT.json'
+if($d.latentDecoded -and $d.pathPalette.audit){
+    $command=@'
+cd work/runs/maps-v1/path-review 2>/dev/null || exit 0
+test -s plan.json || exit 0
+sha256sum plan.json
+find . -maxdepth 1 -name '*.npz' -type f | wc -l
+if test -s verified.sha256; then
+  test "$(wc -l < verified.sha256)" -eq 6 && sha256sum -c --status verified.sha256 || exit 1
+  sha256sum index.json scores.json audit.json private-gallery.json private-raw.json
+fi
+'@
+    $proof=@((& $Connect -Command $command) -split '\r?\n' | Where-Object { $_ })
+    $expected='9613b8688935a14c3d82850e548ed4f373396bec6114ddbb2baba176c287530e'
+    if($proof.Count){
+        if($proof.Count -notin 2,7 -or $proof[0] -ne "$expected  plan.json" -or
+           $proof[1] -notmatch '^\d{1,3}$' -or [int]$proof[1] -gt 500){throw 'Incorrect multiscale palette review'}
+        $d.pathReview=@{n=[int]$proof[1];total=500}
+    }
+    if($proof.Count -eq 7 -and (Test-Path -LiteralPath $pathReviewFile)){
+        $a=[IO.File]::ReadAllText($pathReviewFile)|ConvertFrom-Json -AsHashtable
+        $source=$d.pathPalette.audit
+        if($a.plan -ne $expected -or $d.pathReview.n -ne 500 -or
+           $a.reference -ne 'eed48a3b1502fbc26a59595e665ba7671cdc7e6c9c2fd861ff774ce62bb3798a' -or
+           $a.guide -ne $source.guide -or
+           $a.source_scores -ne $source.scores -or $a.weights -ne $source.weights -or
+           $a.train -ne $d.train -or $a.val -ne $d.aligned.val -or $a.groups -ne 79 -or $a.unique -ne 500 -or
+           $a.n -ne 1000 -or $a.effects.Count -ne 11 -or $a.rows.Count -ne 7 -or $a.edits.Count -ne 4 -or
+           !$a.effects['local_hard − near_hard'] -or !$a.effects['agree_local − local_hard'] -or !$a.effects['local_hard − local_soft'] -or
+           $proof[2] -ne "$($a.index)  index.json" -or $proof[3] -ne "$($a.scores)  scores.json" -or
+           $proof[4] -ne "$((Get-FileHash -LiteralPath $pathReviewFile).Hash)  audit.json" -or
+           $proof[5] -ne "$($a.gallery)  private-gallery.json" -or $proof[6] -ne "$($a.raw)  private-raw.json"){
+            throw 'Unverified multiscale palette review'
+        }
+        $branches='near_hard','local_hard','local_soft','agree_local'
+        foreach($k in 'path_square','path_soft','path_hard'){
+            $ref=$source.rows[$k]
+            foreach($name in $ref.counts.Keys){
+                foreach($item in $ref.counts[$name].Keys){
+                    if($a.rows[$k].counts[$name][$item] -ne $ref.counts[$name][$item]){throw 'Changed palette control'}
+                }
+            }
+        }
+        foreach($k in $branches){
+            $ref=if($k -eq 'local_soft'){'path_soft'}else{'path_hard'}
+            if(!$a.effects["$k − path_square"] -or !$a.effects["$k − $ref"]){throw 'Missing palette contrast'}
+            $v=$a.edits[$k]
+            $net=0
+            foreach($i in 0..10){$net+=$a.rows[$k].matrix[$i][$i]-$a.rows.path_square.matrix[$i][$i]}
+            if($v.valid -ne $source.edits.path_hard.valid -or $v.band -ne $source.edits.path_hard.band -or
+               $v.corrected-$v.damaged -ne $net -or $v.corrected+$v.damaged -gt $v.changed -or
+               $v.band_before -ne $a.edits.local_hard.band_before -or
+               $v.band_wrong -ne $v.band_before+$v.band_damaged-$v.band_corrected){
+                throw 'Incorrect palette review totals'
+            }
+        }
+        Import-VerifiedMapGallery 'path-review' $a.gallery $a.scores $branches
+        Import-VerifiedColorPreviews 'path-review' $a.raw $a.reference @('path_soft','path_hard')
+        $d.pathReview.audit=$a
     }
 }
 $transfer=(& $Connect -Command @'
