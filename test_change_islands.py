@@ -70,3 +70,31 @@ class Islands(unittest.TestCase):
             self.assertFalse((z["detached"]&~z["small"]).any())
             for k in ("bounded","small_bounded"):
                 self.assertLessEqual(z[k].sum(),a.sum())
+
+
+class Report(unittest.TestCase):
+    def test_keep_count_and_contrast(self):
+        from scripts import island_report as report
+        cfg = dict(matched="bounded - shrink", n=22248, code={report.MAIN: "frozen"})
+        values = dict(matched=1511, active=5134)
+        result = report.assemble("plan", cfg, values, {report.MAIN:report.REPAIRED})
+        self.assertEqual(result["matched"], "bounded - shrink")
+        self.assertEqual(result["match_pairs"], 1511)
+        self.assertEqual(values["matched"], 1511)
+        self.assertEqual(result["code"], cfg["code"])
+        self.assertEqual(result["reporter"][report.MAIN], report.REPAIRED)
+        with self.assertRaises(ValueError):
+            report.assemble("plan", cfg, dict(matched="1511"), cfg["code"])
+
+    def test_only_report_can_change(self):
+        from scripts import island_report as r
+        saved = dict(threshold=.5, code={r.MAIN:"old", "other":"fixed"})
+        current = dict(threshold=.5, code={r.MAIN:r.REPAIRED, "other":"fixed"})
+        r.verify_plan("prepare", "new", current, current)
+        r.verify_plan("check", r.FROZEN, saved, current)
+        self.assertEqual(r.checksum(r.Path(r.MAIN)), r.REPAIRED)
+        for action, key, cfg in (("0",r.FROZEN,current), ("score","different",current),
+                ("score",r.FROZEN,{**current,"threshold":.51}),
+                ("check",r.FROZEN,{"threshold":.5,"code":{r.MAIN:"other","other":"fixed"}})):
+            with self.assertRaises(ValueError):
+                r.verify_plan(action,key,saved,cfg)

@@ -3176,7 +3176,10 @@ fi
     if($lines[14] -ne "$((Get-FileHash -LiteralPath $file).Hash)  audit.json" -or
        $a.plan -ne $planId -or $a.prepared -ne $bindingId -or $a.parent -ne $d.presenceStudy.plan -or
        $a.reference -ne 'e76a297766e0f5abbb793308b66bad0100dcf1498b82ed78e24a67fd089edafc' -or $a.train -ne $d.train -or
-       $a.val -ne $d.presenceStudy.val -or $a.n -ne 22248 -or $a.matched -ne 1511 -or $a.active -ne $summary.total -or
+       $a.val -ne $d.presenceStudy.val -or $a.n -ne 22248 -or $a.match_pairs -ne 1511 -or $a.active -ne $summary.total -or
+       $a.matched -ne 'bounded - shrink' -or $a.primary -ne 'p_visual_kd bounded - compact' -or
+       $a.reporter['scripts/change_islands.py'] -ne 'efc75490cdd8b13789c95c48b4daf673b4ae3cecb7ff2a88f4f81f191961fe5a' -or
+       $a.reporter['scripts/island_report.py'] -ne 'f323446547a38735e5c33ed0e36986118d62bfa6bf49b07b5e6e3725c4595557' -or
        $a.threshold -ne .5 -or $a.small -ne .01 -or $a.connectivity -ne 8 -or $a.workers.Count -ne 8 -or
        $a.rows.Count -ne 3 -or $a.seed -ne 42 -or $a.repeats -ne 2000 -or
        ($a.modes -join ',') -ne 'shrink,detached,bounded,small,small_bounded'){

@@ -317,7 +317,9 @@ def main(action):
         p,index,ready = OUT/"plan.json",OUT/"private-roster.json",OUT/"prepared.json"
         if action=="prepare" and not p.exists():
             write(p,cfg)
-        require(parse(p)==cfg,"Changed study")
+        from scripts.island_report import verify_plan, assemble
+        saved = parse(p)
+        verify_plan(action,checksum(p),saved,cfg)
         print("Plan",checksum(p),flush=True)
         if action=="prepare" and not ready.exists():
             smoke()
@@ -334,7 +336,7 @@ def main(action):
             worker(int(action),roster)
         else:
             path = OUT/"audit.json"
-            report = dict(plan=checksum(p),**cfg,**score(action,roster))
+            report = assemble(checksum(p),saved,score(action,roster),cfg["code"])
             if action=="score" and not path.exists():
                 write(path,report)
             require(report==parse(path) and cfg==plan(),"Replay mismatch")

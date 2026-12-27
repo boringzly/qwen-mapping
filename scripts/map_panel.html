@@ -606,7 +606,8 @@
 <div class="scroll" id="mpIslandScores"></div>
 <div class="scroll" id="mpIslandErrors"></div>
 <div class="scroll" id="mpIslandDelta"></div>
-<p class="small">全漏、找回、达到 50% IoU 的对数都限于 3,964 对小变化。改动和回退按全量影像与“只限面积”方案比较。增减量按相同 4B 权重与原调度配对，括号内为 95% 区间，单位为百分点。</p>
+<div class="scroll" id="mpIslandPaired"></div>
+<p class="small">全漏、找回、达到 50% IoU 的对数都限于 3,964 对小变化。改动和回退按全量影像与“只限面积”方案比较。两张差值表分别以原调度和只限面积为基准。同一份 4B 权重按影像对配对比较，方括号内为 95% 区间，IoU 差值单位为百分点。</p>
 </div>
 </details>
 <details id="mpCDGap" hidden>
@@ -2430,11 +2431,17 @@ if(d.islands){
    const r=a.rows[pick.value],v=r.modes.bounded;
    const values=[['原调度',r.baseline],...a.modes.map(k=>[names[k],r.modes[k].change])];
    $('IslandNote').textContent='符合替换条件的影像对中，原联合解码 '+num(r.joint)+' 对，原局部匹配 '+num(r.match)+' 对。保留分离斑块并限面积后，六项误报中有 '+Object.values(v.vs_base.fp_delta).filter(x=>x>0).length+' 项上升。原分割七类 mIoU '+pct(a.segment.seven[0])+'，边界 F1 '+pct(a.segment.seven[1])+'，检测 F1@50 '+pct(r.det)+'。';
+   const ref=r.modes.shrink.change,delta=v.vs_shrink.transition;
+   $('IslandNote').textContent+=' 小变化全漏从原调度的 '+num(r.baseline.small_miss)+' 对变为 '+num(v.change.small_miss)+' 对。相对只限面积的 '+num(ref.small_miss)+' 对，找回 '+num(delta.gain[0])+' 对，新增全漏 '+num(delta.loss[0])+' 对。';
    grid('IslandScores',['方案','变化 IoU','小变化 IoU','全漏','极小变化全漏','小变化 IoU ≥50%'],values.map(([label,c])=>[label,pct(c.cd),pct(c.small),num(c.small_miss),num(c.tiny_miss),num(c.areas.small.half)]));
    grid('IslandErrors',['方案','误报空图','≥0.1% 空图','≥1% 空图','空图误报像素','小变化误报像素','总误报像素'],values.map(([label,c])=>[label,...[c.any_empty,c.medium_empty,c.large_empty,c.empty_fp,c.small_fp,c.fp].map(num)]));
    grid('IslandDelta',['相对原调度','变化 IoU 差值','小变化 IoU 差值','找回','新增全漏','改动','其中回退'],a.modes.map(k=>{
     const m=r.modes[k],e=m.vs_base;
     return [names[k],fmt(e.all),fmt(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.modified),num(m.restored)];
+   }));
+   grid('IslandPaired',['相对只限面积','变化 IoU 差值','小变化 IoU 差值','找回','新增全漏','小变化达标数差值'],a.modes.filter(k=>k!=='shrink').map(k=>{
+    const m=r.modes[k],e=m.vs_shrink;
+    return [names[k],fmt(e.all),fmt(e.small),num(e.transition.gain[0]),num(e.transition.loss[0]),num(m.change.areas.small.half-ref.areas.small.half)];
    }));
   };
   pick.onchange();
