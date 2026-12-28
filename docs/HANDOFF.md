@@ -4,6 +4,8 @@
 
 ## 当前实验
 
+**12 月 28 日 14:14（北京时间）。** [原图融合两组结果](EVIDENCE.md)已复核并同步[看板](http://127.0.0.1:17869/#mpRGBStudy)。两通道均 complete，四个阶段标记和 lane0.finished、lane1.finished 齐全。score、check、服务器与本地报告的 SHA-256 一致，[同位置](RGB_ALIGNED_AUDIT.json)为 `1e6fb23953f71b23ac11db1e909697f1ce38ad8f8947a0d6190d26fd72364207`，[上下文](RGB_CONTEXT_AUDIT.json)为 `a09864aff6a6530c967db6d680396e278ea274c1a1b888fa177b79a94f485d7d`。无需重启。14:24 两卡空闲。下一轮建议优先验证小变化空预测的补检，同时监控六项误报，未切换默认模型。
+
 **12 月 28 日 09:55（北京时间）。** [原图特征融合 150 版](EVIDENCE.md) · [本机进度与对照](http://127.0.0.1:17869/#mpRGBStudy)。原补充实验 q_land_strong 与 q_land_sam 全部验证及 score、check 均已完成，[结果见这里](TRANSFER.md)。原两通道如期截止，q_land_light 与 q_land_sam_strong 未启动。
 
 - 本次新授权的两组已在独立 Docker 副本 tools/evidence-1228-150 启动。卡 1 的 rgb_context 09:44 接续，卡 0 的 rgb_aligned 09:54 接续。09:55 核实分别为 515 和 5 步，每组 6,792 步。两个作业的真实参数与 q_visual_all 对齐。尚无新组验证结果。不要重启或改动该副本和旧权重。
