@@ -1047,17 +1047,17 @@ if(d.reserve){
 }
 if(d.refinement && d.rgbStudy?.reports?.rgb_context){
  const r=d.refinement, reports={...d.rgbStudy.reports,...r.reports};
- const names={rgb_aligned:'上轮同位置',rgb_context:'上轮上下文',context_3ep:'原结构续训',refined_3ep:'地图融合与小变化候选'};
+ const names={rgb_aligned:'上轮同位置',rgb_context:'上轮上下文',context_3ep:'原结构续训',refined_3ep:'地图融合与小变化候选',map_3ep:'仅地图融合',candidate_3ep:'仅小变化候选'};
  const keys=Object.keys(names), completed=keys.filter(k=>reports[k]);
  $('Refinement').hidden=false;
  $('Stamp').textContent='续训采样 '+r.sampled+' · 北京时间';
- $('RefineNote').textContent='北京时间 '+r.sampled+' 采样。两组从上轮上下文权重续训，各使用同一批 37,000 条指令两轮，完成三项验证和复算后展示精度。';
+ $('RefineNote').textContent='北京时间 '+r.sampled+' 采样。各组从上轮上下文权重出发，使用相同的 37,000 条指令再训练两轮，完成三项验证和复算后展示精度。';
  for(const [i,l] of r.lanes.entries()){
    const a=document.createElement('article'),b=document.createElement('strong'),bar=document.createElement('progress');
    const label=({inactive:'进程未运行',scoring:'结果复算中','failed-score':'复核失败'}[l.state]||st(l.state));
    b.textContent=label+' · '+num(l.step)+' / 13,584 步';
    bar.max=13584;bar.value=l.step;
-   a.append('卡 '+i+' · '+names[keys[i+2]],b,bar,document.createElement('br'),i?'地类概率融合、边界监督和 8 像素候选格':'保留原来的上下文融合与双时相匹配');
+   a.append('卡 '+(i%2)+' · '+names[keys[i+2]],b,bar,document.createElement('br'),['保留原来的上下文融合与双时相匹配','地类概率融合、边界监督和 8 像素候选格','夜间对照，保留原变化分支','夜间对照，保留原分割分支'][i]);
    $('RefineProgress').append(a)
  }
  const head=['方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','达标 / 对','全漏 / 对','其中预测为空','空白误报 / 对','检测 F1@50'];

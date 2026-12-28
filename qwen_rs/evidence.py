@@ -79,7 +79,7 @@ class EvidenceDecoder(nn.Module):
     """One adapter contains fixed RGB pyramids and trainable text-conditioned residuals."""
     def __init__(self,width,mode):
         super().__init__()
-        if mode not in (1,2,3):
+        if mode not in (1,2,3,4,5):
             raise ValueError("Unknown RGB fusion mode")
         self.mode = mode
         self.frozen = nn.ModuleDict({k:Specialist(k).requires_grad_(False).eval() for k in SOURCES})
@@ -94,9 +94,9 @@ class EvidenceDecoder(nn.Module):
         for m in self.masks.values():
             nn.init.zeros_(m[-1].weight)
             nn.init.zeros_(m[-1].bias)
-        if mode==3:
+        if mode>=3:
             from .map_refiner import MapRefiner
-            self.refiner = MapRefiner(width)
+            self.refiner = MapRefiner(width,mode)
 
     def train(self,mode=True):
         super().train(mode)
@@ -146,6 +146,6 @@ class EvidenceDecoder(nn.Module):
                                   resize(prior,size).tanh()),1))
         change = F.pixel_shuffle(self.masks[task](z),2)
         mask = prior + change[...,:prior.shape[-2],:prior.shape[-1]]
-        if self.mode==3:
+        if self.mode>=3:
             return self.refiner(task,mask,z,clues,language,classes)
         return mask

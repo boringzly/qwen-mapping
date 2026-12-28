@@ -48,11 +48,11 @@ class Tuning:
     evidence_decoder: int = 0
 
     def __post_init__(self):
-        if self.evidence_decoder==3 and not self.semantic_bridge:
+        if self.evidence_decoder>=3 and not self.semantic_bridge:
             raise ValueError("Map fusion requires the semantic bridge")
-        if self.evidence_decoder not in (0,1,2,3) or (self.evidence_decoder and
+        if self.evidence_decoder not in (0,1,2,3,4,5) or (self.evidence_decoder and
                 (not self.query_decoder or self.spectral)):
-            raise ValueError("Evidence decoding needs the RGB query decoder and mode 1, 2 or 3")
+            raise ValueError("Evidence decoding needs the RGB query decoder and mode 1 to 5")
         if self.query_decoder and not self.native_fusion:
             raise ValueError("Mask queries require native features")
         if (self.semantic_bridge or self.mask_flow) and not self.query_decoder:

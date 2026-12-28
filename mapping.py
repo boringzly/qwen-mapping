@@ -66,8 +66,8 @@ def cli():
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
     t.add_argument("--map-teacher", choices=("land","change","sam","both","all","land_sam"), help="Verified training-only spatial guidance")
     t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
-    t.add_argument("--evidence-decoder",type=int,choices=(0,1,2,3),default=0,
-                   help="RGB experts: 1 aligned, 2 context, 3 context plus map fusion and change proposals")
+    t.add_argument("--evidence-decoder",type=int,choices=(0,1,2,3,4,5),default=0,
+                   help="RGB experts: 1 aligned, 2 context, 3 both refiners, 4 map only, 5 proposals only")
     t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
@@ -153,8 +153,8 @@ def cli():
             p.error("Native branch options require --native-fusion")
         if a.evidence_decoder and (not a.query_decoder or a.nir_mode!="rgb"):
             p.error("--evidence-decoder requires --query-decoder and RGB")
-        if a.evidence_decoder==3 and not a.semantic_bridge:
-            p.error("Mode 3 needs --semantic-bridge for the Qwen land logits")
+        if a.evidence_decoder>=3 and not a.semantic_bridge:
+            p.error("RGB refinement needs --semantic-bridge")
         if (a.semantic_bridge or a.mask_flow) and not a.query_decoder:
             p.error("Semantic exchange and flow require --query-decoder")
         if a.semantic_bridge and (a.land_aux or a.nir_mode!="rgb"):

@@ -1,7 +1,7 @@
 # Read only verified aggregate reports. Raw examples and credentials stay off the dashboard.
-param([string]$Connect,[string]$Dir)
+param([string]$Connect,[string]$Dir,[switch]$Night)
 $ErrorActionPreference='Stop'
-$lines=@((& $Connect -Command @'
+$cmd=@'
 r=work/runs/refinement-v1
 test -s "$r/ready.json" || exit 0
 sha256sum "$r/ready.json" | cut -d' ' -f1
@@ -31,9 +31,16 @@ for k in context_3ep refined_3ep paired expert/rgb_aligned expert/rgb_context ex
         echo "$h"
     else echo pending;fi
 done
-'@) -split '\r?\n'|Where-Object {$_})
+'@
+$folder='refinement-v1'
+if($Night){
+    $folder='ablation-v1'
+    $cmd=$cmd.Replace('refinement-v1',$folder).Replace('logs/refinement-','logs/ablation-').Replace('context_3ep','map_3ep').Replace('refined_3ep','candidate_3ep')
+}
+$lines=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
 if(!$lines.Count){return}
 $ready='3bfa03839c6010fb964f15bd838f270f91e4c87758d4dbfb6119cec7026e0964'
+if($Night){$ready='811e55624dd3e9efc5cac93fdd40fe5a26cfe95b543c00b7805b5f8faa3e0a76'}
 if($lines.Count -ne 11 -or $lines[0] -cne $ready -or $lines[1] -notmatch '^\d\d-\d\d \d\d:\d\d$'){throw 'Unknown continuation'}
 $view=@{sampled=$lines[1];lanes=@();reports=@{};experts=@{};paired=$false}
 foreach($i in 2,3){
@@ -43,17 +50,18 @@ foreach($i in 2,3){
 $inputs=@{rgb_aligned='1e6fb23953f71b23ac11db1e909697f1ce38ad8f8947a0d6190d26fd72364207'
     rgb_context='a09864aff6a6530c967db6d680396e278ea274c1a1b888fa177b79a94f485d7d'}
 $names='context_3ep','refined_3ep','paired','rgb_aligned','rgb_context','context_3ep','refined_3ep'
+if($Night){$names='map_3ep','candidate_3ep','paired','rgb_aligned','rgb_context','map_3ep','candidate_3ep'}
 for($i=0;$i -lt $names.Count;$i++){
     $key=$names[$i]
     $sha=$lines[4+$i]
     if($sha -eq 'pending'){continue}
     if($sha -cnotmatch '^[a-f0-9]{64}$'){throw 'Invalid digest'}
     $source=if($i -lt 3){"$key.audit.json"}else{"expert/$key.json"}
-    $local=Join-Path $Dir ("refinement-"+$source.Replace('/','-'))
+    $local=Join-Path $Dir ($folder+"-"+$source.Replace('/','-'))
     if(!(Test-Path -LiteralPath $local) -or (Get-FileHash -LiteralPath $local).Hash -ne $sha){
         $tmp="$local.$PID.tmp"
         try{
-            & $Connect -Download "work/runs/refinement-v1/$source" -Destination $tmp
+            & $Connect -Download "work/runs/$folder/$source" -Destination $tmp
             if((Get-FileHash -LiteralPath $tmp).Hash -ne $sha){throw 'Changed refinement report'}
             [IO.File]::Move($tmp,$local,$true)
         }finally{if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}}
@@ -63,8 +71,8 @@ for($i=0;$i -lt $names.Count;$i++){
         if($v.plan -cne $ready){throw 'Different continuation plan'}
         if($i -eq 2){
             if($v.control -ne $names[0] -or $v.job -ne $names[1] -or
-               $v.rows.context_3ep.weights -ne $view.reports.context_3ep.row.weights -or
-               $v.rows.refined_3ep.weights -ne $view.reports.refined_3ep.row.weights){throw 'Paired runs mismatch'}
+               $v.rows[$names[0]].weights -ne $view.reports[$names[0]].row.weights -or
+               $v.rows[$names[1]].weights -ne $view.reports[$names[1]].row.weights){throw 'Paired runs mismatch'}
             $view.paired=$v.effects
             continue
         }
@@ -82,5 +90,15 @@ for($i=0;$i -lt $names.Count;$i++){
         $view.experts[$key]=$v
     }
 }
-$view.done=([bool]$view.paired -and $view.experts.Count -eq 4 -and $view.reports.Count -eq 2)
+$required=if($Night){2}else{4}
+$view.done=([bool]$view.paired -and $view.experts.Count -eq $required -and $view.reports.Count -eq 2)
+if(!$Night){
+    $other=& $PSCommandPath -Connect $Connect -Dir $Dir -Night
+    if($other){
+        $view.lanes+=$other.lanes
+        $view.reports+=$other.reports
+        $view.experts+=$other.experts
+        $view.done=$view.done -and $other.done
+    }
+}
 return $view

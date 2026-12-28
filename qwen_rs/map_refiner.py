@@ -36,8 +36,11 @@ def proposal_loss(logits,target):
 
 class MapRefiner(nn.Module):
     """Preserve the mode-2 response at initialization. No label or class ID at inference."""
-    def __init__(self,width):
+    def __init__(self,width,mode=3):
         super().__init__()
+        if mode not in (3,4,5):
+            raise ValueError("Expected both, map only or proposal only")
+        self.mode = mode
         self.map_mix = nn.Sequential(conv(128+33,48,1),conv(48,32),nn.Conv2d(32,22,1))
         self.readout = nn.Sequential(nn.LayerNorm(width),nn.Linear(width,11))
         self.boundary = nn.Sequential(conv(32+11+3,24),nn.Conv2d(24,4,1))
@@ -45,8 +48,16 @@ class MapRefiner(nn.Module):
         self.search = nn.Sequential(conv(107+32,48,1),conv(48,32))
         self.objectness = nn.Sequential(conv(64,32),nn.Conv2d(32,1,1))
         self.refine = nn.Sequential(conv(32+32+2,24),conv(24,16),residual(16))
+        # Build in identical order before dropping the inactive path. This keeps
+        # both initial tensors and the RNG state aligned with the combined run.
+        if mode==4:
+            del self.search,self.objectness,self.refine
+        if mode==5:
+            del self.map_mix,self.readout,self.boundary,self.land
 
     def forward(self,task,mask,native,clues,text,classes):
+        if (self.mode==4 and task=="change") or (self.mode==5 and task=="segment"):
+            return mask,None
         h,w = mask.shape[-2:]
         size = native.shape[-2:]
         prior = peak(mask.detach().float().sigmoid(),2)

@@ -1,4 +1,5 @@
 """Two additional epochs from the same context adapter, with matched optimization."""
+import os
 import sys
 from pathlib import Path
 import torch
@@ -9,13 +10,16 @@ from scripts.map_data import DIGEST, SAT_SHA, CD_SHA, write
 from scripts.night import checksum, require, parse, train_run, evaluate
 from qwen_rs.map_refiner import MapRefiner
 
-ROOT = Path("runs/refinement-v1")
+STUDY = os.getenv("QRS_REFINEMENT","paired")
+require(STUDY in ("paired","ablation"),"Unknown refinement job")
+ABLATE = STUDY=="ablation"
+ROOT = Path("runs/ablation-v1" if ABLATE else "runs/refinement-v1")
 CONTROL = "rgb_context"
 PARENT = old.ROOT/CONTROL/"final"
 SHA = "8ad389d3e0d68599f92d308cadaf420294b896b68232eab6b73b01f362b3e1f2"
 REPORTS = {"rgb_context":"a09864aff6a6530c967db6d680396e278ea274c1a1b888fa177b79a94f485d7d",
            "rgb_aligned":"1e6fb23953f71b23ac11db1e909697f1ce38ad8f8947a0d6190d26fd72364207"}
-JOBS = {"context_3ep":2,"refined_3ep":3}
+JOBS = ({"map_3ep":4,"candidate_3ep":5} if ABLATE else {"context_3ep":2,"refined_3ep":3})
 EPOCHS = 2
 STEPS = EPOCHS*scale.STEPS
 RATES = dict(lr=2.5e-5,vision_lr=2e-6,native_lr=1.5e-4)
@@ -65,9 +69,9 @@ def verified(name):
     init = load_file(str(PARENT/"rs.safetensors"))
     weights = load_file(str(path/"final/rs.safetensors"))
     added = {}
-    if JOBS[name]==3:
-        added = MapRefiner(meta["spec"]["text_width"]).state_dict(prefix="evidence_decoder.refiner.")
-        for branch in ("land.1","refine.2"):
+    if JOBS[name]>=3:
+        added = MapRefiner(meta["spec"]["text_width"],JOBS[name]).state_dict(prefix="evidence_decoder.refiner.")
+        for branch in {3:("land.1","refine.2"),4:("land.1",),5:("refine.2",)}[JOBS[name]]:
             require(weights["evidence_decoder.refiner."+branch+".weight"].count_nonzero()>0,"Unused branch")
     require({k:t.shape for k,t in weights.items()}=={k:t.shape for k,t in (init|added).items()}
             and all(torch.isfinite(v).all() for v in weights.values()),"Unexpected or invalid tensors")
@@ -110,7 +114,9 @@ if __name__=="__main__":
             require("--init-from" not in extra and "--resume" in extra,"Unexpected resume")
         ROOT.mkdir()
         write(ROOT/"ready.json",obj)
-        print("Plan",checksum(ROOT/"ready.json"),"new parameters",
-              sum(p.numel() for p in MapRefiner(parse(PARENT/"rs.json")["spec"]["text_width"]).parameters()))
+        for n,mode in JOBS.items():
+            count = 0 if mode==2 else sum(p.numel() for p in
+                    MapRefiner(parse(PARENT/"rs.json")["spec"]["text_width"],mode).parameters())
+            print("Plan",checksum(ROOT/"ready.json"),n,"new parameters",count)
     else:
         run(*sys.argv[1:])

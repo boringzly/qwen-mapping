@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 28 日 14:49（北京时间）。** [四组 4B 续训、专家复核和接续方式](REFINEMENT.md) · [看板](http://127.0.0.1:17869/#mpRefinement)。服务器独立运行，先查 work/runs/refinement-v1/status.json、实际日志和阶段标记。首轮 context_3ep、refined_3ep 分别已到 695、720 / 13,584 步，后续 map_3ep、candidate_3ep 的两个控制进程均为 waiting。四把锁均持有。两卡曾出现软件温控降频。勿重启或替换运行副本，未更改设备设置。
+
+- 前两组第 500 步检查点元数据正确，556 个冻结张量与第 1 轮完全一致，新增地图和变化输出权重分别 96、64 个均已更新。新四组尚无完整验证结果。32 项容器测试通过。两组历史权重的专家重放已完成，结果与夜间队列一并通过本机浏览器检查。
+- 电脑离线期间，服务器上的两条训练队列、两条 CPU 复核队列和汇总进程继续工作。两次复核通过后，按组核对 verified.json 与汇总散列，归档不含样本的结果并比较同一训练量四组。额外补检显著增加误报，仅作诊断。
+
 **12 月 28 日 14:14（北京时间）。** [原图融合两组结果](EVIDENCE.md)已复核并同步[看板](http://127.0.0.1:17869/#mpRGBStudy)。两通道均 complete，四个阶段标记和 lane0.finished、lane1.finished 齐全。score、check、服务器与本地报告的 SHA-256 一致，[同位置](RGB_ALIGNED_AUDIT.json)为 `1e6fb23953f71b23ac11db1e909697f1ce38ad8f8947a0d6190d26fd72364207`，[上下文](RGB_CONTEXT_AUDIT.json)为 `a09864aff6a6530c967db6d680396e278ea274c1a1b888fa177b79a94f485d7d`。无需重启。14:24 两卡空闲。下一轮建议优先验证小变化空预测的补检，同时监控六项误报，未切换默认模型。
 
 **12 月 28 日 09:55（北京时间）。** [原图特征融合 150 版](EVIDENCE.md) · [本机进度与对照](http://127.0.0.1:17869/#mpRGBStudy)。原补充实验 q_land_strong 与 q_land_sam 全部验证及 score、check 均已完成，[结果见这里](TRANSFER.md)。原两通道如期截止，q_land_light 与 q_land_sam_strong 未启动。

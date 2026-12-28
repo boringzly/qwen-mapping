@@ -3,16 +3,25 @@
 set -euo pipefail
 umask 077
 gpu=${1:?lane}
-case "$gpu" in
-  0) name=context_3ep; prior=rgb_aligned;;
-  1) name=refined_3ep; prior=rgb_context;;
+study=${2:-paired}
+case "$study:$gpu" in
+  paired:0) name=context_3ep; prior=rgb_aligned;;
+  paired:1) name=refined_3ep; prior=rgb_context;;
+  ablation:0) name=map_3ep; prior=context_3ep;;
+  ablation:1) name=candidate_3ep; prior=refined_3ep;;
   *) exit 2;;
 esac
 root=work/runs/refinement-v1
 prev=work/runs/evidence-v1
+label=refinement
+if [[ "$study" == ablation ]];then
+  prev=$root
+  root=work/runs/ablation-v1
+  label=ablation
+fi
 runner="$(dirname "$0")/atlas_container.sh"
 test -s "$root/ready.json"
-exec 5>>"logs/refinement-$gpu.lock"
+exec 5>>"logs/$label-$gpu.lock"
 flock -n 5 || exit 3
 test ! -e "$root/lane$gpu.finished" || exit 0
 mark(){
@@ -20,7 +29,7 @@ mark(){
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 guard(){
-  for step in refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom; do
+  for step in "$label" refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom; do
     if [[ -e work/runs/$step-v1/stop ]];then mark "lane$gpu" paused;exit 75;fi
   done
   if [[ $(df -Pk work | awk 'NR==2 {print $4}') -lt 83886080 ]];then mark "lane$gpu" paused;exit 75;fi
@@ -29,9 +38,16 @@ blocked(){ mark "lane$gpu" blocked;exit 3; }
 mark "lane$gpu" waiting
 while [[ ! -f "$prev/lane$gpu.finished" ]];do
   guard
+  # The two ablations depend on the earlier verified context checkpoint only.
+  # An isolated scoring failure does not invalidate a free GPU after all four stages.
+  if [[ "$study" == ablation ]] && grep -qx failed-score "$prev/lane$gpu.state";then break;fi
   if grep -qE '^(incomplete|blocked|paused)$' "$prev/lane$gpu.state";then blocked;fi
   sleep 15
 done
+if [[ "$study" == ablation ]];then
+  exec 13>>"logs/refinement-$gpu.lock"
+  flock -w 1800 13 || blocked
+fi
 exec 11>>"logs/evidence-$gpu.lock"
 flock -w 120 11 || blocked
 exec 6>>"logs/land-transfer-$gpu.lock"
@@ -50,7 +66,7 @@ for phase in train segment change legacy;do
   mark "lane$gpu" running
   mark "$name" "$phase"
   echo "$(date -u) GPU $gpu $name $phase"
-  if ! bash "$runner" env CUDA_VISIBLE_DEVICES="$gpu" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
+  if ! bash "$runner" env QRS_REFINEMENT="$study" CUDA_VISIBLE_DEVICES="$gpu" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
        python -u -m scripts.refinement_job "$name" "$phase" >> "logs/refinement-$name-$phase.log" 2>&1 </dev/null;then
     mark "$name" "failed-$phase";mark "lane$gpu" incomplete;exit 1
   fi
@@ -59,7 +75,7 @@ done
 mark "$name" complete
 mark "lane$gpu" scoring
 for action in score check;do
-  if ! bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
+  if ! bash "$runner" env QRS_REFINEMENT="$study" CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
        python -u -m scripts.refinement_audit "$action" "$name" >> "logs/refinement-$name-score.log" 2>&1 </dev/null;then
     mark "lane$gpu" failed-score;exit 1
   fi
@@ -70,7 +86,7 @@ exec 12>>"$root/paired.lock"
 flock 12
 if [[ -e "$root/lane0.finished" && -e "$root/lane1.finished" && ! -e "$root/paired.verified.json" ]];then
   for action in score check;do
-    bash "$runner" env CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
-      python -u -m scripts.refinement_audit "$action" paired >> logs/refinement-paired.log 2>&1
+    bash "$runner" env QRS_REFINEMENT="$study" CUDA_VISIBLE_DEVICES= OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
+      python -u -m scripts.refinement_audit "$action" paired >> "logs/$label-paired.log" 2>&1
   done
 fi

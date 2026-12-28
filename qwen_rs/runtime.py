@@ -80,7 +80,7 @@ def warm_start(model, folder, settings):
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
     added = []
-    if previous.get("evidence_decoder")==2 and current.get("evidence_decoder")==3:
+    if previous.get("evidence_decoder")==2 and current.get("evidence_decoder") in (3,4,5):
         added.append("evidence_decoder.refiner")
     elif previous.get("evidence_decoder") and previous["evidence_decoder"]!=current.get("evidence_decoder"):
         raise ValueError("Cannot switch evidence modes on an existing adapter")

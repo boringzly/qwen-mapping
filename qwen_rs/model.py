@@ -350,13 +350,13 @@ class Interpreter(nn.Module):
                 # Frozen encoders run once per image. Only the trainable fusion is recomputed.
                 fine,clues = self.evidence_decoder.observe(native,name)
                 args = (fine,clues,features,x,language,out,name)
-                if self.evidence_decoder.mode==3:
+                if self.evidence_decoder.mode>=3:
                     args += (classes if name=="segment" else None,)
                 if self.training and torch.is_grad_enabled():
                     out = checkpoint(self.evidence_decoder,*args,use_reentrant=False)
                 else:
                     out = self.evidence_decoder(*args)
-                if self.evidence_decoder.mode==3:
+                if self.evidence_decoder.mode>=3:
                     out,refinement = out
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
