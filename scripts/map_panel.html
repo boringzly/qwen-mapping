@@ -28,13 +28,14 @@
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
 <section id="mpWeekendResult" hidden>
-<h3>4B 同一组权重 · 完整验证结果</h3>
-<label>调用方案 <select id="mpWeekendPick"><option value="generated">生成地图复核 · auto-generated</option><option value="vote">生成地图与变化表决 · auto-consensus</option></select></label>
+<h3>同一份 4B 联合权重 · 单模型与专家调度</h3>
+<label>调用方案 <select id="mpWeekendPick"><option value="single">仅 4B · p_visual_kd</option><option selected value="generated">生成地图复核 · auto-generated</option><option value="vote">生成地图与变化表决 · auto-consensus</option></select></label>
 <div id="mpWeekendMetrics" class="mp-grid"></div>
 <p id="mpWeekendExplain"></p>
+<div class="scroll" id="mpWeekendCompare"></div>
 <p class="small" id="mpWeekendTraining" hidden></p>
 <nav class="mp-key" aria-label="地图与变化对照"><a href="#mpPathReview">影像、生成图与真值</a><a href="#mpPathDispatch">四种调度</a><a href="#mpPathReader">生成编码实验</a><a href="#mpSharedLand">分割共同错误</a><a href="#mpChangeOverlap">变化共同错误</a><a href="#mpChangeVote">六项误报</a></nav>
-<p class="small">卫星 RGB 500 幅 · 1,000 条指令及改写 · 变化 22,248 对 · 目标检测 2,784 张。固定验证预测重放并用实际命令核对接入。两种方案均需外部专家权重。各项上限单独计算，仅供诊断。</p>
+<p class="small">卫星 RGB 500 幅 · 1,000 条指令及改写 · 变化 22,248 对 · 目标检测 2,784 张。固定验证预测重放并用实际命令核对接入。两种自动调用方案均需额外挂载专家权重。各项上限单独计算，仅供诊断。</p>
 </section>
 <details id="mpSharedLand" hidden>
 <summary>25 张分类与生成地图仍然共同漏掉了哪些地物？</summary>
@@ -1997,10 +1998,18 @@ if(d.landContrast){
  }
 }
 if(d.sharedLand&&d.voteDispatch&&d.generatedDispatch&&d.changeOverlap){
+ const job=d.generatedDispatch.job,raw=d.transfers[job].rows[job];
+ if(raw.weights!==d.voteDispatch.weights||raw.detector.f1!==d.voteDispatch.det)throw Error('Different overview checkpoint');
+ const single={segment:raw.satellite,change:raw.change,det:raw.detector.f1};
  $('WeekendResult').hidden=false;
+ grid('WeekendCompare',['同一份 4B','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏','单对 IoU ≥50%','误报空图','检测 F1@50'],
+  [['单模型',single],['生成地图复核',d.generatedDispatch],['再加变化表决',d.voteDispatch]].map(([label,r])=>{
+   const c=r.change;
+   return [label,...r.segment.seven.map(pct),pct(c.cd),pct(c.small),num(c.small_miss),num(c.areas.small.half),num(c.any_empty),pct(r.det)];
+  }));
  const box=$('WeekendMetrics'),pick=$('WeekendPick');
  pick.onchange=()=>{
-  const vote=pick.value==='vote',v=vote?d.voteDispatch:d.generatedDispatch;
+  const vote=pick.value==='vote',v=vote?d.voteDispatch:pick.value==='single'?single:d.generatedDispatch;
   const [m,b]=v.segment.seven,c=v.change;
   box.replaceChildren();
   for(const [label,value,small] of [
@@ -2014,7 +2023,7 @@ if(d.sharedLand&&d.voteDispatch&&d.generatedDispatch&&d.changeOverlap){
    score.textContent=value;tile.append(label,score,small);box.append(tile);
   }
   const e=d.voteDispatch.vs_base;
-  $('WeekendExplain').textContent=vote?'加入表决后，误报像素减少 '+num(-e.fp_delta.fp)+'，小变化全漏少 '+num(d.generatedDispatch.change.small_miss-c.small_miss)+' 对。较大变化召回率由 '+pct(d.generatedDispatch.change.areas.large.recall)+' 降至 '+pct(c.areas.large.recall)+'。整体 IoU 差值的 95% 区间跨零。':'千问识别任务后，支持的分割指令使用 SAM 3.1 与 FLUX.2 VAE 生成地图做局部复核。双时相影像沿用原专家选择，保留较多变化像素。';
+  $('WeekendExplain').textContent=v===single?'同一份千问不调用外部专家时，小变化全漏少 '+num(d.generatedDispatch.change.small_miss-c.small_miss)+' 对，但达到 50% IoU 的小变化少 '+num(d.generatedDispatch.change.areas.small.half-c.areas.small.half)+' 对。全漏只看是否与真值有重合。':vote?'加入表决后，误报像素减少 '+num(-e.fp_delta.fp)+'，小变化全漏少 '+num(d.generatedDispatch.change.small_miss-c.small_miss)+' 对。较大变化召回率由 '+pct(d.generatedDispatch.change.areas.large.recall)+' 降至 '+pct(c.areas.large.recall)+'。整体 IoU 差值的 95% 区间跨零。':'千问识别任务后，支持的分割指令使用 SAM 3.1 与 FLUX.2 VAE 生成地图做局部复核。对比单模型，变化检测的误报空图减少 '+num(single.change.any_empty-c.any_empty)+' 对，代价是净增 '+num(c.small_miss-single.change.small_miss)+' 对小变化全漏。';
  };
  pick.onchange();
 }
