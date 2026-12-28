@@ -9,6 +9,7 @@ from . import detection
 from .proposals import ChangeProposal
 from .cascade import ChangeCascade, ChangeVerifier, RegionDecoder
 from .query import MaskFlow, QueryDecoder, SemanticBridge
+from .evidence import EvidenceDecoder
 from .joint import ChangeDecoder, EdgeDecoder, LandAux
 from .detail import HiresDecoder, PairAlign, PromptEdge
 from .native import (AdaptiveFusion, ContourRefine, MaskRefine, NativeFusion, SmallHead, SpectralFusion, TemporalAlign,
@@ -193,7 +194,7 @@ class Interpreter(nn.Module):
                          ("region_decoder",RegionDecoder),
                          ("query_decoder",lambda: QueryDecoder(backbone.vision_width//2,d)),
                          ("semantic_bridge",lambda: SemanticBridge(backbone.vision_width)),
-                         ("mask_flow",MaskFlow)):
+                         ("mask_flow",MaskFlow),("evidence_decoder",lambda: EvidenceDecoder(d,backbone.evidence_decoder))):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
@@ -344,6 +345,14 @@ class Interpreter(nn.Module):
                         out = checkpoint(self.mask_flow, condition, out, use_reentrant=False)
                     else:
                         out = self.mask_flow(condition, out)
+            if query and self.evidence_decoder is not None:
+                # Frozen encoders run once per image. Only the trainable fusion is recomputed.
+                fine,clues = self.evidence_decoder.observe(native,name)
+                args = (fine,clues,features,x,language,out,name)
+                if self.training and torch.is_grad_enabled():
+                    out = checkpoint(self.evidence_decoder,*args,use_reentrant=False)
+                else:
+                    out = self.evidence_decoder(*args)
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}

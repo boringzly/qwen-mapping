@@ -26,7 +26,11 @@ def build(name, tune, device):
 def params(model, tiny):
     if tiny:
         return model.state_dict()
-    return {n: p for n, p in model.named_parameters() if p.requires_grad}
+    state = {n: p for n, p in model.named_parameters() if p.requires_grad}
+    # Include both fixed feature pyramids and BatchNorm buffers in this single adapter.
+    if getattr(model, "evidence_decoder", None) is not None:
+        state.update(model.evidence_decoder.frozen.state_dict(prefix="evidence_decoder.frozen."))
+    return state
 
 
 def save(model, folder, settings):
@@ -38,7 +42,7 @@ def save(model, folder, settings):
     meta = dict(settings, spec=model.backbone.spec, tasks=TASKS, version=1)
     optional = ("mask_refine","land_aux","edge_decoder","change_decoder","prompt_edge","hires_decoder","pair_align",
                 "change_proposal","change_cascade","change_verifier","region_decoder",
-                "query_decoder","semantic_bridge","mask_flow")
+                "query_decoder","semantic_bridge","mask_flow","evidence_decoder")
     meta["tuning"] = {k:v for k,v in meta["tuning"].items() if k not in optional or v}
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
@@ -75,11 +79,13 @@ def warm_start(model, folder, settings):
     if not 0 <= previous["vision_layers"] <= current["vision_layers"] <= depth:
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
+    if previous.get("evidence_decoder") and previous["evidence_decoder"]!=current.get("evidence_decoder"):
+        raise ValueError("Cannot switch evidence modes on an existing adapter")
     added = []
     for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion",
                 "adaptive_fusion", "small_head", "contour_refine", "temporal_align", "spectral", "mask_refine",
                 "land_aux","edge_decoder","change_decoder","prompt_edge","hires_decoder","pair_align","change_proposal",
-                "change_cascade","change_verifier","region_decoder","query_decoder","semantic_bridge","mask_flow"):
+                "change_cascade","change_verifier","region_decoder","query_decoder","semantic_bridge","mask_flow","evidence_decoder"):
         if previous.get(key) and not current.get(key):
             raise ValueError(f"Warm start must keep the existing {key} module")
         if current.get(key) and not previous.get(key):

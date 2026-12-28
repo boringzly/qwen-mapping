@@ -34,6 +34,20 @@
 <p id="mpWeekendExplain"></p>
 <div class="scroll" id="mpWeekendCompare"></div>
 <p class="small" id="mpWeekendTraining" hidden></p>
+<section id="mpRGBStudy" hidden>
+<h3>4B 原图特征融合实验</h3>
+<p id="mpRGBNote"></p>
+<div id="mpRGBProgress" class="mp-grid"></div>
+<div class="scroll" id="mpRGBCompare"></div>
+<p class="small">大类取七类平均，边界为 F1。小变化占图不超过 1%，共 3,964 对。漏检指与真值无交集，定位达标指单对 IoU ≥ 50%。空白误报按无标注变化的影像对计，总误报按全库像素计。</p>
+<details id="mpRGBDetails" hidden>
+<summary>查看六项误报、统计区间和地类监督对照</summary>
+<div class="scroll" id="mpRGBErrors"></div>
+<div class="scroll" id="mpRGBIntervals"></div>
+<p class="small">区间为相对各自对照的差值，单位为百分点。分割按 79 个空间组重采样，变化按影像对重采样。旧组只改变地类监督权重或是否加入 SAM 边界，使用独立对照。</p>
+<div class="scroll" id="mpRGBPrevious"></div>
+</details>
+</section>
 <nav class="mp-key" aria-label="地图与变化对照"><a href="#mpPathReview">影像、生成图与真值</a><a href="#mpPathDispatch">四种调度</a><a href="#mpPathReader">生成编码实验</a><a href="#mpSharedLand">分割共同错误</a><a href="#mpChangeOverlap">变化共同错误</a><a href="#mpChangeVote">六项误报</a></nav>
 <p class="small">卫星 RGB 500 幅 · 1,000 条指令及改写 · 变化 22,248 对 · 目标检测 2,784 张。固定验证预测重放并用实际命令核对接入。两种自动调用方案均需额外挂载专家权重。各项上限单独计算，仅供诊断。</p>
 </section>
@@ -1018,6 +1032,47 @@ if(d.reserve){
   $('WeekendTraining').textContent='补充分割实验 · '+d.reserve.sampled+' 采样。'+activeJobs.map(j=>names[j]+' · '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('。')+'。';
  }
  $('Reserve').textContent='查询解码补充实验按卡接续。12 月 28 日 08 时后不再开新组，已启动的组继续完成验证。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('、')).join('。')+'。';
+}
+if(d.rgbStudy && d.transfers?.q_visual_all && d.transfers?.q_land){
+ const s=d.rgbStudy, names={rgb_aligned:'同位置融合',rgb_context:'同类上下文与双向匹配',q_land_sam:'地类与 SAM ×0.3',q_land_strong:'地类 ×0.8'};
+ const active=['rgb_aligned','rgb_context'], prev=['q_land_sam','q_land_strong'];
+ const done=active.filter(k=>s.reports[k]);
+ $('RGBStudy').hidden=false;
+ $('RGBNote').textContent='北京时间 '+s.sampled+' 采样。两组共用 37,000 条训练指令，单组 6,792 步。分割和变化的专业特征随权重保存。'+(done.length===2?'两组均已完成复核。':'三项验证及复核完成后显示精度。');
+ for(const [i,k] of active.entries()){
+   const a=document.createElement('article'),b=document.createElement('strong'),bar=document.createElement('progress');
+   const state=s.lanes[i]==='running'?s.jobs[i]:s.lanes[i];
+   const label=({scoring:'复核中',inactive:'进程未运行','failed-score':'复核失败'}[state]||st(state));
+   b.textContent=label+' · '+num(s.steps[i])+' / 6,792 步';
+   bar.max=6792;bar.value=s.steps[i];
+   a.append('卡 '+i+' · '+names[k],b,bar,document.createElement('br'),i?'分割聚合同类区域，变化在两个尺度匹配前后影像':'同样的参数量，使用局部均值与原位相似度');
+   const reading=s.thermal?.[i];
+   if(reading && reading!=='unavailable'){
+     const [temp,fan,sw,hw]=reading.split(',');
+     const state=hw==='Active'?'硬件温控降频':sw==='Active'?'软件温控降频':'未触发温控降频';
+     a.append(document.createElement('br'),temp+' °C · 风扇 '+fan+'% · '+state)
+   }
+   $('RGBProgress').append(a)
+ }
+ const head=['方案','大类 mIoU','边界 F1','道路 IoU','变化 IoU','小变化 IoU','漏检 / 对','定位达标 / 对','空白误报 / 对','总误报 / 像素','检测 F1@50'];
+ const row=(name,r)=>[name,...r.satellite.seven.map(pct),pct(r.satellite.by_class['道路'][0]),pct(r.change.cd),pct(r.change.small),num(r.change.small_miss),num(r.change.areas.small.half),num(r.change.any_empty),num(r.change.fp),pct(r.detector.f1)];
+ const reference=d.transfers.q_visual_all.rows.q_visual_all;
+ grid('RGBCompare',head,[row('原 4B · q_visual_all',reference),...done.map(k=>row(names[k],s.reports[k].row))]);
+ const older=prev.filter(k=>s.reports[k]),all=[...done,...older];
+ if(all.length){
+   $('RGBDetails').hidden=false;
+   const signed=n=>(n>0?'+':'')+num(n);
+   const ci=v=>v[0].toFixed(2)+' ['+v[1].toFixed(2)+', '+v[2].toFixed(2)+']';
+   grid('RGBErrors',['相对对照','空白误报 / 对','中等误报 / 对','大误报 / 对','空白误报像素','小变化误报像素','全部误报像素','六项均未增加'],all.map(k=>{
+     const e=s.reports[k].effects.change;
+     return [names[k],...['any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'].map(f=>signed(e.fp_delta[f])),e.fp_no_increase?'是':'否']
+   }));
+   grid('RGBIntervals',['差值与 95% 区间','大类 mIoU','边界 F1','道路 IoU','变化 IoU','小变化 IoU'],all.map(k=>{
+     const e=s.reports[k].effects;
+     return [names[k],ci(e.satellite.macro),ci(e.satellite.edge),e.satellite.roads?ci(e.satellite.roads.macro):'—',ci(e.change.all),ci(e.change.small)]
+   }));
+   if(older.length)grid('RGBPrevious',head,[row('地类 ×0.3 · q_land',d.transfers.q_land.rows.q_land),...older.map(k=>row(names[k],s.reports[k].row))])
+ }
 }
 step('4B 联合实验通过全部验证',order.filter(k=>d.joint[k].state==='complete').length,order.length,d.lanes.map((v,i)=>'卡 '+i+' '+st(v)).join('　'));
 const scaleTitles={tiles:'原 4B',expanded:'扩量 · 来源平衡',uniform:'扩量 · 等权',adapt:'等权 · 提高学习率',adapt_query:'提高学习率 · 查询解码'};

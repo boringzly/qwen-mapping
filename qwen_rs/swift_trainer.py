@@ -112,7 +112,8 @@ class SpatialTrainer(Trainer):
                            self.model.change_decoder, self.model.prompt_edge,
                            self.model.hires_decoder, self.model.pair_align, self.model.change_proposal,
                            self.model.change_cascade, self.model.change_verifier, self.model.region_decoder,
-                           self.model.query_decoder, self.model.semantic_bridge, self.model.mask_flow):
+                           self.model.query_decoder, self.model.semantic_bridge, self.model.mask_flow,
+                           self.model.evidence_decoder):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
         if self.args.should_save:
@@ -246,6 +247,7 @@ class SpatialTrainer(Trainer):
         for name in ("local_match", "detail_gate", "presence", "native_fusion", "adaptive_fusion", "small_head",
                      "contour_refine", "temporal_align", "spectral", "mask_refine", *JOINT):
             meta["tuning"].setdefault(name, False)
+        meta["tuning"].setdefault("evidence_decoder", 0)
         meta.setdefault("nir_mode", "rgb")
         for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision"):
             if self.settings.get(k) != meta.get(k):
@@ -287,6 +289,7 @@ def train(a):
                     local_match=a.local_match, detail_gate=a.detail_gate, presence=a.presence_weight > 0,
                     native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head,
                     contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb",
+                    evidence_decoder=getattr(a,"evidence_decoder",0),
                     mask_refine=getattr(a,"mask_refine",False),
                     **{key:bool(getattr(a,key,0.)) for key in JOINT})
     if a.resume:
@@ -341,6 +344,15 @@ def train(a):
     model = build(a.model, tuning, args.device)
     if a.init_from:
         warm_start(model, a.init_from, settings)
+    if tuning.evidence_decoder:
+        from .evidence import SOURCES
+        from .map_supervision import digest
+        settings["evidence_sources"] = SOURCES
+        if a.resume:
+            if previous.get("evidence_sources") != SOURCES:
+                raise ValueError("Changed RGB sources on resume")
+        elif not a.init_from or not json.loads((a.init_from/"rs.json").read_text())["tuning"].get("evidence_decoder"):
+            model.evidence_decoder.initialize(a.map_source,digest(Path(a.data)/"instructions_train.jsonl"))
     if args.process_index == 0:
         print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
               "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)

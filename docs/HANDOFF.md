@@ -4,6 +4,11 @@
 
 ## 当前实验
 
+**12 月 28 日 09:55（北京时间）。** [原图特征融合 150 版](EVIDENCE.md) · [本机进度与对照](http://127.0.0.1:17869/#mpRGBStudy)。原补充实验 q_land_strong 与 q_land_sam 全部验证及 score、check 均已完成，[结果见这里](TRANSFER.md)。原两通道如期截止，q_land_light 与 q_land_sam_strong 未启动。
+
+- 本次新授权的两组已在独立 Docker 副本 tools/evidence-1228-150 启动。卡 1 的 rgb_context 09:44 接续，卡 0 的 rgb_aligned 09:54 接续。09:55 核实分别为 515 和 5 步，每组 6,792 步。两个作业的真实参数与 q_visual_all 对齐。尚无新组验证结果。不要重启或改动该副本和旧权重。
+- 先查 work/runs/evidence-v1 与 logs/evidence-controller-*.log。各自控制器会跑完三任务验证、复核和比对，最终以 lane0.finished、lane1.finished 和一致的报告哈希为准。若仅评分失败，先查对应 score 日志，保留模型并单独复算。完整复核后再归档匿名 JSON 并更新结论。看板观察进程为本机 PowerShell 的 Sync-Dashboard.ps1 -Watch -ThroughMaps，依赖原工作站在线，采样中包括两卡温控状态。出现过软件温控降频，未改散热或功耗设置。
+
 **12 月 28 日 08:00（北京时间）。** [周末结论与三任务对照](WEEKEND_1228.md) · [本机交互看板](http://127.0.0.1:17869/#mpWeekendResult)。本次周末周期检查已按时终止。原主队列 22 组全部完成，未改训练控制器、模型权重、默认推理或设备设置。看板 07:56 采样，已用浏览器复核同一 p_visual_kd 的三个选项、28 个直达链接、十类共同错误和图集。分割、变化均未达到 80%。
 
 - 08:00 实时核查 q_land_sam 为 6,175 / 6,792，q_land_strong 为 6,680 / 6,792。两组仍在 Docker 训练，各自持有原锁，尚无完整评测。保留这两组运行至各自验证结束，不能重开主队列。控制器在截止后不再启动新组。下次先查两组状态与 train、segment、change、legacy 标记。只对已全部完成的组按 [145 版](TRANSFER.md)执行 score、check，核对后再发布。

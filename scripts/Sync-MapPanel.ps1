@@ -4004,6 +4004,101 @@ if($extra.Count){
     if(@($extra[7..10]|Where-Object {$_ -cnotmatch '^[0-9]{1,4}$' -or [int]$_ -gt 6792}).Count){throw 'Invalid training progress'}
     $d.reserve=@{lanes=$extra[1..2];jobs=$extra[3..6];steps=[int[]]$extra[7..10];sampled=$extra[11]}
 }
+$live=@((& $Connect -Command @'
+root=work/runs/evidence-v1
+test -s "$root/ready.json" || exit 0
+sha256sum "$root/ready.json"
+for g in 0 1;do
+    state=waiting
+    if test -s "$root/lane$g.state";then state=$(cat "$root/lane$g.state");fi
+    if [[ "$state" == waiting || "$state" == running ]] && test -f "logs/evidence-$g.lock" && flock -n "logs/evidence-$g.lock" true;then state=inactive;fi
+    echo "$state"
+done
+for k in rgb_aligned rgb_context;do
+    if test -s "$root/$k.state";then cat "$root/$k.state";else echo pending;fi
+done
+for k in rgb_aligned rgb_context;do
+    step=0
+    if test -e "$root/$k.train.done";then
+        step=6792
+    elif test -s "$root/$k.train.log";then
+        step=$(tail -n 32 "$root/$k.train.log" | awk -F"'" '/global_step\/max_steps/{for(i=1;i<NF-1;i++)if($i=="global_step/max_steps" && $(i+2)~/^[0-9]+\/6792$/){split($(i+2),a,"/");n=a[1]}}END{print n+0}')
+    fi
+    echo "$step"
+done
+for g in 0 1;do
+    if test -e "$root/lane$g.finished";then
+        if [[ "$g" == 0 ]];then k=rgb_aligned;else k=rgb_context;fi
+        sha256sum "work/runs/maps-v1/evidence-audit/$k.json" | cut -d' ' -f1
+    else echo pending;fi
+done
+for k in q_land_strong q_land_sam;do
+    path="work/runs/maps-v1/land-transfer-audit/$k.json"
+    if test -s "$path";then sha256sum "$path" | cut -d' ' -f1;else echo pending;fi
+done
+TZ=Asia/Shanghai date '+%m-%d %H:%M'
+for g in 0 1;do
+    info=$(nvidia-smi -i "$g" --query-gpu=temperature.gpu,fan.speed,clocks_event_reasons.sw_thermal_slowdown,clocks_event_reasons.hw_thermal_slowdown --format=csv,noheader,nounits 2>/dev/null|tr -d ' ')
+    if [[ "$info" =~ ^[0-9]+,[0-9]+,(Active|NotActive),(Active|NotActive)$ ]];then echo "$info";else echo unavailable;fi
+done
+'@) -split '\r?\n'|Where-Object {$_})
+if($live.Count){
+    $ready='bd5b9527904b8392ee7fd0061a919f3c6e68c26d34c1deb1e7cb0b4411594420'
+    if($live.Count -ne 14 -or $live[0] -cne "$ready  work/runs/evidence-v1/ready.json" -or
+       $live[11] -cnotmatch '^\d\d-\d\d \d\d:\d\d$' -or
+       @($live[1..4]|Where-Object {$_ -cnotmatch '^[a-z-]+$'}).Count -or
+       @($live[5..6]|Where-Object {$_ -cnotmatch '^\d{1,4}$' -or [int]$_ -gt 6792}).Count -or
+       @($live[7..10]|Where-Object {$_ -cnotmatch '^([a-f0-9]{64}|pending)$'}).Count){throw 'Unexpected decoder queue'}
+    $d.rgbStudy=@{lanes=$live[1..2];jobs=$live[3..4];steps=[int[]]$live[5..6];sampled=$live[11];reports=@{};thermal=$live[12..13]}
+    $fields='any_empty','medium_empty','large_empty','empty_fp','small_fp','fp'
+    $archive='LAND_STRONG_AUDIT.json','LAND_SAM_TRANSFER_AUDIT.json'
+    for($i=0;$i -lt 4;$i++){
+        $hash=$live[7+$i]
+        if($hash -eq 'pending'){continue}
+        $key=@('rgb_aligned','rgb_context','q_land_strong','q_land_sam')[$i]
+        if($i -lt 2){
+            $control='q_visual_all'
+            $planHash=$ready
+            if($live[$i+1] -ne 'complete' -or $live[$i+3] -ne 'complete'){throw 'Incomplete decoder validation'}
+            $reportFile=Join-Path $Dir "$key-audit.json"
+            if(!(Test-Path -LiteralPath $reportFile) -or (Get-FileHash -LiteralPath $reportFile).Hash -ne $hash){
+                $tmp="$reportFile.$PID.tmp"
+                try{
+                    & $Connect -Download "work/runs/maps-v1/evidence-audit/$key.json" -Destination $tmp
+                    if((Get-FileHash -LiteralPath $tmp).Hash -ne $hash){throw 'Changed decoder report'}
+                    [IO.File]::Move($tmp,$reportFile,$true)
+                }finally{
+                    if(Test-Path -LiteralPath $tmp){Remove-Item -LiteralPath $tmp}
+                }
+            }
+        }else{
+            $control='q_land'
+            $planHash='ac27a70fe145ba68da0a600f6e6ff55f145981e0eec81f1f6f49be94c0298e88'
+            $reportFile=Join-Path $PSScriptRoot ("../docs/"+$archive[$i-2])
+            if(!(Test-Path -LiteralPath $reportFile)){continue}
+        }
+        $report=[IO.File]::ReadAllText($reportFile)|ConvertFrom-Json -AsHashtable
+        $origin=Join-Path $PSScriptRoot "../docs/TRANSFER_AUDITS/$control.json"
+        $before=$d.transfers[$control].rows[$control]
+        $after=$report.rows[$key]
+        if((Get-FileHash -LiteralPath $reportFile).Hash -ne $hash -or $report.job -cne $key -or
+           $report.source -ne (Get-FileHash -LiteralPath $origin).Hash -or $report.control -ne $control -or
+           !$before -or $report.rows[$control].weights -ne $before.weights -or $report.ready -ne $planHash -or
+           ($i -lt 2 -and $report.mode -ne $i+1) -or $report.steps -ne 6792 -or $report.groups -ne 79 -or
+           $report.train -ne $d.train -or $report.sat -ne $d.scaleSegment.val -or $report.cd -ne $d.scaleChange.val -or
+           $report.n -ne 22248 -or $after.satellite.n -ne 1000 -or $after.detector.n -ne 2784 -or
+           ($after.detector.tp+$after.detector.fn) -ne 3736){throw 'Different decoder comparison'}
+        $cmp=$report.effects.change
+        Test-ChangeComparison @{change=$after.change;vs_control=$cmp;vs_qwen=$cmp} $before.change $before.change $d.joint.tiles $fields
+        foreach($view in 'satellite','satellite_alt'){
+            if([Math]::Abs(100*($after[$view].seven[0]-$before[$view].seven[0])-$report.effects[$view].macro[0]) -gt 1e-8 -or
+               [Math]::Abs(100*($after[$view].seven[1]-$before[$view].seven[1])-$report.effects[$view].edge[0]) -gt 1e-8){
+                throw 'Incorrect segmentation delta'
+            }
+        }
+        $d.rgbStudy.reports[$key]=@{row=$after;effects=$report.effects}
+    }
+}
 $zoneArchive=Join-Path $PSScriptRoot '../docs/LAND_ZONE_AUDIT.json'
 if($d.landContext.audit -and $d.paletteGuide.audit -and (Test-Path -LiteralPath $zoneArchive)){
     $h=(Get-FileHash -LiteralPath $zoneArchive).Hash
@@ -4169,4 +4264,4 @@ done
     $gallery='['+($items -join ',')+']'
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
-return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($d.done){'done'}else{'running'}))
+return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context))){'done'}else{'running'}))

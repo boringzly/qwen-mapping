@@ -66,6 +66,8 @@ def cli():
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
     t.add_argument("--map-teacher", choices=("land","change","sam","both","all","land_sam"), help="Verified training-only spatial guidance")
     t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
+    t.add_argument("--evidence-decoder",type=int,choices=(0,1,2),default=0,
+                   help="Embed frozen RGB experts from --map-source. 1 aligned, 2 context and local matching")
     t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")
@@ -149,6 +151,8 @@ def cli():
                 or a.land_aux or a.edge_decoder or a.change_decoder or a.prompt_edge
                 or a.hires_decoder or a.pair_align or a.region_decoder or a.query_decoder) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
+        if a.evidence_decoder and (not a.query_decoder or a.nir_mode!="rgb"):
+            p.error("--evidence-decoder requires --query-decoder and RGB")
         if (a.semantic_bridge or a.mask_flow) and not a.query_decoder:
             p.error("Semantic exchange and flow require --query-decoder")
         if a.semantic_bridge and (a.land_aux or a.nir_mode!="rgb"):

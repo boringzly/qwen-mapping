@@ -45,8 +45,12 @@ class Tuning:
     query_decoder: bool = False
     semantic_bridge: bool = False
     mask_flow: bool = False
+    evidence_decoder: int = 0
 
     def __post_init__(self):
+        if self.evidence_decoder not in (0,1,2) or (self.evidence_decoder and
+                (not self.query_decoder or self.spectral)):
+            raise ValueError("Evidence decoding needs the RGB query decoder and mode 1 or 2")
         if self.query_decoder and not self.native_fusion:
             raise ValueError("Mask queries require native features")
         if (self.semantic_bridge or self.mask_flow) and not self.query_decoder:
@@ -182,6 +186,7 @@ class Backbone(nn.Module):
         self.query_decoder = tune.query_decoder
         self.semantic_bridge = tune.semantic_bridge
         self.mask_flow = tune.mask_flow
+        self.evidence_decoder = tune.evidence_decoder
         self.prompt_edge = tune.prompt_edge
         self.hires_decoder = tune.hires_decoder
         self.pair_align = tune.pair_align
