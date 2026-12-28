@@ -79,8 +79,8 @@ class EvidenceDecoder(nn.Module):
     """One adapter contains fixed RGB pyramids and trainable text-conditioned residuals."""
     def __init__(self,width,mode):
         super().__init__()
-        if mode not in (1,2):
-            raise ValueError("1 = aligned features, 2 = class context and two-scale matching")
+        if mode not in (1,2,3):
+            raise ValueError("Unknown RGB fusion mode")
         self.mode = mode
         self.frozen = nn.ModuleDict({k:Specialist(k).requires_grad_(False).eval() for k in SOURCES})
         self.segment = conv(64+64+11,64,1)
@@ -94,6 +94,9 @@ class EvidenceDecoder(nn.Module):
         for m in self.masks.values():
             nn.init.zeros_(m[-1].weight)
             nn.init.zeros_(m[-1].bias)
+        if mode==3:
+            from .map_refiner import MapRefiner
+            self.refiner = MapRefiner(width)
 
     def train(self,mode=True):
         super().train(mode)
@@ -119,19 +122,19 @@ class EvidenceDecoder(nn.Module):
         fine,mid,scores,_ = pyramid(self.frozen["land"],frames)
         p = scores.float().softmax(1)
         if task=="segment":
-            context = prototypes(mid,p) if self.mode==2 else F.avg_pool2d(mid,3,1,1,count_include_pad=False)
+            context = prototypes(mid,p) if self.mode>=2 else F.avg_pool2d(mid,3,1,1,count_include_pad=False)
             clues = torch.cat((mid,context,F.adaptive_avg_pool2d(p,mid.shape[-2:])),1)
         else:
             a,b = p.chunk(2)
             semantic = torch.cat(((a-b).abs(),(a+b)*.5),1)
             fine,mid,raw,dates = pyramid(self.frozen["change"],frames)
             shape = mid.shape[-2:]
-            match = [resize(displacement(v,self.mode==2),shape) for v in dates]
+            match = [resize(displacement(v,self.mode>=2),shape) for v in dates]
             clues = torch.cat((mid,*match,F.adaptive_avg_pool2d(semantic,shape),
                                F.adaptive_avg_pool2d(raw.sigmoid(),shape)),1)
         return fine,clues
 
-    def forward(self,fine,clues,features,scene,language,prior,task):
+    def forward(self,fine,clues,features,scene,language,prior,task,classes=None):
         size = fine.shape[-2:]
         b = len(language)
         y = self.segment(clues) if task=="segment" else self.change(clues)
@@ -142,4 +145,7 @@ class EvidenceDecoder(nn.Module):
         z = self.local(torch.cat((fine.expand(b,-1,-1,-1),features,resize(x,size),
                                   resize(prior,size).tanh()),1))
         change = F.pixel_shuffle(self.masks[task](z),2)
-        return prior + change[...,:prior.shape[-2],:prior.shape[-1]]
+        mask = prior + change[...,:prior.shape[-2],:prior.shape[-1]]
+        if self.mode==3:
+            return self.refiner(task,mask,z,clues,language,classes)
+        return mask

@@ -4215,6 +4215,8 @@ if($d.paletteReview -and $d.landContrast.audit -and (Test-Path -LiteralPath $dis
     }
     $d.landErrorDistance=$a
 }
+$refinement=& (Join-Path $PSScriptRoot 'Sync-Refinement.ps1') -Connect $Connect -Dir $Dir
+if($refinement){$d.refinement=$refinement}
 $raw=$d|ConvertTo-Json -Depth 30 -Compress
 $gallery='[]'
 if($d.flux){
@@ -4264,4 +4266,5 @@ done
     $gallery='['+($items -join ',')+']'
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
-return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context))){'done'}else{'running'}))
+$completed=$d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context)) -and (!$refinement -or $refinement.done)
+return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($completed){'done'}else{'running'}))

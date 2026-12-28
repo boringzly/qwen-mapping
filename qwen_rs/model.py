@@ -257,6 +257,7 @@ class Interpreter(nn.Module):
         edge = support = full_land = proposals = None
         candidate = coarse = rejection = None
         direct = flow_input = condition = None
+        refinement = None
         if self.native_fusion is None:
             out = head(x)
         else:
@@ -349,13 +350,19 @@ class Interpreter(nn.Module):
                 # Frozen encoders run once per image. Only the trainable fusion is recomputed.
                 fine,clues = self.evidence_decoder.observe(native,name)
                 args = (fine,clues,features,x,language,out,name)
+                if self.evidence_decoder.mode==3:
+                    args += (classes if name=="segment" else None,)
                 if self.training and torch.is_grad_enabled():
                     out = checkpoint(self.evidence_decoder,*args,use_reentrant=False)
                 else:
                     out = self.evidence_decoder(*args)
+                if self.evidence_decoder.mode==3:
+                    out,refinement = out
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
+        if refinement is not None and self.training:
+            result["refinement"] = refinement
         if self.training and direct is not None:
             result["direct"] = direct
             if flow_input is not None:

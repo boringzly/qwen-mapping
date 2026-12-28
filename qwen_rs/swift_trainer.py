@@ -151,6 +151,11 @@ class SpatialTrainer(Trainer):
         if model.training and ("sam_agree" in inputs or "expert_prob" in inputs):
             from .map_supervision import teacher_loss
             spatial=spatial+self.settings["map_supervision"]["weight"]*teacher_loss(pred,inputs)
+        if "refinement" in pred:
+            from .map_refiner import refine_loss
+            term = refine_loss(pred,inputs)
+            spatial = spatial + term
+            self.custom_metrics["train"]["refinement"].update(term.detach())
         if inputs["task"] == "change" and self.settings.get("hard_background", 0.):
             spatial = spatial + self.settings["hard_background"]*hard_background(pred["output"], inputs["target"])
         logits = pred["route"]

@@ -34,6 +34,18 @@
 <p id="mpWeekendExplain"></p>
 <div class="scroll" id="mpWeekendCompare"></div>
 <p class="small" id="mpWeekendTraining" hidden></p>
+<section id="mpRefinement" hidden>
+<h3>4B 续训两轮与专家联合验证</h3>
+<p id="mpRefineNote"></p>
+<div class="mp-grid" id="mpRefineProgress"></div>
+<div class="scroll" id="mpRefineCompare"></div>
+<p class="small" id="mpRefineDelta"></p>
+<h4>同一权重启用外部专家后的表现</h4>
+<p class="small">地图专家按地类生成掩膜，变化专家根据千问预测面积做选择。补检仅在千问预测为空时尝试三位专家共同圈出的区域，属于诊断实验。检测框沿用千问输出。</p>
+<div class="scroll" id="mpRefineExperts"></div>
+<p class="small">小变化共 3,964 对。单对 IoU 达到 50% 计为达标。全漏含预测为空、预测与真值错开两种情况。空白误报按 12,603 对无变化标注影像统计。</p>
+<details><summary>查看地类、边界与航空分割</summary><div class="scroll" id="mpRefineLand"></div></details>
+</section>
 <section id="mpRGBStudy" hidden>
 <h3>4B 原图特征融合实验</h3>
 <p id="mpRGBNote"></p>
@@ -1032,6 +1044,39 @@ if(d.reserve){
   $('WeekendTraining').textContent='补充分割实验 · '+d.reserve.sampled+' 采样。'+activeJobs.map(j=>names[j]+' · '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('。')+'。';
  }
  $('Reserve').textContent='查询解码补充实验按卡接续。12 月 28 日 08 时后不再开新组，已启动的组继续完成验证。'+d.reserve.lanes.map((v,i)=>'卡 '+i+'（'+state(v)+'）'+[2*i,2*i+1].map(j=>names[j]+' '+state(d.reserve.jobs[j])+(d.reserve.jobs[j]==='train'&&d.reserve.steps?.[j]?' '+num(d.reserve.steps[j])+' / 6,792 步':'')).join('、')).join('。')+'。';
+}
+if(d.refinement && d.rgbStudy?.reports?.rgb_context){
+ const r=d.refinement, reports={...d.rgbStudy.reports,...r.reports};
+ const names={rgb_aligned:'上轮同位置',rgb_context:'上轮上下文',context_3ep:'原结构续训',refined_3ep:'地图融合与小变化候选'};
+ const keys=Object.keys(names), completed=keys.filter(k=>reports[k]);
+ $('Refinement').hidden=false;
+ $('Stamp').textContent='续训采样 '+r.sampled+' · 北京时间';
+ $('RefineNote').textContent='北京时间 '+r.sampled+' 采样。两组从上轮上下文权重续训，各使用同一批 37,000 条指令两轮，完成三项验证和复算后展示精度。';
+ for(const [i,l] of r.lanes.entries()){
+   const a=document.createElement('article'),b=document.createElement('strong'),bar=document.createElement('progress');
+   const label=({inactive:'进程未运行',scoring:'结果复算中','failed-score':'复核失败'}[l.state]||st(l.state));
+   b.textContent=label+' · '+num(l.step)+' / 13,584 步';
+   bar.max=13584;bar.value=l.step;
+   a.append('卡 '+i+' · '+names[keys[i+2]],b,bar,document.createElement('br'),i?'地类概率融合、边界监督和 8 像素候选格':'保留原来的上下文融合与双时相匹配');
+   $('RefineProgress').append(a)
+ }
+ const head=['方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','达标 / 对','全漏 / 对','其中预测为空','空白误报 / 对','检测 F1@50'];
+ const row=(name,s,c,f)=>[name,...s.seven.map(pct),pct(c.cd),pct(c.small),num(c.areas.small.half),num(c.small_miss),num(c.blank),num(c.any_empty),pct(f.f1)];
+ grid('RefineCompare',head,completed.map(k=>{const v=reports[k].row;return row(names[k],v.satellite,v.change,v.detector)}));
+ const e=r.paired;
+ const dp=x=>(x[0]>0?'+':'')+x[0].toFixed(2);
+ $('RefineDelta').textContent=e?'相同训练量下，新结构相对原结构的变化（百分点）　大类 '+dp(e.satellite.macro)+'　边界 '+dp(e.satellite.edge)+'　变化 '+dp(e.change.all)+'　小变化 '+dp(e.change.small):'两组都通过复核后，将单列相同训练量下新结构的收益。';
+ const results=[];
+ for(const k of keys){
+    const x=r.experts[k];if(!x)continue;
+    for(const [key,label] of [['vote','表决'],['rescue','表决加补检']])results.push(row(names[k]+' · '+label,x.segment,x[key].change,x.detector))
+ }
+ if(results.length)grid('RefineExperts',head,results);
+ else $('RefineExperts').textContent='等待两次完整复算结果一致。';
+ const labels=['耕地','林地','水域','草地','居民地','道路','大棚'];
+ grid('RefineLand',['方案',...labels,'航空 mIoU'],completed.map(k=>{
+    const x=reports[k].row;return [names[k]+' · IoU / 边界 F1',...labels.map(n=>x.satellite.by_class[n].slice(0,2).map(pct).join(' / ')),pct(x.aerial.macro)]
+ }))
 }
 if(d.rgbStudy && d.transfers?.q_visual_all && d.transfers?.q_land){
  const s=d.rgbStudy, names={rgb_aligned:'同位置融合',rgb_context:'同类上下文与双向匹配',q_land_sam:'地类与 SAM ×0.3',q_land_strong:'地类 ×0.8'};
