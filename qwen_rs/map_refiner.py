@@ -92,6 +92,9 @@ class MapRefiner(nn.Module):
 def refine_loss(pred,inputs):
     aux = pred["refinement"]
     t = inputs["target"]
+    if "rescue" in aux:
+        from .geo import rescue_loss
+        return rescue_loss(aux,t)
     if "regions" in aux:
         z = pred["output"]
         return (.25*proposal_loss(aux["regions"],t)+.20*local_mask_loss(z,t)

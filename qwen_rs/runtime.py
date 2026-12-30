@@ -30,6 +30,8 @@ def params(model, tiny):
     # Include both fixed feature pyramids and BatchNorm buffers in this single adapter.
     if getattr(model, "evidence_decoder", None) is not None:
         state.update(model.evidence_decoder.frozen.state_dict(prefix="evidence_decoder.frozen."))
+        if hasattr(model.evidence_decoder,"geo"):
+            state.update(model.evidence_decoder.geo.encoder.state_dict(prefix="evidence_decoder.geo.encoder."))
     return state
 
 
@@ -82,6 +84,8 @@ def warm_start(model, folder, settings):
     added = []
     if previous.get("evidence_decoder")==2 and current.get("evidence_decoder") in (3,4,5):
         added.append("evidence_decoder.refiner")
+    elif previous.get("evidence_decoder")==4 and current.get("evidence_decoder")==6:
+        added.append("evidence_decoder.geo")
     elif previous.get("evidence_decoder") and previous["evidence_decoder"]!=current.get("evidence_decoder"):
         raise ValueError("Cannot switch evidence modes on an existing adapter")
     for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion",

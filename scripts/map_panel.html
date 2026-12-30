@@ -12,6 +12,15 @@
 #maps .mp-grid strong{display:block;font-size:21px;font-weight:650;color:#005851;margin:4px 0}
 #maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
 #maps .mp-grid progress{display:block;width:100%;accent-color:#127969;height:8px}
+#mpGeo{scroll-margin-top:72px}
+#mpGeoTiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+#mpGeoTiles figure{margin:0;background:#f1f6f6;padding:8px;border-radius:8px}
+#mpGeoTiles img{display:block;width:100%;border-radius:4px;margin-top:6px;cursor:zoom-in}
+#mpGeoTiles figcaption{font-size:13px}
+#mpGeoZoom{max-width:96vw;border:none;border-radius:12px}
+#mpGeoLarge{display:block;max-width:88vw;max-height:82vh;margin-top:8px}
+#mpGeoZoom::backdrop{background:rgba(9,31,36,.74)}
+@media(max-width:780px){#mpGeoTiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #maps summary{cursor:pointer;margin-top:14px}#maps td:first-child{white-space:nowrap}
 #maps .mp-key{display:flex;flex-wrap:wrap;gap:5px 15px;margin:10px 0}
 #maps .mp-key span{display:inline-flex;align-items:center;gap:5px}
@@ -27,6 +36,28 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<section id="mpGeo" hidden>
+<h3>4B 第四轮 · 卫星编码器与小变化补检</h3>
+<p id="mpGeoNote"></p>
+<div class="mp-grid" id="mpGeoProgress"></div>
+<div class="scroll" id="mpGeoCompare"></div>
+<p class="small">卫星分割按七类平均。变化验证共 22,248 对，其中 3,964 对变化面积不超过 1%，12,603 对标注为空。小变化全漏指与真值没有任何重叠，达标指单对 IoU ≥ 50%。</p>
+<h4>同一批影像上，哪些变化找回了</h4>
+<div class="scroll" id="mpGeoTransitions"></div>
+<p class="small" id="mpGeoDelta"></p>
+<details><summary>展开各地类的 IoU 和边界 F1</summary><div class="scroll" id="mpGeoLand"></div></details>
+<h4>同图判读 · 原图、真值与模型掩膜</h4>
+<label>验证样本 <select id="mpGeoPick"></select></label>
+<label>显示方式 <select id="mpGeoStyle"><option value="diff">叠加误差</option><option value="mask">黑白掩膜</option></select></label>
+<p id="mpGeoPrompt"></p>
+<p class="small" id="mpGeoKey">绿色为命中，橙色为漏检，洋红为误报。点图放大。样本按地类和真值面积预选，单图只用于判读。</p>
+<div id="mpGeoTiles"></div>
+<dialog id="mpGeoZoom"><button type="button" id="mpGeoClose">关闭</button> <span id="mpGeoCaption"></span><img id="mpGeoLarge" alt="放大查看"></dialog>
+<details><summary>查看模型结构和比较方法</summary>
+<p>两组从相同的三轮地图融合权重出发，使用同一份 37,000 条指令、同一随机种子和学习率。新组在原有地图特征旁接入冻结的 SSL4EO-S12 ResNet-50，融合 4、8、16、32 倍下采样特征。指令控制边界细化，变化分支在 4 像素格上寻找候选，用 16 像素范围复核，再逐像素补检。</p>
+<p>新增 392,249 个可训练参数和 23,508,032 个冻结参数。两组均只需 RGB。先比较各组相对第三轮的变化，再比较相同训练量下的结构差异。单独贡献需要拆分实验。</p>
+</details>
+</section>
 <section id="mpWeekendResult" hidden>
 <h3>同一份 4B 联合权重 · 单模型与专家调度</h3>
 <label>调用方案 <select id="mpWeekendPick"><option value="single">仅 4B · p_visual_kd</option><option selected value="generated">生成地图复核 · auto-generated</option><option value="vote">生成地图与变化表决 · auto-consensus</option></select></label>
@@ -1077,6 +1108,91 @@ if(d.refinement && d.rgbStudy?.reports?.rgb_context){
  grid('RefineLand',['方案',...labels,'航空 mIoU'],completed.map(k=>{
     const x=reports[k].row;return [names[k]+' · IoU / 边界 F1',...labels.map(n=>x.satellite.by_class[n].slice(0,2).map(pct).join(' / ')),pct(x.aerial.macro)]
  }))
+}
+if(d.geo && d.refinement?.reports?.map_3ep){
+ const g=d.geo, labels=['耕地','林地','水域','草地','居民地','道路','大棚'];
+ const titles={map_3ep:'三轮 · 仅地图融合',map_4ep:'四轮 · 仅地图融合',geo_4ep:'四轮 · 卫星编码器与补检'};
+ const rows={map_3ep:d.refinement.reports.map_3ep,...g.reports};
+ const keys=Object.keys(titles), visible=keys.filter(k=>rows[k]);
+ $('Geo').hidden=false;
+ $('Stamp').textContent='第四轮采样 '+g.sampled+' · 北京时间';
+ $('GeoNote').textContent='北京时间 '+g.sampled+' 采样。'+(g.done?'两组均已完成全量验证和配对复算。':'分割、变化和目标检测全部通过复算后，逐组显示精度。');
+ g.lanes.forEach((l,i)=>{
+   const a=document.createElement('article'),b=document.createElement('strong'),bar=document.createElement('progress');
+   const phase=({inactive:'进程未运行',scoring:'结果复算中','failed-score':'复核失败'}[l.state]||st(l.state));
+   b.textContent=phase+' · '+num(l.step)+' / 6,792 步';
+   bar.max=6792;bar.value=l.step;
+   a.append('卡 '+i+' · '+titles[keys[i+1]],b,bar);
+   $('GeoProgress').append(a)
+ });
+ grid('GeoCompare',['方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','全漏 / 对','空白误报 / 对','达标 / 对','全漏中预测为空','错位','检测 F1@50'],keys.map(k=>{
+   if(!rows[k])return [titles[k],...Array(10).fill('—')];
+   const x=rows[k].row,c=x.change;
+   return [titles[k],...x.satellite.seven.map(pct),pct(c.cd),pct(c.small),num(c.small_miss),num(c.any_empty),num(c.areas.small.half),num(c.blank),num(c.disjoint),pct(x.detector.f1)]
+ }));
+ const effects=[['四轮原结构对三轮',g.reports.map_4ep?.effects],['新结构对三轮',g.reports.geo_4ep?.effects],['新结构对四轮原结构',g.paired]].filter(x=>x[1]);
+ if(effects.length){
+   grid('GeoTransitions',['比较','找回 / 对','新增全漏','新增空白误报','消除空白误报','误报像素净增','六项误报均未增加'],effects.map(([title,e])=>{
+     const c=e.change;
+     return [title,num(c.transition.gain[0]),num(c.transition.loss[0]),num(c.empty.added),num(c.empty.removed),num(c.fp_delta.fp),c.fp_no_increase?'是':'否']
+   }))
+ }else $('GeoTransitions').textContent='等待第一组完整验证。';
+ const ci=x=>(x[0]>0?'+':'')+x[0].toFixed(2)+' ['+x[1].toFixed(2)+', '+x[2].toFixed(2)+']';
+ const e=g.paired;
+ $('GeoDelta').textContent=e?'与四轮原结构相比的变化和 95% 区间（百分点）　七类 '+ci(e.satellite.macro)+'　边界 '+ci(e.satellite.edge)+'　变化 '+ci(e.change.all)+'　小变化 '+ci(e.change.small):'两组完成后展示相同训练量下的精度差和 95% 区间。';
+ grid('GeoLand',['地类 · IoU / 边界 F1',...visible.map(k=>titles[k])],labels.map(label=>[label,...visible.map(k=>rows[k].row.satellite.by_class[label].slice(0,2).map(pct).join(' / '))]))
+ const pick=$('GeoPick'),style=$('GeoStyle'),tiles=$('GeoTiles'),zoom=$('GeoZoom');
+ (g.cases||[]).forEach((c,i)=>pick.add(new Option(c.name,String(i))));
+ $('GeoClose').onclick=()=>zoom.close();
+ let revision=0;
+ async function display(){
+   const rev=++revision, item=g.cases?.[pick.selectedIndex], masks=style.value==='mask';
+   tiles.replaceChildren();
+   $('GeoKey').hidden=masks;
+   if(!item){$('GeoPrompt').textContent='等待本机同步验证图。';return}
+   $('GeoPrompt').textContent='指令　'+item.prompt;
+   function tile(title,src){
+     const f=document.createElement('figure'),cap=document.createElement('figcaption');
+     cap.textContent=title;f.append(cap);
+     if(src){
+       const img=new Image(); img.src=src;img.alt=title;img.tabIndex=0;
+       img.onclick=()=>{$('GeoLarge').src=src;$('GeoCaption').textContent=title;zoom.showModal()};
+       img.onkeydown=e=>{if(e.key==='Enter')img.click()};f.append(img)
+     }
+     tiles.append(f)
+   }
+   if(item.earlier)tile('前期影像',item.earlier);
+   tile(item.earlier?'后期影像':'原始影像',item.image);
+   tile('标注真值',item.truth);
+   const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+   async function pixels(src){
+     const im=new Image();im.src=src;await im.decode();
+     canvas.width=im.naturalWidth;canvas.height=im.naturalHeight;
+     ctx.drawImage(im,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height)
+   }
+   const truth=await pixels(item.truth),rgb=await pixels(item.image);
+   for(const k of visible){
+     const uri=item.models[k];
+     if(rev!==revision)return;
+     if(!uri){tile(titles[k]+' · 未提供掩膜');continue}
+     const pred=await pixels(uri);
+     if(rev!==revision)return;
+     if([truth,rgb].some(x=>x.width!==pred.width||x.height!==pred.height))throw Error('图像尺寸不一致');
+     let tp=0,fp=0,fn=0;
+     for(let i=0;i<pred.data.length;i+=4){
+       const hit=pred.data[i]>0,gold=truth.data[i]>0;
+       if(hit&&gold)tp++;else if(hit)fp++;else if(gold)fn++;
+       if(masks)continue;
+       const color=hit?(gold?[30,236,145]:[255,35,163]):gold?[255,158,18]:null;
+       for(let j=0;j<3;j++)pred.data[i+j]=color ? .75*color[j]+.25*rgb.data[i+j] : .66*rgb.data[i+j]
+     }
+     const n=tp+fp+fn;
+     ctx.putImageData(pred,0,0);
+     tile(titles[k]+(n?' · IoU '+pct(tp/n):' · 均为空'),masks?uri:canvas.toDataURL('image/png'))
+   }
+ }
+ function refresh(){display().catch(()=>{$('GeoPrompt').textContent='验证图读取失败，请刷新。'})}
+ pick.onchange=style.onchange=refresh;refresh()
 }
 if(d.rgbStudy && d.transfers?.q_visual_all && d.transfers?.q_land){
  const s=d.rgbStudy, names={rgb_aligned:'同位置融合',rgb_context:'同类上下文与双向匹配',q_land_sam:'地类与 SAM ×0.3',q_land_strong:'地类 ×0.8'};

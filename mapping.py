@@ -66,8 +66,9 @@ def cli():
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
     t.add_argument("--map-teacher", choices=("land","change","sam","both","all","land_sam"), help="Verified training-only spatial guidance")
     t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
-    t.add_argument("--evidence-decoder",type=int,choices=(0,1,2,3,4,5),default=0,
-                   help="RGB experts: 1 aligned, 2 context, 3 both refiners, 4 map only, 5 proposals only")
+    t.add_argument("--evidence-decoder",type=int,choices=range(7),default=0,
+                   help="RGB experts: 1 aligned, 2 context, 3 both refiners, 4 map only, 5 proposals only, 6 map + SSL4EO + rescue")
+    t.add_argument("--geo-weights",type=Path,help="Verified SSL4EO RGB file for mode 6 initialization")
     t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
     t.add_argument("--land-contour", type=float, default=0., help="Soft contour Dice weight on broad land-cover masks")

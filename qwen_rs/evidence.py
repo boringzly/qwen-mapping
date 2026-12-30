@@ -79,7 +79,7 @@ class EvidenceDecoder(nn.Module):
     """One adapter contains fixed RGB pyramids and trainable text-conditioned residuals."""
     def __init__(self,width,mode):
         super().__init__()
-        if mode not in (1,2,3,4,5):
+        if mode not in range(1,7):
             raise ValueError("Unknown RGB fusion mode")
         self.mode = mode
         self.frozen = nn.ModuleDict({k:Specialist(k).requires_grad_(False).eval() for k in SOURCES})
@@ -96,7 +96,10 @@ class EvidenceDecoder(nn.Module):
             nn.init.zeros_(m[-1].bias)
         if mode>=3:
             from .map_refiner import MapRefiner
-            self.refiner = MapRefiner(width,mode)
+            self.refiner = MapRefiner(width,4 if mode==6 else mode)
+        if mode==6:
+            from .geo import GeoFusion
+            self.geo = GeoFusion(width)
 
     def train(self,mode=True):
         super().train(mode)
@@ -132,9 +135,13 @@ class EvidenceDecoder(nn.Module):
             match = [resize(displacement(v,self.mode>=2),shape) for v in dates]
             clues = torch.cat((mid,*match,F.adaptive_avg_pool2d(semantic,shape),
                                F.adaptive_avg_pool2d(raw.sigmoid(),shape)),1)
+        if self.mode==6:
+            return fine,(clues,self.geo.observe(frames))
         return fine,clues
 
     def forward(self,fine,clues,features,scene,language,prior,task,classes=None):
+        if self.mode==6:
+            clues,levels = clues
         size = fine.shape[-2:]
         b = len(language)
         y = self.segment(clues) if task=="segment" else self.change(clues)
@@ -147,5 +154,8 @@ class EvidenceDecoder(nn.Module):
         change = F.pixel_shuffle(self.masks[task](z),2)
         mask = prior + change[...,:prior.shape[-2],:prior.shape[-1]]
         if self.mode>=3:
-            return self.refiner(task,mask,z,clues,language,classes)
+            mask,aux = self.refiner(task,mask,z,clues,language,classes)
+            if self.mode==6:
+                return self.geo(levels,mask,z,clues,language,aux)
+            return mask,aux
         return mask

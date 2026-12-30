@@ -1,5 +1,5 @@
 # Read only verified aggregate reports. Raw examples and credentials stay off the dashboard.
-param([string]$Connect,[string]$Dir,[switch]$Night)
+param([string]$Connect,[string]$Dir,[switch]$Night,[switch]$Geo)
 $ErrorActionPreference='Stop'
 $cmd=@'
 r=work/runs/refinement-v1
@@ -22,7 +22,7 @@ for k in context_3ep refined_3ep;do
     echo "$state $step"
     g=$((g+1))
 done
-for k in context_3ep refined_3ep paired expert/rgb_aligned expert/rgb_context expert/context_3ep expert/refined_3ep;do
+for k in context_3ep refined_3ep paired __EXPERTS__;do
     if [[ -s "$r/$k.verified.json" ]];then
         file="$r/$k.audit.json"
         if [[ "$k" == expert/* ]];then file="$r/$k.json";fi
@@ -33,6 +33,16 @@ for k in context_3ep refined_3ep paired expert/rgb_aligned expert/rgb_context ex
 done
 '@
 $folder='refinement-v1'
+$steps=13584
+$parent='rgb_context'
+$extras=if($Geo){''}else{'expert/rgb_aligned expert/rgb_context expert/context_3ep expert/refined_3ep'}
+$cmd=$cmd.Replace('__EXPERTS__',$extras)
+if($Geo){
+    $folder='geo-v1'
+    $parent='map_3ep'
+    $steps=6792
+    $cmd=$cmd.Replace('refinement-v1',$folder).Replace('logs/refinement-','logs/geo-').Replace('context_3ep','map_4ep').Replace('refined_3ep','geo_4ep').Replace('13584','6792')
+}
 if($Night){
     $folder='ablation-v1'
     $cmd=$cmd.Replace('refinement-v1',$folder).Replace('logs/refinement-','logs/ablation-').Replace('context_3ep','map_3ep').Replace('refined_3ep','candidate_3ep')
@@ -41,15 +51,18 @@ $lines=@((& $Connect -Command $cmd) -split '\r?\n'|Where-Object {$_})
 if(!$lines.Count){return}
 $ready='3bfa03839c6010fb964f15bd838f270f91e4c87758d4dbfb6119cec7026e0964'
 if($Night){$ready='811e55624dd3e9efc5cac93fdd40fe5a26cfe95b543c00b7805b5f8faa3e0a76'}
-if($lines.Count -ne 11 -or $lines[0] -cne $ready -or $lines[1] -notmatch '^\d\d-\d\d \d\d:\d\d$'){throw 'Unknown continuation'}
+if($Geo){$ready='c116dbb74ccdcb3ae2e4f56748a9f492b28200ffbe07325cb00fcf113a9b132f'}
+$expectedCount=if($Geo){7}else{11}
+if($lines.Count -ne $expectedCount -or $lines[0] -cne $ready -or $lines[1] -notmatch '^\d\d-\d\d \d\d:\d\d$'){throw 'Unknown continuation'}
 $view=@{sampled=$lines[1];lanes=@();reports=@{};experts=@{};paired=$false}
 foreach($i in 2,3){
-    if($lines[$i] -cnotmatch '^([a-z-]+) ([0-9]{1,5})$' -or [int]$Matches[2] -gt 13584){throw 'Wrong phase'}
+    if($lines[$i] -cnotmatch '^([a-z-]+) ([0-9]{1,5})$' -or [int]$Matches[2] -gt $steps){throw 'Wrong phase'}
     $view.lanes+=@{state=$Matches[1];step=[int]$Matches[2]}
 }
 $inputs=@{rgb_aligned='1e6fb23953f71b23ac11db1e909697f1ce38ad8f8947a0d6190d26fd72364207'
     rgb_context='a09864aff6a6530c967db6d680396e278ea274c1a1b888fa177b79a94f485d7d'}
 $names='context_3ep','refined_3ep','paired','rgb_aligned','rgb_context','context_3ep','refined_3ep'
+if($Geo){$names='map_4ep','geo_4ep','paired'}
 if($Night){$names='map_3ep','candidate_3ep','paired','rgb_aligned','rgb_context','map_3ep','candidate_3ep'}
 for($i=0;$i -lt $names.Count;$i++){
     $key=$names[$i]
@@ -77,7 +90,8 @@ for($i=0;$i -lt $names.Count;$i++){
             continue
         }
         $row=$v.rows[$key]
-        if($v.control -ne 'rgb_context' -or $v.job -ne $key -or $row.detector.n -ne 2784 -or
+        if($Geo -and $v.rows.map_3ep.weights -cne '3be07e703cab7292de7d613627b90b1df52a745f058148662cd2b4f95f9cb1cb'){throw 'Wrong map parent'}
+        if($v.control -ne $parent -or $v.job -ne $key -or $row.detector.n -ne 2784 -or
            $row.satellite.n -ne 1000 -or $row.change.areas.small.n -ne 3964 -or
            $row.change.blank+$row.change.disjoint -ne $row.change.small_miss){throw 'Wrong task totals'}
         $inputs[$key]=$sha
@@ -91,8 +105,9 @@ for($i=0;$i -lt $names.Count;$i++){
     }
 }
 $required=if($Night){2}else{4}
+if($Geo){$required=0}
 $view.done=([bool]$view.paired -and $view.experts.Count -eq $required -and $view.reports.Count -eq 2)
-if(!$Night){
+if(!$Night -and !$Geo){
     $other=& $PSCommandPath -Connect $Connect -Dir $Dir -Night
     if($other){
         $view.lanes+=$other.lanes

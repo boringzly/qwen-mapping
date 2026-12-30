@@ -254,7 +254,7 @@ class SpatialTrainer(Trainer):
             meta["tuning"].setdefault(name, False)
         meta["tuning"].setdefault("evidence_decoder", 0)
         meta.setdefault("nir_mode", "rgb")
-        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision"):
+        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision","geo_source"):
             if self.settings.get(k) != meta.get(k):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
@@ -306,7 +306,8 @@ def train(a):
                     native_lr=a.native_lr, focus_weight=a.focus_weight,
                     pair_queries=a.pair_queries, pair_weight=a.pair_weight, presence_weight=a.presence_weight,
                     balance_sources=a.balance_sources, box_iou_weight=a.box_iou_weight,
-                    center_pos_weight=a.center_pos_weight, init_from=str(a.init_from) if a.init_from else None,
+                    center_pos_weight=a.center_pos_weight, init_from=(previous.get("init_from") if a.resume
+                    else str(a.init_from) if a.init_from else None),
                     checkpoint_text=a.checkpoint_text, seed=a.seed)
     args = TrainingArguments(
         output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,
@@ -358,6 +359,17 @@ def train(a):
                 raise ValueError("Changed RGB sources on resume")
         elif not a.init_from or not json.loads((a.init_from/"rs.json").read_text())["tuning"].get("evidence_decoder"):
             model.evidence_decoder.initialize(a.map_source,digest(Path(a.data)/"instructions_train.jsonl"))
+        if tuning.evidence_decoder==6:
+            from .geo import SOURCE, FILE, pretrained
+            settings["geo_source"] = SOURCE
+            if not a.resume:
+                original = json.loads((a.init_from/"rs.json").read_text()) if a.init_from else {}
+                if original.get("tuning",{}).get("evidence_decoder")==6:
+                    if original.get("geo_source")!=SOURCE:
+                        raise ValueError("Unexpected encoder source")
+                else:
+                    model.evidence_decoder.geo.encoder.load_state_dict(
+                        pretrained(getattr(a,"geo_weights",None) or FILE),strict=True)
     if args.process_index == 0:
         print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
               "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)
