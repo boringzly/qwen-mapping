@@ -92,6 +92,9 @@ class MapRefiner(nn.Module):
 def refine_loss(pred,inputs):
     aux = pred["refinement"]
     t = inputs["target"]
+    if "video" in aux:
+        from .scene_time import video_loss
+        return video_loss(pred,t)
     if "rescue" in aux:
         from .geo import rescue_loss
         return rescue_loss(aux,t)
@@ -105,4 +108,6 @@ def refine_loss(pred,inputs):
         term = term+.10*contour_loss(z[1:].float(),inputs["paired_target"].to(z.device))
     if "land_target" in inputs:
         term = term+.25*land_loss(aux["map_logits"],inputs["land_target"])
+    if "selector" in aux and "class_targets" in inputs:
+        term = term+.15*F.cross_entropy(aux["selector"],inputs["class_targets"].to(z.device))
     return term

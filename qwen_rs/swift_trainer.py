@@ -133,6 +133,16 @@ class SpatialTrainer(Trainer):
             inputs = augment(inputs, self.settings)
         mode = self.settings.get("nir_mode", "rgb")
         dual = model.training and "nir" in inputs and mode in ("dual", "distill")
+        alias = None
+        if model.training and "alt_prompt" in inputs:
+            # No extra backward graph. Both passes see the exact same augmented image.
+            with torch.no_grad():
+                second = model(images=inputs["images"],prompt=inputs["alt_prompt"],supervise="segment",
+                               paired_prompt=inputs.get("alt_paired_prompt"),native=inputs["native"])
+                alias = {"output":second["output"]}
+                if "paired" in second:
+                    alias["paired"] = {"output":second["paired"]["output"]}
+                del second
         pred = model(images=inputs["images"], prompt=inputs["prompt"], supervise=inputs["task"],
                      paired_prompt=inputs.get("paired_prompt"), native=inputs.get("native"),
                      nir=inputs.get("nir"), dual=dual, joint_land=model.training and "land_target" in inputs)
@@ -156,6 +166,11 @@ class SpatialTrainer(Trainer):
             term = refine_loss(pred,inputs)
             spatial = spatial + term
             self.custom_metrics["train"]["refinement"].update(term.detach())
+        if alias is not None:
+            from .scene_time import consistency
+            term = consistency(pred,alias,inputs)
+            spatial = spatial+.45*term
+            self.custom_metrics["train"]["synonym"].update(term.detach())
         if inputs["task"] == "change" and self.settings.get("hard_background", 0.):
             spatial = spatial + self.settings["hard_background"]*hard_background(pred["output"], inputs["target"])
         logits = pred["route"]
@@ -254,7 +269,8 @@ class SpatialTrainer(Trainer):
             meta["tuning"].setdefault(name, False)
         meta["tuning"].setdefault("evidence_decoder", 0)
         meta.setdefault("nir_mode", "rgb")
-        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision","geo_source"):
+        for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision","geo_source",
+                  "scene_encoder","synonyms","extension_sha"):
             if self.settings.get(k) != meta.get(k):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
@@ -327,8 +343,13 @@ def train(a):
         from .map_supervision import digest
         if getattr(a,"zoom_land",False) or getattr(a,"zoom_change",False):
             raise ValueError("Use aligned unzoomed grids for map supervision")
+        from .paraphrase import supervision_digest
+        prefix = getattr(a,"teacher_prefix",None)
+        manifest = Path(a.data)/"instructions_train.jsonl"
         train_set.map_teacher=build_supervision(a.map_source,a.map_teacher,
-                                     digest(Path(a.data)/"instructions_train.jsonl"),a.map_weight)
+                                     supervision_digest(prefix,manifest),a.map_weight)
+        if prefix:
+            settings["extension_sha"]=digest(manifest)
         settings["map_supervision"]=train_set.map_teacher.meta
     settings["nir_mode"] = a.nir_mode
     settings.update({k: getattr(a, k, 0.) for k in EXTRA_LOSSES})
@@ -347,6 +368,11 @@ def train(a):
     settings.update({key:getattr(a,key) for key in JOINT + CHANGE_LOSSES if getattr(a,key,0.)})
     if tuning.land_aux or tuning.semantic_bridge:
         settings.update(land_units=train_set.enable_land(), land_labels=list(LABELS))
+    if tuning.evidence_decoder in (7,9,10,11,13):
+        train_set.semantic_readout = True
+        train_set.synonyms = getattr(a,"synonyms",False)
+        if train_set.synonyms:
+            settings["synonyms"] = True
     model = build(a.model, tuning, args.device)
     if a.init_from:
         warm_start(model, a.init_from, settings)
@@ -370,6 +396,19 @@ def train(a):
                 else:
                     model.evidence_decoder.geo.encoder.load_state_dict(
                         pretrained(getattr(a,"geo_weights",None) or FILE),strict=True)
+        if tuning.evidence_decoder in (10,11,13):
+            from .scene_time import DINO_FILES, visual_weights
+            from .geo import SOURCE
+            settings["scene_encoder"] = SOURCE if tuning.evidence_decoder==11 else DINO_FILES
+            if not a.resume:
+                original = json.loads((a.init_from/"rs.json").read_text()) if a.init_from else {}
+                if original.get("tuning",{}).get("evidence_decoder")==tuning.evidence_decoder:
+                    if original.get("scene_encoder")!=settings["scene_encoder"]:
+                        raise ValueError("Unexpected scene encoder")
+                else:
+                    branch = model.evidence_decoder.scene_time
+                    branch.encoder.load_state_dict(visual_weights(tuning.evidence_decoder,
+                                                   getattr(a,"visual_source",None)),strict=True)
     if args.process_index == 0:
         print("SMOKE (random)" if tiny else a.model, model.backbone.spec,
               "trainable", sum(p.numel() for p in model.parameters() if p.requires_grad), flush=True)

@@ -1,0 +1,165 @@
+{
+  "data": {
+    "added": 12000,
+    "code": "da2c60bb50cd113367b25b9d9104940ff8979337e30f0b65c97339cd44825baa",
+    "digests": {
+      "expanded": "f4385ed71de747d9d036b1ac175dd54924347650c143705f93b34ab2116a9250",
+      "replay": "91630c8c965e8da0f5eea379d93b2d17d22f8f534664601befce47df401876b7"
+    },
+    "extra": [
+      4800,
+      1200,
+      2400,
+      3600
+    ],
+    "old": 13200,
+    "pairs": 9832,
+    "parent": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+    "seed": 1230154,
+    "units": 39168
+  },
+  "study": {
+    "code": {
+      "mapping.py": "8c2f62a7e017396310b8d9c217d3fb4028beb023b5ebd7c617582262d218c0d4",
+      "qwen_rs/backbone.py": "633ef3b98e21ed4f9c712c396d79bbc53cb2bc89348c513d8b3b0210e7a3fa23",
+      "qwen_rs/data.py": "8c8a4f1c935eae03bddd4a3b8d84d77197accbebea365f19032503dad87da0a4",
+      "qwen_rs/evidence.py": "e2342c801bd3b18d8f88b4482d32bf4a5b4db93734161854705b60078307243e",
+      "qwen_rs/geo.py": "873578217c8c981e7f61f36ec3c9b774e908072c9654d088a2642bfdcece5080",
+      "qwen_rs/joint.py": "a42c8b5e47643c751422350f74b52971bc1da8eeb7ff7c7fd3d487bd8dd55285",
+      "qwen_rs/map_refiner.py": "42f4d05f86c3660613e4d64bd5dbc7d07fe1a83482764c91c84fafe05b0b7034",
+      "qwen_rs/map_supervision.py": "d1feb38f64796fd61baf669e6111ac8271c4a5906348d1115db6ca430f9d4b4d",
+      "qwen_rs/mask_training.py": "6a4d5989652a396e3aa9051a61a401db85e3237fc9f2e5406ac8411d5e06e36d",
+      "qwen_rs/model.py": "37547591656b3977a8756f296b1b802a7355663b45170e3c0d773cacfaeb659b",
+      "qwen_rs/paraphrase.py": "b8bf98ca04ea8278f6718a7fe4385c8b9f05724b533c75167600a2475ba2a397",
+      "qwen_rs/proposals.py": "7171ce620cd52af00d60c0157e700a426c8a4b9c949a3f6535f4bdd14937857f",
+      "qwen_rs/runtime.py": "34d954d4d4de7427f2cba86827b57ce7341622b831bf15b18ec327c9357cfb3f",
+      "qwen_rs/scene_time.py": "178cdf72ee5105195ea5a17fa5932217cba62aa911e85181d3f80e1c5e40553e",
+      "qwen_rs/specialist.py": "ec64d055ac3269375a537db0b78cc61afb362e5f4f5b57a839a2f700a24837c0",
+      "qwen_rs/swift_trainer.py": "38d8e4b33e86578b7e661bf46f220f7dd72a333136867b46109fc40da0ff5bb9",
+      "scripts/atlas_container.sh": "c017fdfc95601693ea076fe0090a7beec10845d5f328158e55f939c8f5304824",
+      "scripts/evidence_audit.py": "e29bd239be964eb2536564d91001bc8408d38bb7934e60b41e671643fe955fd4",
+      "scripts/evidence_job.py": "f5b114d3dc45fba641d6e862a5a4c0ec19560f2ceea17bfb4aa2817753edbdc4",
+      "scripts/extension_eval.py": "0d71d41b54a57122d38cedcd5532bc9e5c218c9038984d7c021da4baa5ff4e95",
+      "scripts/geo_audit.py": "edcde91819b84a59ef6dabfed468b431e9bf8c3dd387691e60ee30bf2a6e945b",
+      "scripts/geo_job.py": "df904f40af178514d5e749e7f0e5c9dbeb7e9282539d0ec7397959f3bad95e4a",
+      "scripts/joint_audit.py": "59c829cd7a01e2a5ceca2484f57d4d3467da4065c8710407845c41079d40513c",
+      "scripts/joint_data.py": "da2c60bb50cd113367b25b9d9104940ff8979337e30f0b65c97339cd44825baa",
+      "scripts/joint_job.py": "d8093f44b8ef95fbf48e5e8680db739c0efff8ef1a54d6f4f950dfeae2221874",
+      "scripts/map_data.py": "f2b21c49dbaa68f46d106744d35b774c195ae6e9d952cc9ccae5e807a6231a34",
+      "scripts/map_joint.py": "d1ad8a2e00e10ae63c946ac9a43b718cb907ce6e175b4e1679c4a7b121b43ddf",
+      "scripts/night.py": "3d752d194b7e04ba5a7a5b1b31b764049b18b1ebca8842616dfa359c2850e022",
+      "scripts/refinement_job.py": "dc9d36de44d828118e2835e82b5a0a562e6a19034c1f24a37db490a6c3f71834",
+      "scripts/run_geo.sh": "30e8f1bc91fee376a865b44281d59e7bc4faf7ec8fc26dd7bc291655dbc0d0c2",
+      "scripts/run_joint.sh": "bf201beacb8de447f67060e4939e06f5cda9239d9020c52166291f7e1f31bd3b",
+      "scripts/scale.py": "36081b8e7a2a5ebe37ca1e8f2d9e0bd482a8c14c24cf04646969f95cb4e7659e",
+      "scripts/scale_data.py": "0de7f0526e73148e32e528a9aa1d86f7c9d7143c39668e4006178289b34900e3",
+      "scripts/transfer_audit.py": "873585fb532273eae7a9cc8a10498817301fbd7df451ef05cf9a6fc5a3e67368",
+      "scripts/transfer_controls.py": "6a87bf3d128caff0cf0c32757111c63ee8f664c3856ecc274e0faf838a3bffc7"
+    },
+    "contrasts": [
+      [
+        "both",
+        "sat"
+      ],
+      [
+        "replay",
+        "expanded"
+      ],
+      [
+        "sat",
+        "expanded"
+      ],
+      [
+        "sat",
+        "replay"
+      ],
+      [
+        "semantic",
+        "words"
+      ],
+      [
+        "words",
+        "both"
+      ],
+      [
+        "video",
+        "both"
+      ],
+      [
+        "ssl",
+        "sat"
+      ],
+      [
+        "video",
+        "freq"
+      ],
+      [
+        "expanded",
+        "satfreq"
+      ]
+    ],
+    "control": "c116dbb74ccdcb3ae2e4f56748a9f492b28200ffbe07325cb00fcf113a9b132f",
+    "data": "f886bacbbf4303ecd1e4587c605cc26c0e2081de82a9348fba8ea08043d16bc5",
+    "encoders": {
+      "dino": {
+        "config.json": "135ecd23e34a70b6fbed8b083fdecb319b7e3a54e3d849258bbe4ddcf1783bb5",
+        "model.safetensors": "4e6356d992c1301b5e7c275f465e47296c5c4ad17052e262b29fc21e82ccc698",
+        "preprocessor_config.json": "75df1d1f640a714fc160a5041554c5624e5d0cc4c81af2ca7695725f2c9d8c01"
+      },
+      "ssl": "2b57ba8b9964dbe1c409aac1bb79b4d97c19c874ffe7934799b7c8ad94ff85f0"
+    },
+    "lanes": [
+      [
+        "sat",
+        "expanded",
+        "words",
+        "semantic",
+        "freq"
+      ],
+      [
+        "both",
+        "replay",
+        "video",
+        "ssl",
+        "satfreq"
+      ]
+    ],
+    "parent": "3be07e703cab7292de7d613627b90b1df52a745f058148662cd2b4f95f9cb1cb",
+    "plans": {
+      "both": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/both","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","9","--synonyms"],
+      "expanded": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/joint-input-v1/expanded","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/expanded","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","10","--teacher-prefix","runs/scale-input-v1/instructions_train.jsonl","--synonyms"],
+      "freq": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/freq","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","12"],
+      "replay": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/joint-input-v1/replay","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/replay","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","10","--teacher-prefix","runs/scale-input-v1/instructions_train.jsonl","--synonyms"],
+      "sat": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/sat","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","10","--synonyms"],
+      "satfreq": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/joint-input-v1/expanded","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/satfreq","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","13","--teacher-prefix","runs/scale-input-v1/instructions_train.jsonl","--synonyms"],
+      "semantic": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/semantic","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","7"],
+      "ssl": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/ssl","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","11","--synonyms"],
+      "video": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/video","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","8"],
+      "words": ["train","--model","/models/Qwen3-VL-4B-Instruct","--init-from","runs/ablation-v1/map_3ep/final","--data","runs/scale-input-v1","--size","768","--vision-layers","4","--multiscale","--pair-queries","--pair-weight",".25","--external-eval","--lr","2e-05","--vision-lr","1.5e-06","--warmup-ratio",".05","--segment-pos-weight","2","--change-pos-weight","8","--box-iou-weight","1","--center-pos-weight","2","--no-checkpoint-text","--seed","42","--accumulate","4","--workers","2","--save-steps","500","--epochs","1","--out","runs/joint-v1/words","--native-fusion","--native-lr","0.00015","--focus-weight","0.0","--adaptive-fusion","--small-head","--land-d4","--date-jitter","--land-exclusion",".25","--land-contour",".15","--change-tversky",".25","--tile-overlap","0.25","--change-decoder","0.08","--query-decoder","0.25","--semantic-bridge","0.2","--map-teacher","all","--map-source","runs/maps-v1","--map-weight","0.3","--evidence-decoder","7","--synonyms"]
+    },
+    "steps": {
+      "both": 6792,
+      "expanded": 9792,
+      "freq": 6792,
+      "replay": 9792,
+      "sat": 6792,
+      "satfreq": 9792,
+      "semantic": 6792,
+      "ssl": 6792,
+      "video": 6792,
+      "words": 6792
+    },
+    "train": {
+      "both": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "expanded": "f4385ed71de747d9d036b1ac175dd54924347650c143705f93b34ab2116a9250",
+      "freq": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "replay": "91630c8c965e8da0f5eea379d93b2d17d22f8f534664601befce47df401876b7",
+      "sat": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "satfreq": "f4385ed71de747d9d036b1ac175dd54924347650c143705f93b34ab2116a9250",
+      "semantic": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "ssl": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "video": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c",
+      "words": "1c710786b5b3ae3d28af8e5177eea81574d0da8c478d685537b1fa067ca6a02c"
+    }
+  }
+}

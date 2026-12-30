@@ -32,6 +32,9 @@ def params(model, tiny):
         state.update(model.evidence_decoder.frozen.state_dict(prefix="evidence_decoder.frozen."))
         if hasattr(model.evidence_decoder,"geo"):
             state.update(model.evidence_decoder.geo.encoder.state_dict(prefix="evidence_decoder.geo.encoder."))
+        branch = getattr(model.evidence_decoder,"scene_time",None)
+        if hasattr(branch,"encoder"):
+            state.update(branch.encoder.state_dict(prefix="evidence_decoder.scene_time.encoder."))
     return state
 
 
@@ -86,6 +89,8 @@ def warm_start(model, folder, settings):
         added.append("evidence_decoder.refiner")
     elif previous.get("evidence_decoder")==4 and current.get("evidence_decoder")==6:
         added.append("evidence_decoder.geo")
+    elif previous.get("evidence_decoder")==4 and current.get("evidence_decoder",0)>=7:
+        added.append("evidence_decoder.scene_time")
     elif previous.get("evidence_decoder") and previous["evidence_decoder"]!=current.get("evidence_decoder"):
         raise ValueError("Cannot switch evidence modes on an existing adapter")
     for key in ("multiscale", "local_match", "detail_gate", "presence", "native_fusion",

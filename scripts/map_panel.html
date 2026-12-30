@@ -12,7 +12,7 @@
 #maps .mp-grid strong{display:block;font-size:21px;font-weight:650;color:#005851;margin:4px 0}
 #maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
 #maps .mp-grid progress{display:block;width:100%;accent-color:#127969;height:8px}
-#mpGeo{scroll-margin-top:72px}
+#mpGeo,#mpJoint,#mpGeoExamples{scroll-margin-top:72px}
 #mpGeoTiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
 #mpGeoTiles figure{margin:0;background:#f1f6f6;padding:8px;border-radius:8px}
 #mpGeoTiles img{display:block;width:100%;border-radius:4px;margin-top:6px;cursor:zoom-in}
@@ -36,6 +36,23 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<section id="mpJoint" hidden>
+<div class="flex"><h3>4B 联合实验 · 地类语义、双时相与 DINOv3</h3><span class="badge" id="mpJointTime"></span></div>
+<p id="mpJointNote"></p>
+<div class="mp-grid" id="mpJointCards"></div>
+<div class="scroll" id="mpJointQueue"></div>
+<p class="small">联合版同时训练地类图、同义指令和 Change3D 式双时相编码。扩量组新增 12,000 对，含 7,200 对有变化、4,800 对空标注。重复组用旧样本补足相同步数。频域组单独检验色差等干扰。</p>
+<h4>固定验证集成绩</h4>
+<div class="scroll" id="mpJointScores"></div>
+<p class="small">七类按相同 500 张卫星图、两套问法统计。变化共 22,248 对，达标指小变化中单对 IoU ≥ 50%。全漏和空白误报越低越好。</p>
+<div class="flex"><label>新方案对照基准 <select id="mpJointBase"><option value="map_4ep">第四轮地图融合</option><option value="geo_4ep">第四轮卫星与补检</option></select></label>
+<a href="#mpGeoExamples">查看同图掩膜与误差</a></div>
+<div class="scroll" id="mpJointEffects"></div>
+<details open><summary>分开看结构、同义指令与扩量的收益</summary>
+<p class="small">差值为后者减前者，精度单位为百分点，括号内为配对 95% 区间。找回与新增全漏按同一批小变化逐对核算。</p>
+<div class="scroll" id="mpJointPairs"></div></details>
+<details><summary>七类分割 · 主问法 IoU / 边界 F1</summary><div class="scroll" id="mpJointLand"></div></details>
+</section>
 <section id="mpGeo" hidden>
 <h3>4B 第四轮 · 卫星编码器与小变化补检</h3>
 <p id="mpGeoNote"></p>
@@ -46,9 +63,10 @@
 <div class="scroll" id="mpGeoTransitions"></div>
 <p class="small" id="mpGeoDelta"></p>
 <details><summary>展开各地类的 IoU 和边界 F1</summary><div class="scroll" id="mpGeoLand"></div></details>
-<h4>同图判读 · 原图、真值与模型掩膜</h4>
+<h4 id="mpGeoExamples">同图判读 · 原图、真值与模型掩膜</h4>
 <label>验证样本 <select id="mpGeoPick"></select></label>
 <label>显示方式 <select id="mpGeoStyle"><option value="diff">叠加误差</option><option value="mask">黑白掩膜</option></select></label>
+<label>联合模型 <select id="mpJointPick"><option value="">仅基线</option></select></label>
 <p id="mpGeoPrompt"></p>
 <p class="small" id="mpGeoKey">绿色为命中，橙色为漏检，洋红为误报。点图放大。样本按地类和真值面积预选，单图只用于判读。</p>
 <div id="mpGeoTiles"></div>
@@ -1109,6 +1127,54 @@ if(d.refinement && d.rgbStudy?.reports?.rgb_context){
     const x=reports[k].row;return [names[k]+' · IoU / 边界 F1',...labels.map(n=>x.satellite.by_class[n].slice(0,2).map(pct).join(' / ')),pct(x.aerial.macro)]
  }))
 }
+if(d.jointStudy){
+ const j=d.jointStudy, plan=j.progress, reports=j.reports;
+ const keys=['sat','both','expanded','replay','words','video','semantic','ssl','freq','satfreq'];
+ const labels={map_3ep:'三轮地图融合',map_4ep:'第四轮地图融合',geo_4ep:'第四轮卫星与补检'};
+ const names=k=>labels[k]||plan[k].name;
+ const phases=x=>({queued:'排队',waiting:'等待第四轮复核',scoring:'复算',incomplete:'部分未完成','failed-score':'复算失败'}[x]||st(x));
+ const n=Object.keys(reports).length;
+ $('Joint').hidden=false;
+ $('JointTime').textContent='北京时间 '+j.updated;
+ $('JointNote').textContent='已复核 '+n+' / 10 组。'+(j.done?'十项配对比较已完成。':'每组都从三轮地图融合权重出发，完成三任务验证和两次计分后展示精度。');
+ j.lanes.forEach((k,i)=>{
+   const card=document.createElement('article'),heading=document.createElement('strong'),bar=document.createElement('progress');
+   const active=plan[k],next=keys.find(t=>plan[t].gpu===i&&plan[t].state==='queued');
+   heading.textContent=active?names(k)+' · '+phases(active.state):phases(k);
+   bar.max=active?.total||1;bar.value=active?.step||(k==='complete'?1:0);
+   card.append('显卡 '+i,heading,bar,document.createElement('br'),next?'接下来 · '+names(next):'本卡无后续排队任务');
+   $('JointCards').append(card)
+ });
+ grid('JointQueue',['轮次','显卡 0','阶段','步数','显卡 1','阶段','步数'],Array.from({length:5},(_,i)=>[
+   i+1,...keys.slice(2*i,2*i+2).flatMap(k=>[names(k),phases(plan[k].state),num(plan[k].step)+' / '+num(plan[k].total)])]));
+ const all={map_3ep:d.refinement.reports.map_3ep,...d.geo.reports,...reports};
+ const available=[...Object.keys(labels),...keys].filter(k=>all[k]);
+ grid('JointScores',['方案','七类 mIoU','改写 mIoU','边界 F1','变化 IoU','大变化 IoU','小变化 IoU','全漏','极小全漏','达标','空白误报','航空 mIoU','检测 F1@50'],available.map(k=>{
+   const r=all[k].row,c=r.change;
+   return [names(k),pct(r.satellite.seven[0]),pct(r.satellite_alt.seven[0]),pct(r.satellite.seven[1]),pct(c.cd),
+     pct(c.areas.large.iou),pct(c.small),num(c.small_miss),num(c.tiny_miss),num(c.areas.small.half),num(c.any_empty),pct(r.aerial.macro),pct(r.detector.f1)]
+ }));
+ const land=['耕地','林地','水域','草地','居民地','道路','大棚'];
+ grid('JointLand',['方案',...land],available.map(k=>[names(k),...land.map(l=>all[k].row.satellite.by_class[l].slice(0,2).map(pct).join(' / '))]));
+ const ci=x=>(x[0]>0?'+':'')+x[0].toFixed(2)+' ('+x[1].toFixed(2)+' ～ '+x[2].toFixed(2)+')';
+ const head=['比较','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','找回','新增全漏','空白误报净增','六项误报均未增加'];
+ function effect(name,e){
+   const c=e.change;
+   return [name,ci(e.satellite.macro),ci(e.satellite.edge),ci(c.all),ci(c.small),num(c.transition.gain[0]),num(c.transition.loss[0]),
+      num(c.empty.added-c.empty.removed),c.fp_no_increase?'是':'否']
+ }
+ function update(){
+   if(!n){$('JointEffects').textContent='等待新模型通过完整复核。';return}
+   const base=$('JointBase').value;
+   grid('JointEffects',head,keys.filter(k=>reports[k]).map(k=>effect(names(k),reports[k].comparisons[base].effects)))
+ }
+ $('JointBase').onchange=update;update();
+ const pairs=Object.values(j.comparisons);
+ if(pairs.length)grid('JointPairs',head,pairs.map(x=>effect(names(x.left)+' → '+names(x.right),x.effects)));
+ else $('JointPairs').textContent='两组都完成后逐项出结果。首先比较联合版加入 DINOv3 前后的变化。';
+ for(const k of keys.filter(k=>reports[k]))$('JointPick').add(new Option(names(k),k));
+ if(n)$('JointPick').selectedIndex=1
+}
 if(d.geo && d.refinement?.reports?.map_3ep){
  const g=d.geo, labels=['耕地','林地','水域','草地','居民地','道路','大棚'];
  const titles={map_3ep:'三轮 · 仅地图融合',map_4ep:'四轮 · 仅地图融合',geo_4ep:'四轮 · 卫星编码器与补检'};
@@ -1171,7 +1237,9 @@ if(d.geo && d.refinement?.reports?.map_3ep){
      ctx.drawImage(im,0,0);return ctx.getImageData(0,0,canvas.width,canvas.height)
    }
    const truth=await pixels(item.truth),rgb=await pixels(item.image);
-   for(const k of visible){
+   const selected=$('JointPick').value;
+   if(selected)titles[selected]=d.jointStudy.progress[selected].name;
+   for(const k of selected?[...visible,selected]:visible){
      const uri=item.models[k];
      if(rev!==revision)return;
      if(!uri){tile(titles[k]+' · 未提供掩膜');continue}
@@ -1192,7 +1260,7 @@ if(d.geo && d.refinement?.reports?.map_3ep){
    }
  }
  function refresh(){display().catch(()=>{$('GeoPrompt').textContent='验证图读取失败，请刷新。'})}
- pick.onchange=style.onchange=refresh;refresh()
+ pick.onchange=style.onchange=$('JointPick').onchange=refresh;refresh()
 }
 if(d.rgbStudy && d.transfers?.q_visual_all && d.transfers?.q_land){
  const s=d.rgbStudy, names={rgb_aligned:'同位置融合',rgb_context:'同类上下文与双向匹配',q_land_sam:'地类与 SAM ×0.3',q_land_strong:'地类 ×0.8'};

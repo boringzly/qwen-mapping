@@ -1,5 +1,5 @@
 # Join only matching blind examples, once per verified model. Keep all imagery local.
-param([string]$Connect,[string]$Dir,$Baseline,$Geo)
+param([string]$Connect,[string]$Dir,$Baseline,$Geo,$Joint)
 $ErrorActionPreference='Stop'
 
 function Read-GeoFile([string]$Name,[string]$Remote,[string]$File,[string]$Hash){
@@ -20,14 +20,18 @@ function Read-GeoFile([string]$Name,[string]$Remote,[string]$File,[string]$Hash)
 
 $cases=[ordered]@{}
 if($Baseline.weights -cne '3be07e703cab7292de7d613627b90b1df52a745f058148662cd2b4f95f9cb1cb'){throw 'Unknown baseline'}
-foreach($name in 'map_3ep','map_4ep','geo_4ep'){
+foreach($name in 'map_3ep','map_4ep','geo_4ep','sat','both','expanded','replay','words','video','semantic','ssl','freq','satfreq'){
     if($name -eq 'map_3ep'){
         $root='ablation-v1'
         $row=$Baseline
-    }else{
+    }elseif($name -in 'map_4ep','geo_4ep'){
         if(!$Geo.reports[$name]){continue}
         $root='geo-v1'
         $row=$Geo.reports[$name].row
+    }else{
+        if(!$Joint -or !$Joint.reports[$name]){continue}
+        $root='joint-v1'
+        $row=$Joint.reports[$name].row
     }
     $remote="work/runs/$root/scores/$name"
     $sat=Read-GeoFile $name $remote 'satellite.json' $row.results.satellite

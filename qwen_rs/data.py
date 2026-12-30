@@ -265,6 +265,9 @@ class Instructions(Dataset):
             sample.update(paired_prompt=texts[0], paired_target=read_target(self.root, other, mode, size))
         if getattr(self,"map_teacher",None) is not None:
             self.map_teacher.attach(sample,[self.items[j][0] for j in indices])
+        if joint and row.get("dataset")=="land-cover-v2" and getattr(self,"semantic_readout",False):
+            from .paraphrase import attach
+            attach(sample,[self.items[j][0] for j in indices],self.synonyms)
         return sample
 
 

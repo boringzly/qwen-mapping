@@ -4,6 +4,12 @@
 
 ## 当前实验
 
+**12 月 30 日 11:47（北京时间）已将[十组新实验](JOINT.md)排到服务器。** 两个控制器已持锁等待，前序两组仍在训练。先查 work/runs/geo-v1 和 work/runs/joint-v1 的 status.json、lane 状态、实际日志及进程。勿重启、覆盖或抢占当前作业。新组均从三轮地图融合权重出发，等待第四轮两组全量验证和配对复核完成后自动开始。首批 sat 与 both 对照 DINOv3 卫星特征，第二批 expanded 与 replay 对照新增 12,000 对和相同步数重复训练。
+
+训练副本 tools/joint-1230-154d，报告副本 tools/joint-1230-154r，工作站观察为 Sync-Dashboard.ps1 -Watch -ThroughMaps。[本机看板](http://127.0.0.1:17869/#mpJoint)和[计划归档](JOINT_PLAN.json)。DINOv3 已从用户指定的 ModelScope 下载并核验，不能将权重或带图的私有文件提交到 Git。十组报告、十项配对差值都需检验 verified.json。先归档前序第四轮核验成绩，后续按独立组逐项归档。当前无新增验证结论。
+
+## 正在运行的第四轮
+
 **12 月 30 日 09:34（北京时间）已启动[第四轮同起点对照](GEO.md)。** 服务器独立运行，先查 work/runs/geo-v1/status.json、阶段标记、日志、GPU 和锁。卡 0 为 map_4ep，卡 1 为 geo_4ep。两组从 map_3ep/final 出发各训练一轮。训练副本 tools/rs-1230-153a，离线报告副本 tools/rs-1230-153r。勿修改在跑副本，勿重复启动。已复现三轮基线小变化全漏 584 对。[本机看板](http://127.0.0.1:17869/#mpGeo)显示两组进度和 32 组同图样例。本机观察进程为 Sync-Dashboard.ps1 -Watch -ThroughMaps。软件温控降频已出现，未调整硬件设置。
 
 待两组各自的训练、分割、变化、检测、计分及复算完成后，核对 map_4ep、geo_4ep、paired 三份报告与 verified.json，再归档匿名汇总。重点比较相对三轮和相同训练量下七类 mIoU、边界 F1、小变化达标、找回与新增全漏、六项误报，留意航空退化。不要依据训练损失或未验证的样例更换默认权重。

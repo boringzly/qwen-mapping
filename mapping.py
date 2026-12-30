@@ -66,8 +66,11 @@ def cli():
     t.add_argument("--date-jitter", action="store_true", help="Mild brightness and contrast perturbations on one change date")
     t.add_argument("--map-teacher", choices=("land","change","sam","both","all","land_sam"), help="Verified training-only spatial guidance")
     t.add_argument("--map-source", type=Path, default=Path("runs/maps-v1"))
-    t.add_argument("--evidence-decoder",type=int,choices=range(7),default=0,
-                   help="RGB experts: 1 aligned, 2 context, 3 both refiners, 4 map only, 5 proposals only, 6 map + SSL4EO + rescue")
+    t.add_argument("--evidence-decoder",type=int,choices=range(14),default=0,
+                   help="RGB experts: 1 aligned, 2 context, 3 both, 4 map, 5 proposals, 6 geo, 7 semantic, 8 video, 9 joint, 10 joint + DINOv3 SAT, 11 joint + SSL4EO, 12/13 frequency variants of 8/10")
+    t.add_argument("--synonyms",action="store_true",help="Train consistent masks for paraphrases of the same land class")
+    t.add_argument("--visual-source",type=Path,help="DINOv3 SAT directory (10) or SSL4EO weights (11)")
+    t.add_argument("--teacher-prefix",type=Path,help="Original manifest for teacher coverage in an extended training split")
     t.add_argument("--geo-weights",type=Path,help="Verified SSL4EO RGB file for mode 6 initialization")
     t.add_argument("--map-weight", type=float, default=.3)
     t.add_argument("--land-exclusion", type=float, default=0., help="Penalize cross-class pixels for paired land-cover queries")
@@ -156,6 +159,10 @@ def cli():
             p.error("--evidence-decoder requires --query-decoder and RGB")
         if a.evidence_decoder>=3 and not a.semantic_bridge:
             p.error("RGB refinement needs --semantic-bridge")
+        if a.synonyms and a.evidence_decoder not in (7,9,10,11,13):
+            p.error("Synonyms require a semantic readout")
+        if a.teacher_prefix and not a.map_teacher:
+            p.error("Teacher prefix requires teacher supervision")
         if (a.semantic_bridge or a.mask_flow) and not a.query_decoder:
             p.error("Semantic exchange and flow require --query-decoder")
         if a.semantic_bridge and (a.land_aux or a.nir_mode!="rgb"):

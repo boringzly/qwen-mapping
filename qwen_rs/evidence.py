@@ -79,7 +79,7 @@ class EvidenceDecoder(nn.Module):
     """One adapter contains fixed RGB pyramids and trainable text-conditioned residuals."""
     def __init__(self,width,mode):
         super().__init__()
-        if mode not in range(1,7):
+        if mode not in range(1,14):
             raise ValueError("Unknown RGB fusion mode")
         self.mode = mode
         self.frozen = nn.ModuleDict({k:Specialist(k).requires_grad_(False).eval() for k in SOURCES})
@@ -96,7 +96,10 @@ class EvidenceDecoder(nn.Module):
             nn.init.zeros_(m[-1].bias)
         if mode>=3:
             from .map_refiner import MapRefiner
-            self.refiner = MapRefiner(width,4 if mode==6 else mode)
+            self.refiner = MapRefiner(width,4 if mode>=6 else mode)
+        if mode>=7:
+            from .scene_time import SceneTime
+            self.scene_time = SceneTime(width,mode)
         if mode==6:
             from .geo import GeoFusion
             self.geo = GeoFusion(width)
@@ -123,6 +126,8 @@ class EvidenceDecoder(nn.Module):
         if task not in self.masks or len(frames)!=(2 if task=="change" else 1):
             raise ValueError("Wrong task or date count")
         fine,mid,scores,_ = pyramid(self.frozen["land"],frames)
+        if self.mode>=7:
+            extra = mid if task=="change" else self.scene_time.observe(frames)
         p = scores.float().softmax(1)
         if task=="segment":
             context = prototypes(mid,p) if self.mode>=2 else F.avg_pool2d(mid,3,1,1,count_include_pad=False)
@@ -137,10 +142,12 @@ class EvidenceDecoder(nn.Module):
                                F.adaptive_avg_pool2d(raw.sigmoid(),shape)),1)
         if self.mode==6:
             return fine,(clues,self.geo.observe(frames))
+        if self.mode>=7:
+            return fine,(clues,extra)
         return fine,clues
 
     def forward(self,fine,clues,features,scene,language,prior,task,classes=None):
-        if self.mode==6:
+        if self.mode>=6:
             clues,levels = clues
         size = fine.shape[-2:]
         b = len(language)
@@ -157,5 +164,7 @@ class EvidenceDecoder(nn.Module):
             mask,aux = self.refiner(task,mask,z,clues,language,classes)
             if self.mode==6:
                 return self.geo(levels,mask,z,clues,language,aux)
+            if self.mode>=7:
+                return self.scene_time(task,levels,mask,z,clues,language,aux)
             return mask,aux
         return mask
