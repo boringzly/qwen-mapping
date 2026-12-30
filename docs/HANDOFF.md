@@ -1,8 +1,12 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 28 日。先读[周末地图专家计划](MAP_WEEKEND.md)、[查询解码](QUERY.md)、[扩量计划](SCALE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 30 日。先读[四组续训结果](REFINEMENT.md)、[周末地图专家计划](MAP_WEEKEND.md)、[查询解码](QUERY.md)、[扩量计划](SCALE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**12 月 30 日 09:23（北京时间）。** [四组 4B 实验](REFINEMENT.md)和外部专家复核已于 12 月 29 日 04:06 全部完成。首轮、夜间两组的训练和验证标记、两次计分、报告与模型散列均已检查。两卡空闲，未追加训练，勿重复运行。已复核[本机看板](http://127.0.0.1:17869/#mpRefinement)的 6 行单模型和 12 行专家结果。[十份匿名报告](REFINEMENT_AUDITS/)已归档。
+
+优先减少全漏时，下一轮建议用 work/runs/ablation-v1/map_3ep/final 作对照。该组小变化全漏 584 对，边界 F1 23.20%。双分支在 work/runs/refinement-v1/refined_3ep/final，边界 F1 23.22%，全漏 650 对。未修改默认推理设置。继续关注航空分割退化和道路区域 IoU。
 
 **12 月 28 日 14:49（北京时间）。** [四组 4B 续训、专家复核和接续方式](REFINEMENT.md) · [看板](http://127.0.0.1:17869/#mpRefinement)。服务器独立运行，先查 work/runs/refinement-v1/status.json、实际日志和阶段标记。首轮 context_3ep、refined_3ep 分别已到 695、720 / 13,584 步，后续 map_3ep、candidate_3ep 的两个控制进程均为 waiting。四把锁均持有。两卡曾出现软件温控降频。勿重启或替换运行副本，未更改设备设置。
 
