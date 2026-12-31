@@ -194,7 +194,9 @@ class Interpreter(nn.Module):
                          ("region_decoder",RegionDecoder),
                          ("query_decoder",lambda: QueryDecoder(backbone.vision_width//2,d)),
                          ("semantic_bridge",lambda: SemanticBridge(backbone.vision_width)),
-                         ("mask_flow",MaskFlow),("evidence_decoder",lambda: EvidenceDecoder(d,backbone.evidence_decoder))):
+                         ("mask_flow",MaskFlow),("evidence_decoder",lambda: EvidenceDecoder(
+                             d,backbone.evidence_decoder,visual=backbone.vision_width//2,
+                             **getattr(backbone,"satellite_options",{})))):
             with torch.random.fork_rng(devices=[]):
                 setattr(self,key,cls() if getattr(backbone,key,False) else None)
 
@@ -347,11 +349,13 @@ class Interpreter(nn.Module):
                     else:
                         out = self.mask_flow(condition, out)
             if query and self.evidence_decoder is not None:
-                # Frozen encoders run once per image. Only the trainable fusion is recomputed.
+                # Run both image towers once per image, including the optional tuned DINO tail.
                 fine,clues = self.evidence_decoder.observe(native,name)
                 args = (fine,clues,features,x,language,out,name)
                 if self.evidence_decoder.mode>=3:
                     args += (classes if name=="segment" else None,)
+                if self.evidence_decoder.mode==10:
+                    args += (maps if name=="segment" else None,native if name=="segment" else None)
                 if self.training and torch.is_grad_enabled():
                     out = checkpoint(self.evidence_decoder,*args,use_reentrant=False)
                 else:

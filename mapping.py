@@ -69,6 +69,12 @@ def cli():
     t.add_argument("--evidence-decoder",type=int,choices=range(14),default=0,
                    help="RGB experts: 1 aligned, 2 context, 3 both, 4 map, 5 proposals, 6 geo, 7 semantic, 8 video, 9 joint, 10 joint + DINOv3 SAT, 11 joint + SSL4EO, 12/13 frequency variants of 8/10")
     t.add_argument("--synonyms",action="store_true",help="Train consistent masks for paraphrases of the same land class")
+    t.add_argument("--dino-layers",type=int,choices=(0,1,2,4),default=0,help="Tune only the last N DINOv3 blocks")
+    t.add_argument("--dino-lr",type=float,default=None,help="Separate DINOv3 tail learning rate")
+    t.add_argument("--deep-fusion",action="store_true",help="Cross-attend aligned DINO and Qwen depths")
+    t.add_argument("--fine-land",action="store_true",help="Native-resolution subpixel edge decoder")
+    t.add_argument("--region-mining",type=float,default=0.,help="Online hard change regions and fine mask loss")
+    t.add_argument("--label-head",choices=("direct","diffusion"),default="",help="Matched direct or DDIM label decoder")
     t.add_argument("--visual-source",type=Path,help="DINOv3 SAT directory (10) or SSL4EO weights (11)")
     t.add_argument("--teacher-prefix",type=Path,help="Original manifest for teacher coverage in an extended training split")
     t.add_argument("--geo-weights",type=Path,help="Verified SSL4EO RGB file for mode 6 initialization")
@@ -155,6 +161,12 @@ def cli():
                 or a.land_aux or a.edge_decoder or a.change_decoder or a.prompt_edge
                 or a.hires_decoder or a.pair_align or a.region_decoder or a.query_decoder) and not a.native_fusion:
             p.error("Native branch options require --native-fusion")
+        if (a.dino_layers or a.deep_fusion or a.fine_land or a.label_head or a.region_mining) and a.evidence_decoder!=10:
+            p.error("Satellite extensions require --evidence-decoder 10")
+        if a.dino_lr is not None and (not a.dino_layers or not math.isfinite(a.dino_lr) or a.dino_lr<=0):
+            p.error("--dino-lr needs --dino-layers and a positive finite learning rate")
+        if not math.isfinite(a.region_mining) or a.region_mining<0:
+            p.error("--region-mining must be non-negative and finite")
         if a.evidence_decoder and (not a.query_decoder or a.nir_mode!="rgb"):
             p.error("--evidence-decoder requires --query-decoder and RGB")
         if a.evidence_decoder>=3 and not a.semantic_bridge:

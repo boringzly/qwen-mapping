@@ -47,7 +47,8 @@ def save(model, folder, settings):
     meta = dict(settings, spec=model.backbone.spec, tasks=TASKS, version=1)
     optional = ("mask_refine","land_aux","edge_decoder","change_decoder","prompt_edge","hires_decoder","pair_align",
                 "change_proposal","change_cascade","change_verifier","region_decoder",
-                "query_decoder","semantic_bridge","mask_flow","evidence_decoder")
+                "query_decoder","semantic_bridge","mask_flow","evidence_decoder",
+                "dino_layers","deep_fusion","fine_land","label_head")
     meta["tuning"] = {k:v for k,v in meta["tuning"].items() if k not in optional or v}
     (folder/"rs.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf8")
 
@@ -85,6 +86,14 @@ def warm_start(model, folder, settings):
         raise ValueError("Warm start only supports keeping or increasing vision_layers")
     extra = range(depth-current["vision_layers"], depth-previous["vision_layers"])
     added = []
+    if previous.get("dino_layers",0)>current.get("dino_layers",0):
+        raise ValueError("Warm start cannot silently freeze previously tuned DINO blocks")
+    if previous.get("evidence_decoder")==10:
+        for key,branch in (("deep_fusion","deep"),("fine_land","detail"),("label_head","generator")):
+            if previous.get(key) and previous[key]!=current.get(key):
+                raise ValueError("Cannot change an existing satellite extension: "+key)
+            if current.get(key) and not previous.get(key):
+                added.append("evidence_decoder.scene_time."+branch)
     if previous.get("evidence_decoder")==2 and current.get("evidence_decoder") in (3,4,5):
         added.append("evidence_decoder.refiner")
     elif previous.get("evidence_decoder")==4 and current.get("evidence_decoder")==6:

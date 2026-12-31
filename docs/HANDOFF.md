@@ -1,8 +1,14 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 31 日。先读[十组联合实验](JOINT.md)、[第四轮对照](GEO.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 31 日。先读[扩量续训与生成式解译](GENERATION.md)、[十组联合实验](JOINT.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**12 月 31 日 09:43（北京时间）八组扩量续训已在服务器排队。** 训练与汇总副本为 tools/gen-1231-155e。看 work/runs/generation-v1 下的 status.json、lane 状态、verified.json 和 logs/gen155-*.log。两个独立控制器等待原十组中各自五组完成，不得重启或抢占。先比较原结构 continued 和联合改进 combined，再比较四步去噪 draw 与等参数直接头 direct，其余四组分离各模块贡献。所有组都以同一份 expanded 的 final 权重为起点。用[新看板](http://127.0.0.1:17869/#mpGeneration)查看进度、成对差值和 32 组同图样例。
+
+已核验上轮扩量基线为七类 50.79%、边界 24.47%、变化 43.76%、小变化 25.85%、全漏 542、空白误报 2,019、空白误报像素 7,657,583。不能将 CPU 前后向检查作为精度结果。待每组完整验证和复算后更新匿名汇总。[实验分组、恢复与判读方法](GENERATION.md) · [参数归档](GENERATION_PLAN.json)。
+
+## 前序十组
 
 **12 月 31 日 09:17（北京时间）[十组联合实验](JOINT.md)已完成七组。** sat、both、expanded、replay、words、video、ssl 与七项组间对照均已复核并[归档](JOINT_AUDITS/)。卡 0 正验证 semantic 的变化检测，之后运行 freq。卡 1 从 09:14 开始训练 satfreq。先查 work/runs/joint-v1 的 status.json、lane 状态、实际日志及进程。勿重启、覆盖或抢占当前作业。
 

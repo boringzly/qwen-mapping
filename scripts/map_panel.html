@@ -12,7 +12,9 @@
 #maps .mp-grid strong{display:block;font-size:21px;font-weight:650;color:#005851;margin:4px 0}
 #maps .mp-grid img{width:100%;display:block;border-radius:6px;margin-top:8px}
 #maps .mp-grid progress{display:block;width:100%;accent-color:#127969;height:8px}
-#mpGeo,#mpJoint,#mpGeoExamples{scroll-margin-top:72px}
+#mpGeo,#mpJoint,#mpGeoExamples,#mpGeneration{scroll-margin-top:72px}
+#mpGeneration .mp-path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+#mpGeneration .mp-path span{padding:7px 10px;background:#edf6f4;color:#15554e;border-radius:5px}
 #mpGeoTiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
 #mpGeoTiles figure{margin:0;background:#f1f6f6;padding:8px;border-radius:8px}
 #mpGeoTiles img{display:block;width:100%;border-radius:4px;margin-top:6px;cursor:zoom-in}
@@ -36,6 +38,25 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<section id="mpGeneration" hidden>
+<div class="flex"><h3>4B 扩量续训与生成式解译</h3><span class="badge" id="mpGenTime"></span></div>
+<p id="mpGenNote"></p>
+<div class="mp-grid" id="mpGenCards"></div>
+<div class="scroll" id="mpGenQueue"></div>
+<details open><summary>联合改进与生成式对照</summary>
+<div class="mp-path"><span>RGB 影像与指令</span> → <span>Qwen 768 · DINOv3 512</span> → <span>第 12、18、24 层局部交叉注意力</span> → <span>原图细节与边缘解码</span></div>
+<div class="mp-path"><span>双时相与指令</span> → <span>Qwen 与 Change3D 式编码</span> → <span>困难区域与精细掩膜监督</span></div>
+<p>两种任务都比较直接预测和四步标签去噪。扩散组从固定噪声开始，以影像、指令特征和已有掩膜预测为条件。直接组使用相同数量的参数，两组均有 8,032 万可训练参数。</p>
+<p class="small">DINOv3 仅参与单期分割，解冻最后两层。每组都从同一份扩量权重续训 9,792 步。每张卡在本卡前序实验验收后自动接续。</p>
+</details>
+<h4>相同验证集 · 七类分割和变化检测</h4>
+<div class="scroll" id="mpGenScores"></div>
+<p class="small">小变化共 3,964 对，达标指单对 IoU 至少 50%。空白共 12,603 对，另列误报面积达到单张图幅 1% 的对数。像素数按原图统计。</p>
+<div class="flex"><label>对照方式 <select id="mpGenBase"><option value="parent">与上轮扩量模型比较</option><option value="paired">同训练量组间比较</option></select></label>
+<a id="mpGenLink" href="#mpGeoExamples">对照原图、指令、真值和预测</a></div>
+<div class="scroll" id="mpGenEffects"></div>
+<p class="small">精度差为后者减前者，单位为百分点，括号内为配对 95% 区间。优先检查直接预测与标签扩散之间的差异。</p>
+</section>
 <section id="mpJoint" hidden>
 <div class="flex"><h3>4B 联合实验 · 地类语义、双时相与 DINOv3</h3><span class="badge" id="mpJointTime"></span></div>
 <p id="mpJointNote"></p>
@@ -70,6 +91,7 @@
 <label>验证样本 <select id="mpGeoPick"></select></label>
 <label>显示方式 <select id="mpGeoStyle"><option value="diff">叠加误差</option><option value="mask">黑白掩膜</option></select></label>
 <label>联合模型 <select id="mpJointPick"><option value="">仅基线</option></select></label>
+<label id="mpGenLabel" hidden>扩量续训模型 <select id="mpGenPick"><option value="">等待评测</option></select></label>
 <p id="mpGeoPrompt"></p>
 <p class="small" id="mpGeoKey">绿色为命中，橙色为漏检，洋红为误报。点图放大。样本按地类和真值面积预选，单图只用于判读。</p>
 <div id="mpGeoTiles"></div>
@@ -1183,6 +1205,49 @@ if(d.jointStudy){
  for(const k of keys.filter(k=>reports[k]))$('JointPick').add(new Option(names(k),k));
  if(n)$('JointPick').selectedIndex=1
 }
+if(d.generation && d.jointStudy?.reports?.expanded){
+ const g=d.generation,plan=g.progress,keys=['continued','combined','draw','direct','thaw','deep','native','mined'];
+ const verified=keys.filter(k=>g.reports[k]), label=k=>k==='expanded'?'上轮 DINOv3 扩量':plan[k].name;
+ const phase=s=>({waiting:'等待前序实验',scoring:'复核中',blocked:'等待检查',incomplete:'部分未完成'}[s]||st(s));
+ $('Generation').hidden=false;
+ $('GenTime').textContent='北京时间 '+g.updated;
+ $('GenNote').textContent='已复核 '+verified.length+' / 8 组，完成 '+Object.keys(g.comparisons).length+' / 10 项同训练量对照。仅展示通过验证和复算的成绩。';
+ g.lanes.forEach((k,i)=>{
+   const card=document.createElement('article'),title=document.createElement('strong'),bar=document.createElement('progress');
+   const active=plan[k],next=keys.find(t=>plan[t].gpu===i && plan[t].state==='queued');
+   title.textContent=active?label(k)+' · '+phase(active.state):phase(k);
+   bar.max=9792;bar.value=active?.step||(k==='complete'?9792:0);
+   card.append('显卡 '+i,title,bar,document.createElement('br'),next?'接下来 · '+label(next):'本卡无后续排队任务');
+   $('GenCards').append(card)
+ });
+ grid('GenQueue',['顺序','显卡 0','阶段','步数','显卡 1','阶段','步数'],Array.from({length:4},(_,i)=>[
+   i+1,...keys.slice(2*i,2*i+2).flatMap(k=>[label(k),phase(plan[k].state),num(plan[k].step)+' / '+num(plan[k].total)])]));
+ const ref=d.jointStudy.reports.expanded.row;
+ grid('GenScores',['方案','七类 mIoU','边界 F1','改写 mIoU','变化 IoU','小变化 IoU','全漏','达标','空白误报','面积 ≥ 1%','空白误报像素','检测 F1@50'],
+  ['expanded',...verified].map(k=>{
+   const r=k==='expanded'?ref:g.reports[k].row,c=r.change;
+   return [label(k),pct(r.satellite.seven[0]),pct(r.satellite.seven[1]),pct(r.satellite_alt.seven[0]),pct(c.cd),pct(c.small),num(c.small_miss),
+      num(c.areas.small.half),num(c.any_empty),num(c.large_empty),num(c.empty_fp),pct(r.detector.f1)]
+  }));
+ function compare(){
+   const pairs=$('GenBase').value==='paired'?Object.values(g.comparisons):verified.map(k=>({left:'expanded',right:k,effects:g.reports[k].effects}));
+   if(!pairs.length){$('GenEffects').textContent='等待对照两侧完成验证和复核。';return}
+   const ci=a=>a[0].toFixed(2)+' ('+a[1].toFixed(2)+' ～ '+a[2].toFixed(2)+')';
+   grid('GenEffects',['比较','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','找回','新增全漏','空白误报净增','空白误报像素净增'],pairs.map(p=>{
+      const e=p.effects,c=e.change;
+      return [label(p.left)+' → '+label(p.right),ci(e.satellite.macro),ci(e.satellite.edge),ci(c.all),ci(c.small),
+          num(c.transition.gain[0]),num(c.transition.loss[0]),num(c.fp_delta.any_empty),num(c.fp_delta.empty_fp)]
+   }))
+ }
+ $('GenBase').onchange=compare;compare();
+ $('GenLabel').hidden=false;
+ if(verified.length){
+   $('GenPick').options[0].text='不叠加续训模型';
+   for(const k of verified)$('GenPick').add(new Option(label(k),k));
+   $('GenPick').value=g.reports.draw?'draw':verified[0]
+ }
+ $('GenLink').onclick=()=>{$('JointPick').value='expanded';$('JointPick').dispatchEvent(new Event('change'))}
+}
 if(d.geo && d.refinement?.reports?.map_3ep){
  const g=d.geo, labels=['耕地','林地','水域','草地','居民地','道路','大棚'];
  const titles={map_3ep:'三轮 · 仅地图融合',map_4ep:'四轮 · 仅地图融合',geo_4ep:'四轮 · 卫星编码器与补检'};
@@ -1247,7 +1312,9 @@ if(d.geo && d.refinement?.reports?.map_3ep){
    const truth=await pixels(item.truth),rgb=await pixels(item.image);
    const selected=$('JointPick').value;
    if(selected)titles[selected]=d.jointStudy.progress[selected].name;
-   for(const k of selected?[...visible,selected]:visible){
+   const newModel=$('GenPick').value;
+   if(newModel)titles[newModel]=d.generation.progress[newModel].name;
+   for(const k of [...visible,selected,newModel].filter(Boolean)){
      const uri=item.models[k];
      if(rev!==revision)return;
      if(!uri){tile(titles[k]+' · 未提供掩膜');continue}
@@ -1268,7 +1335,7 @@ if(d.geo && d.refinement?.reports?.map_3ep){
    }
  }
  function refresh(){display().catch(()=>{$('GeoPrompt').textContent='验证图读取失败，请刷新。'})}
- pick.onchange=style.onchange=$('JointPick').onchange=refresh;refresh()
+ pick.onchange=style.onchange=$('JointPick').onchange=$('GenPick').onchange=refresh;refresh()
 }
 if(d.rgbStudy && d.transfers?.q_visual_all && d.transfers?.q_land){
  const s=d.rgbStudy, names={rgb_aligned:'同位置融合',rgb_context:'同类上下文与双向匹配',q_land_sam:'地类与 SAM ×0.3',q_land_strong:'地类 ×0.8'};

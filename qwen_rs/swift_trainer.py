@@ -116,6 +116,8 @@ class SpatialTrainer(Trainer):
                            self.model.evidence_decoder):
                 if branch is not None:
                     split_groups(optimizer, branch, self.settings["native_lr"])
+        if self.settings.get("dino_lr"):
+            split_groups(optimizer,self.model.evidence_decoder.scene_time.encoder,self.settings["dino_lr"])
         if self.args.should_save:
             print("Optimizer groups (lr, decay, parameters):",
                   [(g["lr"], g["weight_decay"], sum(p.numel() for p in g["params"]))
@@ -166,6 +168,19 @@ class SpatialTrainer(Trainer):
             term = refine_loss(pred,inputs)
             spatial = spatial + term
             self.custom_metrics["train"]["refinement"].update(term.detach())
+        if model.training and inputs["task"]=="change" and self.settings.get("region_mining"):
+            from .map_generation import hard_regions
+            term = hard_regions(pred["output"],inputs["target"])
+            spatial = spatial+self.settings["region_mining"]*term
+            self.custom_metrics["train"]["region_mining"].update(term.detach())
+        if model.training and "label_condition" in pred.get("refinement",{}):
+            decoder = self.accelerator.unwrap_model(model).evidence_decoder.scene_time.generator
+            target = inputs["target"]
+            if "paired" in pred:
+                target = torch.cat((target,inputs["paired_target"]))
+            term = decoder.loss(pred["refinement"],target)
+            spatial = spatial+.20*term
+            self.custom_metrics["train"]["label_loss"].update(term.detach())
         if alias is not None:
             from .scene_time import consistency
             term = consistency(pred,alias,inputs)
@@ -268,9 +283,11 @@ class SpatialTrainer(Trainer):
                      "contour_refine", "temporal_align", "spectral", "mask_refine", *JOINT):
             meta["tuning"].setdefault(name, False)
         meta["tuning"].setdefault("evidence_decoder", 0)
+        for key,default in (("dino_layers",0),("deep_fusion",False),("fine_land",False),("label_head","")):
+            meta["tuning"].setdefault(key,default)
         meta.setdefault("nir_mode", "rgb")
         for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision","geo_source",
-                  "scene_encoder","synonyms","extension_sha"):
+                  "scene_encoder","synonyms","extension_sha","dino_lr","region_mining"):
             if self.settings.get(k) != meta.get(k):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
@@ -311,6 +328,8 @@ def train(a):
                     native_fusion=a.native_fusion, adaptive_fusion=a.adaptive_fusion, small_head=a.small_head,
                     contour_refine=a.contour_refine, temporal_align=a.temporal_align, spectral=a.nir_mode != "rgb",
                     evidence_decoder=getattr(a,"evidence_decoder",0),
+                    dino_layers=getattr(a,"dino_layers",0),deep_fusion=getattr(a,"deep_fusion",False),
+                    fine_land=getattr(a,"fine_land",False),label_head=getattr(a,"label_head",""),
                     mask_refine=getattr(a,"mask_refine",False),
                     **{key:bool(getattr(a,key,0.)) for key in JOINT})
     if a.resume:
@@ -325,6 +344,10 @@ def train(a):
                     center_pos_weight=a.center_pos_weight, init_from=(previous.get("init_from") if a.resume
                     else str(a.init_from) if a.init_from else None),
                     checkpoint_text=a.checkpoint_text, seed=a.seed)
+    if tuning.dino_layers:
+        settings["dino_lr"] = getattr(a,"dino_lr",None) or 5e-7
+    if getattr(a,"region_mining",0.):
+        settings["region_mining"] = a.region_mining
     args = TrainingArguments(
         output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,
         per_device_train_batch_size=1, per_device_eval_batch_size=1,

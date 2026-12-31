@@ -136,7 +136,7 @@ class FrequencyAlign(nn.Module):
 
 
 class SceneTime(nn.Module):
-    def __init__(self,width,mode):
+    def __init__(self,width,mode,*,visual=1024,dino_layers=0,deep_fusion=False,fine_land=False,label_head=""):
         super().__init__()
         self.mode = mode
         # Keep the common readouts identical for a given seed in every ablation.
@@ -151,6 +151,22 @@ class SceneTime(nn.Module):
         if mode in (10,11,13):
             self.project = conv(1024,32,1)
             self.encoder = visual_encoder(mode)
+        if dino_layers:
+            if mode!=10 or dino_layers not in (1,2,4):
+                raise ValueError("Unexpected DINO tail")
+            self.encoder.layer[-dino_layers:].requires_grad_(True)
+        if deep_fusion or fine_land or label_head:
+            from .map_generation import CrossDepth, NativeLand, LabelHead
+            # Equal initial heads across ablations. The pretrained encoder remains in eval
+            # mode for deterministic RoPE, independently of which blocks carry gradients.
+            with torch.random.fork_rng(devices=[]):
+                if deep_fusion:
+                    self.deep = CrossDepth(visual)
+            with torch.random.fork_rng(devices=[]):
+                if fine_land:
+                    self.detail = NativeLand()
+            if label_head:
+                self.generator = LabelHead(label_head)
 
     def train(self,mode=True):
         super().train(mode)
@@ -158,12 +174,11 @@ class SceneTime(nn.Module):
             self.encoder.eval()
         return self
 
-    @torch.no_grad()
     def observe(self,frames):
         if not hasattr(self,"encoder"):
             return None
         if len(frames)!=1 or self.encoder.training:
-            raise ValueError("Frozen single-image features only")
+            raise ValueError("Expected one image and deterministic feature extraction")
         # Equal RGB input size and stride for both fixed encoders. No center crop.
         x = resize(frames.float()/255,(512,512))
         m = self.encoder
@@ -171,18 +186,37 @@ class SceneTime(nn.Module):
             return m.layer3(m.layer2(m.layer1(m.maxpool(m.relu(m.bn1(m.conv1(x)))))))
         mean = x.new_tensor([.430,.411,.296])[None,:,None,None]
         std = x.new_tensor([.213,.156,.143])[None,:,None,None]
-        tokens = m((x-mean)/std).last_hidden_state[:,1+m.config.num_register_tokens:]
-        return tokens.transpose(1,2).reshape(1,1024,32,32)
+        levels = []
+        def grid(tokens):
+            return tokens[:,1+m.config.num_register_tokens:].transpose(1,2).reshape(1,1024,32,32)
+        def capture(module,inputs,out):
+            levels.append(grid(out))
+        hooks = []
+        if hasattr(self,"deep"):
+            hooks = [m.layer[i].register_forward_hook(capture) for i in (11,17)]
+        try:
+            last = grid(m((x-mean)/std).last_hidden_state)
+        finally:
+            for hook in hooks:
+                hook.remove()
+        return (*levels,last) if levels else last
 
-    def forward(self,task,feature,mask,z,clues,text,aux):
+    def forward(self,task,feature,mask,z,clues,text,aux,maps=None,rgb=None):
         if task=="change" and self.mode in VIDEO:
             if hasattr(self,"align"):
                 feature = self.align(feature)
-            return self.time(feature,mask,z,clues)
-        if task=="segment" and self.mode in SEMANTIC:
+            mask,aux = self.time(feature,mask,z,clues)
+        elif task=="segment" and self.mode in SEMANTIC:
             size = clues.shape[-2:]
-            x = clues.new_zeros(1,32,*size) if feature is None else resize(self.project(feature),size)
-            return self.land(x,mask,z,clues,text,aux)
+            last = feature[-1] if hasattr(self,"deep") else feature
+            x = clues.new_zeros(1,32,*size) if last is None else resize(self.project(last),size)
+            if hasattr(self,"deep"):
+                x = x + resize(self.deep(maps[1:],feature),size)
+            mask,aux = self.land(x,mask,z,clues,text,aux)
+            if hasattr(self,"detail"):
+                mask,aux = self.detail(mask,z,x,rgb,aux)
+        if hasattr(self,"generator"):
+            mask,aux = self.generator(task,z,mask,aux)
         return mask,aux
 
 

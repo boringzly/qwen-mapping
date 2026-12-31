@@ -46,13 +46,21 @@ class Tuning:
     semantic_bridge: bool = False
     mask_flow: bool = False
     evidence_decoder: int = 0
+    dino_layers: int = 0
+    deep_fusion: bool = False
+    fine_land: bool = False
+    label_head: str = ""
 
     def __post_init__(self):
+        if self.dino_layers not in (0,1,2,4) or self.label_head not in ("","direct","diffusion"):
+            raise ValueError("Unsupported DINO depth or label decoder")
+        if (self.dino_layers or self.deep_fusion or self.fine_land or self.label_head) and self.evidence_decoder!=10:
+            raise ValueError("Satellite extensions require the joint DINOv3 adapter (mode 10)")
         if self.evidence_decoder>=3 and not self.semantic_bridge:
             raise ValueError("Map fusion requires the semantic bridge")
         if self.evidence_decoder not in range(14) or (self.evidence_decoder and
                 (not self.query_decoder or self.spectral)):
-            raise ValueError("Evidence decoding needs the RGB query decoder and mode 1 to 5")
+            raise ValueError("Evidence decoding needs the RGB query decoder and a supported mode")
         if self.query_decoder and not self.native_fusion:
             raise ValueError("Mask queries require native features")
         if (self.semantic_bridge or self.mask_flow) and not self.query_decoder:
@@ -154,7 +162,7 @@ class Backbone(nn.Module):
         self.vision_width = 2 * self.spec["visual_width"]
         self.text_width = self.spec["text_width"]
         layers, blocks = model.language_model.layers, model.visual.blocks
-        if min(vars(tune).values()) < 0 or tune.vision_layers > len(blocks):
+        if min(tune.rank,tune.text_layers,tune.vision_layers,tune.expert_layers) < 0 or tune.vision_layers > len(blocks):
             raise ValueError("Invalid number of layers or LoRA rank")
         if tune.rank and tune.text_layers:
             for layer in layers[-tune.text_layers:]:
@@ -189,6 +197,8 @@ class Backbone(nn.Module):
         self.semantic_bridge = tune.semantic_bridge
         self.mask_flow = tune.mask_flow
         self.evidence_decoder = tune.evidence_decoder
+        self.satellite_options = dict(dino_layers=tune.dino_layers,deep_fusion=tune.deep_fusion,
+                                      fine_land=tune.fine_land,label_head=tune.label_head)
         self.prompt_edge = tune.prompt_edge
         self.hires_decoder = tune.hires_decoder
         self.pair_align = tune.pair_align

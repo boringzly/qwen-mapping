@@ -77,7 +77,7 @@ def prototypes(mid, probs):
 
 class EvidenceDecoder(nn.Module):
     """One adapter contains fixed RGB pyramids and trainable text-conditioned residuals."""
-    def __init__(self,width,mode):
+    def __init__(self,width,mode,*,visual=1024,**options):
         super().__init__()
         if mode not in range(1,14):
             raise ValueError("Unknown RGB fusion mode")
@@ -99,7 +99,7 @@ class EvidenceDecoder(nn.Module):
             self.refiner = MapRefiner(width,4 if mode>=6 else mode)
         if mode>=7:
             from .scene_time import SceneTime
-            self.scene_time = SceneTime(width,mode)
+            self.scene_time = SceneTime(width,mode,visual=visual,**options)
         if mode==6:
             from .geo import GeoFusion
             self.geo = GeoFusion(width)
@@ -121,7 +121,6 @@ class EvidenceDecoder(nn.Module):
                 raise ValueError("Unexpected specialist weights or training split")
             self.frozen[k].load_state_dict(load_file(str(path)),strict=True)
 
-    @torch.no_grad()
     def observe(self,frames,task):
         if task not in self.masks or len(frames)!=(2 if task=="change" else 1):
             raise ValueError("Wrong task or date count")
@@ -146,7 +145,7 @@ class EvidenceDecoder(nn.Module):
             return fine,(clues,extra)
         return fine,clues
 
-    def forward(self,fine,clues,features,scene,language,prior,task,classes=None):
+    def forward(self,fine,clues,features,scene,language,prior,task,classes=None,maps=None,rgb=None):
         if self.mode>=6:
             clues,levels = clues
         size = fine.shape[-2:]
@@ -165,6 +164,6 @@ class EvidenceDecoder(nn.Module):
             if self.mode==6:
                 return self.geo(levels,mask,z,clues,language,aux)
             if self.mode>=7:
-                return self.scene_time(task,levels,mask,z,clues,language,aux)
+                return self.scene_time(task,levels,mask,z,clues,language,aux,maps,rgb)
             return mask,aux
         return mask

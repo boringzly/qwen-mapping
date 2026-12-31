@@ -4220,10 +4220,12 @@ if($refinement){$d.refinement=$refinement}
 $geo=& (Join-Path $PSScriptRoot 'Sync-Refinement.ps1') -Connect $Connect -Dir $Dir -Geo
 $jointStudy=& (Join-Path $PSScriptRoot 'Sync-Joint.ps1') -Connect $Connect -Geo $geo
 if($jointStudy){$d.jointStudy=$jointStudy}
+$generation=& (Join-Path $PSScriptRoot 'Sync-Generation.ps1') -Connect $Connect -Joint $jointStudy
+if($generation){$d.generation=$generation}
 if($geo){
     $d.geo=$geo
     try{
-        $d.geo.cases=@(& (Join-Path $PSScriptRoot 'Sync-GeoExamples.ps1') -Connect $Connect -Dir $Dir -Baseline $refinement.reports.map_3ep.row -Geo $geo -Joint $jointStudy)
+        $d.geo.cases=@(& (Join-Path $PSScriptRoot 'Sync-GeoExamples.ps1') -Connect $Connect -Dir $Dir -Baseline $refinement.reports.map_3ep.row -Geo $geo -Joint $jointStudy -Generation $generation)
     }catch{
         # A missing private file should not hide the training status or verified scores.
         $d.geo.cases=@()
@@ -4281,5 +4283,5 @@ done
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
 $completed=$d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context)) -and (!$refinement -or $refinement.done) -and (!$geo -or $geo.done)
-$completed=$completed -and (!$jointStudy -or $jointStudy.done)
+$completed=$completed -and (!$jointStudy -or $jointStudy.done) -and (!$generation -or $generation.done)
 return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($completed){'done'}else{'running'}))

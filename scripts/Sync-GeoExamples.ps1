@@ -1,5 +1,5 @@
 # Join only matching blind examples, once per verified model. Keep all imagery local.
-param([string]$Connect,[string]$Dir,$Baseline,$Geo,$Joint)
+param([string]$Connect,[string]$Dir,$Baseline,$Geo,$Joint,$Generation)
 $ErrorActionPreference='Stop'
 
 function Read-GeoFile([string]$Name,[string]$Remote,[string]$File,[string]$Hash){
@@ -20,7 +20,9 @@ function Read-GeoFile([string]$Name,[string]$Remote,[string]$File,[string]$Hash)
 
 $cases=[ordered]@{}
 if($Baseline.weights -cne '3be07e703cab7292de7d613627b90b1df52a745f058148662cd2b4f95f9cb1cb'){throw 'Unknown baseline'}
-foreach($name in 'map_3ep','map_4ep','geo_4ep','sat','both','expanded','replay','words','video','semantic','ssl','freq','satfreq'){
+$known=@('map_3ep','map_4ep','geo_4ep','sat','both','expanded','replay','words','video','semantic','ssl','freq','satfreq')
+if($Generation){$known+=@($Generation.reports.Keys)}
+foreach($name in $known){
     if($name -eq 'map_3ep'){
         $root='ablation-v1'
         $row=$Baseline
@@ -28,6 +30,9 @@ foreach($name in 'map_3ep','map_4ep','geo_4ep','sat','both','expanded','replay',
         if(!$Geo.reports[$name]){continue}
         $root='geo-v1'
         $row=$Geo.reports[$name].row
+    }elseif($Generation -and $Generation.reports[$name]){
+        $root='generation-v1'
+        $row=$Generation.reports[$name].row
     }else{
         if(!$Joint -or !$Joint.reports[$name]){continue}
         $root='joint-v1'
