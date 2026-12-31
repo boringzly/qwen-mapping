@@ -9,7 +9,7 @@ from qwen_rs.map_generation import CrossDepth,NativeLand,LabelHead
 from scripts import joint_job as prior
 from scripts.map_data import write
 from scripts.night import checksum,parse,require,train_run,evaluate
-from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD,location
+from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD,location,SERIES
 
 CONTROL="expanded"
 PARENT=prior.ROOT/CONTROL/"final"
@@ -41,6 +41,12 @@ if OLD:
     JOBS={k:dict(**FULL,label_head=k) for k in ("flow","feedback")}
     LANES=[["flow"],["feedback"]]
     CONTRASTS=[("flow","feedback"),("draw","flow"),("draw","feedback"),("direct","flow"),("direct","feedback")]
+if SERIES=="raster":
+    FILES+=("qwen_rs/raster.py","qwen_rs/raster_predict.py","scripts/raster_eval.py","scripts/raster_scores.py",
+            "scripts/raster_geometry.py","scripts/raster_cache.py","scripts/map_data.py")
+    JOBS={k:dict(**FULL,label_head=k) for k in ("onepass","categorical")}
+    LANES=[["onepass"],["categorical"]]
+    CONTRASTS=[("onepass","categorical")]
 OPTIONS={**{k:dict(**FULL,label_head="diffusion" if k=="draw" else "direct") for k in OLD},**JOBS}
 
 
@@ -61,6 +67,9 @@ def args(name,resume=None):
 def plan():
     files=sorted(set(parse(prior.ROOT/"ready.json")["code"])|set(FILES))
     links={"generation":GEN_PLAN} if OLD else {}
+    if SERIES=="raster":
+        links.update(flow="3dc8a81e62f4bd520b50b1c0c0f588262095f4dac17d88ddc405b7731ccdadda",
+                     protocol=dict(land=500,edge_pairs=192,change=22248,seed=314159,steps=4))
     return dict(**links,previous=PREV,parent=SHA,meta=META,reference=AUDIT,train=TRAIN,lanes=LANES,
                 steps=STEPS,contrasts=[list(c) for c in CONTRASTS],options=JOBS,
                 plans={k:args(k) for k in JOBS},code={k:checksum(Path(k)) for k in files})
@@ -96,7 +105,10 @@ def additions(name):
         extra.update(CrossDepth(1024).state_dict(prefix=PREFIX+"deep."))
     if opts.get("fine_land"):
         extra.update(NativeLand().state_dict(prefix=PREFIX+"detail."))
-    if opts.get("label_head") in ("flow","feedback"):
+    if opts.get("label_head") in ("onepass","categorical"):
+        from qwen_rs.raster import RasterHead
+        extra.update(RasterHead(opts["label_head"]).state_dict(prefix=PREFIX+"generator."))
+    elif opts.get("label_head") in ("flow","feedback"):
         from qwen_rs.aligned_flow import AlignedFlow
         # This sweep is pinned to the 4B language embedding size.
         extra.update(AlignedFlow(2560,opts["label_head"]).state_dict(prefix=PREFIX+"generator."))
@@ -131,7 +143,7 @@ def verified(name):
     for block in tail:
         require(any(not torch.equal(v,w[k]) for k,v in old.items() if k.startswith(block)),
                 "DINO tail did not learn")
-    for key in ("deep.fuse.2","detail.edge","detail.mask.1","generator.denoise.3","generator.decode.2"):
+    for key in ("deep.fuse.2","detail.edge","detail.mask.1","generator.denoise.3","generator.decode.2","generator.out.0","generator.out.1"):
         k=PREFIX+key+".weight"
         if k in new:
             require(w[k].count_nonzero()>0,"Unused extension "+key)
@@ -168,6 +180,9 @@ def run(name,phase):
     record=verified(name)
     require(parse(folder/"checked.json")==record,"Changed checkpoint")
     if phase=="segment":
+        if SERIES=="raster":
+            from scripts.raster_eval import run as maps
+            maps(name,folder/"final",record["sha256"])
         from scripts.extension_eval import run as segment
         segment(name,base=folder,results_root=ROOT,digest=record["sha256"],probe_masks=True)
     else:

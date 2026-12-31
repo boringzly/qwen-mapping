@@ -38,7 +38,52 @@
 </style>
 <div class="flex"><h2>千问与地图专家</h2><span class="badge" id="mpStamp"></span></div>
 <p class="small">首要目标为七类分割 mIoU 和变化前景 IoU 分别达到 80%。只按完整验证集判断。空标注可能含未标变化。</p>
+<section id="mpRaster" hidden>
+<style>
+#mpRaster{scroll-margin-top:75px;margin:18px 0 35px}
+#mpRaster h3{font-size:22px;margin:0}
+#mpRasterBoard{border:1px solid #cddfdc;padding:15px;border-radius:12px;background:#f9fcfb}
+#mpRasterBoard .flex{gap:10px;flex-wrap:wrap}
+#mpRasterBoard button{background:#18595a;padding:6px 12px;border-radius:5px;color:white;cursor:pointer;font:inherit}
+#mpRasterBoard select{max-width:100%}
+#mpRasterImages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}
+#mpRasterImages figure{margin:0;min-width:0}
+#mpRasterImages figcaption{font-size:14px;color:#183e46;font-weight:650;padding:4px 0 7px}
+#mpRasterImages canvas{display:block;width:100%;aspect-ratio:1;cursor:zoom-in;border-radius:5px}
+#mpRasterLegend{font-size:13px}#mpRasterPrompt{font-size:14px;line-height:1.65}
+#mpRaster table td:first-child{font-weight:600}
+@media(max-width:820px){#mpRasterImages{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<div class="flex"><h3>整幅地类图与变化更新图</h3><span class="badge" id="mpRasterTime"></span></div>
+<p id="mpRasterState"></p>
+<div id="mpRasterBoard">
+<div class="flex">
+<label>结果 <select id="mpRasterRun"><option value="pilot">4B 冻结特征小试</option></select></label>
+<label>样例 <select id="mpRasterCase"></select></label>
+<button type="button" id="mpRasterPrev">上一张</button><button type="button" id="mpRasterNext">下一张</button>
+<label>放大 <select id="mpRasterZoom"><option value="1">整幅</option><option value="2">2 倍</option><option value="4">4 倍</option><option value="8">8 倍</option></select></label>
+<label><input type="checkbox" id="mpRasterOverlay"> 轮廓叠加原图</label>
+</div>
+<p id="mpRasterPrompt"></p>
+<div id="mpRasterImages"></div>
+<div class="mp-key" id="mpRasterLegend"></div>
+<div class="small">点任意图同步放大该位置。选择整幅可复位。叠加时黄色为当前图的边线，青色为真值边线，白色为重合位置。</div>
+</div>
+<h4>小试结果 · 6 张卫星切片和 6 对双时相切片</h4>
+<p class="small">固定 4B 扩量模型，额外训练 95,824 个参数。训练用 12 张图与 12 对影像，各训练 3 轮。小试用于方案开发，不代表全量精度。边界列为 1 像素容差的 F1。</p>
+<div class="scroll" id="mpRasterPilot"></div>
+<details><summary>查看 2 像素容差、主类和道路中心线</summary>
+<div class="scroll" id="mpRasterDetail"></div><div class="scroll" id="mpRasterClass"></div>
+<p class="small">中心线为道路骨架重合度 clDice，可辅助检查断路。居民地是街区或用地标注，并非逐栋建筑轮廓。图层中的“其他”参与预测，不进入十类平均。紫灰色为无标注。</p></details>
+<h4>正式整图验证 · 500 张卫星切片与 22,248 对变化影像</h4>
+<div class="scroll" id="mpRasterMain"></div>
+<p class="small">整图按一条指令生成互斥类别。变化贴边单列 192 对，空白、小变化、大变化各 64 对。主表的变化 IoU、全漏和空白误报使用全量验证集。</p>
+<h4>沿用原指令的验证 · 1,000 条卫星指令</h4>
+<div class="scroll" id="mpRasterOld"></div>
+<p class="small">此表用原先的单类提取指令和自动任务路由，便于与之前的结果比较。整图 mIoU 的统计范围不同。</p>
+</section>
 <section id="mpGeneration" hidden>
+<a href="#mpRaster">查看整幅地类图和变化图斑</a>
 <div class="flex"><h3>4B 扩量续训与生成式解译</h3><span class="badge" id="mpGenTime"></span></div>
 <p id="mpGenNote"></p>
 <div class="mp-grid" id="mpGenCards"></div>
@@ -1208,6 +1253,93 @@ if(d.jointStudy){
  else $('JointPairs').textContent='两组都完成后逐项出结果。首先比较联合版加入 DINOv3 前后的变化。';
  for(const k of keys.filter(k=>reports[k]))$('JointPick').add(new Option(names(k),k));
  if(n)$('JointPick').selectedIndex=1
+}
+if(d.raster && d.jointStudy?.reports?.expanded){
+ const root=d.raster,q=n=>$('Raster'+n),s=root.status,base=d.jointStudy.reports.expanded.row;
+ const jobs=['onepass','categorical'],known=jobs.filter(k=>s.reports[k]);
+ const desc={onepass:'等参数直接预测',categorical:'离散流四步',expanded:'扩量模型',first:'离散流一步'};
+ q('').hidden=false;q('Time').textContent='北京时间 '+s.updated;
+ q('State').textContent=jobs.map((k,i)=>'GPU '+i+' · '+desc[k]+'　'+st(s.lanes[i]===k?s.progress[k].state:s.lanes[i])+' '+num(s.progress[k].step)+' / 9,792').join('　　 ');
+ const r=root.pilot.rollout.results;
+ const studies=[['扩量模型',r.expanded],['直接预测＋贴边',r.onepass],['四步生成',root.pilot.plain.results.categorical],['四步＋贴边',root.pilot.geometry.results.categorical],['纠错训练 · 一步',r.first],['纠错训练 · 四步',r.categorical]];
+ grid('RasterPilot',['模型','整图七类 mIoU','地类边界','道路边界','变化 IoU','变化边界','小变化全漏','空白误报','误报像素'],studies.map(([k,v])=>[k,pct(v.land.seven[0]),pct(v.geometry.segment.all[0]),pct(v.geometry.segment.road[0]),pct(v.change.cd),pct(v.geometry.change.all[0]),v.change.small_miss+' / 2',v.change.any_empty+' / 2',num(v.change.empty_fp)]));
+ grid('RasterDetail',['模型','整图十类 mIoU','地类边界 2 px','变化边界 2 px','居民地 1 px','道路 2 px','道路 clDice','小变化 IoU'],studies.map(([k,v])=>[k,pct(v.land.ten[0]),pct(v.geometry.segment.all[1]),pct(v.geometry.change.all[1]),pct(v.geometry.segment.built[0]),pct(v.geometry.segment.road[1]),pct(v.geometry.segment.center[0]),pct(v.change.small)]));
+ const categories=['其他','耕地','林地','水域','草地','居民地','道路','大棚','园地','裸地','硬化地表'];
+ grid('RasterClass',['地类','真值像素','扩量 IoU','直接预测','纠错一步','纠错四步'],categories.slice(1).map(c=>[c,num(r.expanded.land.classes[c].support),...['expanded','onepass','first','categorical'].map(k=>pct(r[k].land.classes[c].iou))]));
+ const rows=[];
+ function add(k,m,c){rows.push([k,pct(m.land.seven[0]),pct(m.land.ten[0]),pct(m.segment.all[0]),pct(m.segment.all[1]),pct(m.segment.road[0]),pct(m.segment.center[0]),pct(c.cd),pct(m.change.all[0]),pct(m.change.all[1]),num(c.small_miss),num(c.any_empty),num(c.empty_fp)])}
+ if(known.length){
+   add(desc.expanded,s.reports[known[0]].maps.expanded.last,base.change);
+   for(const k of known){const v=s.reports[k];if(k==='categorical')add(desc.first,v.maps.model.first,v.maps.first_change);add(desc[k],v.maps.model.last,v.row.change)}
+   grid('RasterMain',['方案','七类 mIoU','十类 mIoU','地类 1 px','地类 2 px','道路 1 px','道路 clDice','变化 IoU','变化 1 px','变化 2 px','小变化全漏','空白误报','误报像素'],rows);
+   q('Run').add(new Option('正式验证 · 同图比较','official'))
+ }else q('Main').textContent='等待旧模型整图重测与新模型完整验证。'
+ grid('RasterOld',['方案','七类 mIoU','边界 F1','变化 IoU','小变化 IoU','小变化全漏','空白误报','检测 F1@50'],['expanded',...known].map(k=>{const v=k==='expanded'?base:s.reports[k].row;return [desc[k],pct(v.satellite.seven[0]),pct(v.satellite.seven[1]),pct(v.change.cd),pct(v.change.small),num(v.change.small_miss),num(v.change.any_empty),pct(v.detector.f1)]}));
+ const labels={empty:'空白对照',small:'小变化',large:'较大变化',land:'地类图'};
+ const swatches=['#dcdbd1','#edd173','#317e50','#3d98d2','#9bc369','#d86c4e','#fff6e6','#89cccd','#ba97c2','#b1895f','#7f8c96'];
+ const legacy=['#000000','#ffff00','#006400','#0000ff','#80ff00','#ff0000','#ffffff','#00ffff','#ff00ff','#a05000','#808080'];
+ let current=[],panels=[],center=[.5,.5],serial=0;
+ function draw(){
+   const z=+q('Zoom').value;
+   for(const [canvas,img,overlay] of panels){
+     const src=q('Overlay').checked&&overlay?overlay:img;
+     const n=src.width,side=n/z,offset=v=>Math.max(0,Math.min(n-side,n*v-side/2));
+     const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+     ctx.drawImage(src,offset(center[0]),offset(center[1]),side,side,0,0,n,n)
+   }
+ }
+ function pixels(img){
+   const c=document.createElement('canvas');c.width=img.width;c.height=img.height;
+   const ctx=c.getContext('2d');ctx.drawImage(img,0,0);return ctx.getImageData(0,0,c.width,c.height)
+ }
+ function outline(map,gold,photo){
+   const n=map.width,ref=new Uint32Array(gold.data.buffer),a=new Uint32Array(pixels(map).data.buffer);
+   const c=document.createElement('canvas');c.width=n;c.height=n;
+   const ctx=c.getContext('2d');ctx.drawImage(photo,0,0);
+   const image=ctx.getImageData(0,0,n,n);
+   for(let i=0;i<a.length;i++){
+     const cut=v=>(i%n&&v[i]!==v[i-1])||(i>=n&&v[i]!==v[i-n]);
+     const m=cut(a),g=cut(ref);
+     if(m||g) image.data.set(m&&g?[255,255,255,255]:m?[255,201,42,255]:[0,239,252,255],4*i)
+   }
+   ctx.putImageData(image,0,0);return c
+ }
+ async function view(){
+    const id=++serial,record=current[+q('Case').value],land=record.task==='segment',pilot=q('Run').value==='pilot';
+    q('Prompt').textContent=record.prompt;
+    q('Images').replaceChildren();q('Legend').replaceChildren();q('Zoom').value='1';center=[.5,.5];panels=[];
+    const labels=land?categories:['未变化','变化'],colors=land?(pilot?swatches:legacy):(pilot?['#253540','#fcb62a']:['#000','#fff']);
+    labels.forEach((name,i)=>{const item=document.createElement('span'),dot=document.createElement('i');dot.style.background=colors[i];item.append(dot,name);q('Legend').append(item)});
+    const candidates=pilot?[['旧模型',record.pred.expanded],['直接预测',record.pred.onepass],['纠错一步',record.pred.first],['纠错四步',record.pred.rollout],['普通四步',record.pred.plain],['四步＋贴边',record.pred.geometry]]:Object.entries(record.pred).map(([key,v])=>[desc[key],v]);
+    const entries=[...record.images.map((v,i)=>[land?'影像':i?'后期影像':'前期影像',v]),['真值',record.truth],...candidates];
+    const imgs=await Promise.all(entries.map(async pair=>{const im=new Image();im.src=pair[1];await im.decode();return im}));
+    if(serial!==id)return;
+    const ref=pixels(imgs[record.images.length]),photo=imgs[record.images.length-1];
+    for(const [idx,img] of imgs.entries()){
+      const fig=document.createElement('figure'),title=document.createElement('figcaption'),canvas=document.createElement('canvas');
+      title.textContent=entries[idx][0];canvas.width=canvas.height=img.width;
+      canvas.setAttribute('aria-label',title.textContent);
+      canvas.onclick=e=>{const b=canvas.getBoundingClientRect(),z=+q('Zoom').value;
+        center=[(e.clientX-b.left)/b.width,(e.clientY-b.top)/b.height].map((v,i)=>Math.max(0,Math.min(1-1/z,center[i]-.5/z))+v/z);
+        if(z===1)q('Zoom').value='4';draw()};
+      fig.append(title,canvas);q('Images').append(fig);
+      panels.push([canvas,img,idx>=record.images.length?outline(img,ref,photo):null])
+    }
+    draw()
+ }
+ function select(){view().catch(()=>{q('Prompt').textContent='本地图片加载失败，请检查看板同步状态。'})}
+ function options(){
+   current=q('Run').value==='pilot'?root.cases:root.official.expanded.map((c,i)=>{
+     const pred={expanded:c.pred.last};
+     for(const k of known){const pair=root.official[k][i];if(k==='categorical')pred.first=pair.pred.first;pred[k]=pair.pred.last}
+     return {...c,pred}
+   });
+   q('Case').replaceChildren();current.forEach((c,i)=>q('Case').add(new Option((i+1)+' · '+labels[c.band],String(i))));select()
+ }
+ q('Run').onchange=options;q('Case').onchange=select;q('Zoom').onchange=()=>{if(+q('Zoom').value===1)center=[.5,.5];draw()};
+ q('Overlay').onchange=draw;
+ for(const [key,step] of [['Prev',-1],['Next',1]])q(key).onclick=()=>{q('Case').value=String((+q('Case').value+step+current.length)%current.length);select()};
+ options()
 }
 if(d.generation && d.jointStudy?.reports?.expanded){
  const g=d.generation,plan=g.progress,keys=['continued','combined','draw','direct','thaw','deep','native','mined'];

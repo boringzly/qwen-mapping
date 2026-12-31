@@ -74,8 +74,8 @@ def cli():
     t.add_argument("--deep-fusion",action="store_true",help="Cross-attend aligned DINO and Qwen depths")
     t.add_argument("--fine-land",action="store_true",help="Native-resolution subpixel edge decoder")
     t.add_argument("--region-mining",type=float,default=0.,help="Online hard change regions and fine mask loss")
-    t.add_argument("--label-head",choices=("direct","diffusion","flow","feedback"),default="",
-                   help="Direct, DDIM, aligned rectified flow or flow with iterative prompt feedback")
+    t.add_argument("--label-head",choices=("direct","diffusion","flow","feedback","onepass","categorical"),default="",
+                   help="Mask decoders, onepass map control or categorical map flow")
     t.add_argument("--visual-source",type=Path,help="DINOv3 SAT directory (10) or SSL4EO weights (11)")
     t.add_argument("--teacher-prefix",type=Path,help="Original manifest for teacher coverage in an extended training split")
     t.add_argument("--geo-weights",type=Path,help="Verified SSL4EO RGB file for mode 6 initialization")
@@ -121,6 +121,8 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
+    r.add_argument("--map",action="store_true",help="Generate an entire land-cover or binary change raster")
+    r.add_argument("--map-steps",type=int,choices=(1,4),help="Compare one vs four steps on categorical weights")
     r.add_argument("--experts", choices=("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","auto-consensus","sam","joint","aligned","fusion","vote","pyramid","support",
                                           "sam-land","sam-centered","latent-map","latent-boundary",
                                           "sam-flux","sam-flux-centered","temporal","temporal-small"),
@@ -252,6 +254,12 @@ def inference(a):
         experts_mode=getattr(a,"experts",None)
         if experts_mode and (not native or getattr(a,"nir",None) is not None):
             raise ValueError("Expert comparison requires a native RGB checkpoint and RGB inputs")
+        from qwen_rs.raster_predict import map_request,generate
+        if a.map or a.map_steps or map_request(a.prompt):
+            if experts_mode or a.compare_masks or a.nir or not native:
+                raise ValueError("Map mode needs a native RGB checkpoint without extra inference branches")
+            generate(model,a,meta,side,device,report)
+            return
         inputs, size = read_inputs(a.images, side, native)
         compare = getattr(a, "compare_masks", False)
         if compare and not native:

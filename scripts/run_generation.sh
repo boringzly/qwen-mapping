@@ -14,6 +14,16 @@ id=gen155
 study=${2:-generation}
 case "$study" in
   generation) ;;
+  raster)
+    id=raster157
+    root=work/runs/raster-v1
+    prev=work/runs/flow-v1
+    if [[ $gpu == 0 ]];then
+      queue=(onepass); prior=(flow)
+    else
+      queue=(categorical); prior=(feedback)
+    fi
+    echo "3dc8a81e62f4bd520b50b1c0c0f588262095f4dac17d88ddc405b7731ccdadda  $prev/ready.json" | sha256sum -c -;;
   flow)
     id=flow156
     root=work/runs/flow-v1
@@ -35,7 +45,7 @@ mark(){
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 guard(){
-  for s in flow generation joint geo ablation refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom;do
+  for s in raster flow generation joint geo ablation refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom;do
     if [[ -e work/runs/$s-v1/stop ]];then mark "$lane" paused;exit 75;fi
   done
   if [[ $(df -Pk work | awk 'NR==2 {print $4}') -lt 83886080 ]];then mark "$lane" paused;exit 75;fi
@@ -52,7 +62,11 @@ while [[ ! -e "$prev/$lane.finished" ]];do
   sleep 30
 done
 # Wait only for this card's verified jobs and release of all upstream locks.
-if [[ $study == flow ]];then
+if [[ $study == raster ]];then
+  exec 17>>"logs/flow156-$gpu.lock"
+  flock -w 300 17 || blocked
+fi
+if [[ $study == flow || $study == raster ]];then
   exec 16>>"logs/gen155-$gpu.lock"
   flock -w 300 16 || blocked
 fi

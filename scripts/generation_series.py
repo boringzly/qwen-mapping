@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 SERIES = os.environ.get("QRS_LABEL_STUDY","generation")
-if SERIES not in ("generation","flow"):
+if SERIES not in ("generation","flow","raster"):
     raise ValueError("Unknown continuation series")
 ROOT = Path("runs")/(SERIES+"-v1")
 GEN = Path("runs/generation-v1")

@@ -355,7 +355,7 @@ class Interpreter(nn.Module):
                 if self.evidence_decoder.mode>=3:
                     args += (classes if name=="segment" else None,)
                 if self.evidence_decoder.mode==10:
-                    args += (maps if name=="segment" else None,native if name=="segment" else None)
+                    args += (maps if name=="segment" else None,native)
                 if self.training and torch.is_grad_enabled():
                     out = checkpoint(self.evidence_decoder,*args,use_reentrant=False)
                 else:
@@ -365,6 +365,11 @@ class Interpreter(nn.Module):
             if specialist:
                 small = self.small_head(features, out, native.shape[-2:])
         result = {"task": name, "route": logits[:1], "output": out[:1]}
+        if refinement and not self.training:
+            if "raster_logits" in refinement:
+                result.update(raster=refinement["raster_logits"],raster_first=refinement["raster_first"])
+            elif name=="segment" and "map_logits" in refinement:
+                result["raster"]=refinement["map_logits"]
         if refinement is not None and self.training:
             result["refinement"] = refinement
         if self.training and direct is not None:

@@ -265,6 +265,11 @@ def evaluate(model, dataset, device, threshold, extra_thresholds=(), *, review=F
                 cases.append(dict(id=r["id"], source=r["source"], routed=correct, size=r["size"],
                                   pixels=int(valid.sum()), positive=positives, tp=tp, fp=predicted-tp,
                                   fn=positives-tp, confident_fp=confident_fp))
+                if correct and "raster_first" in pred:
+                    first=pred["raster_first"][0]
+                    one=(first[1]>=first[0]).cpu()&valid
+                    hit=int((one&gold).sum())
+                    cases[-1]["raster_first"]=[hit,int(one.sum())-hit,positives-hit]
             if probe is not None and probe.error is None:
                 try:
                     probe.measure(pred, inputs.get("native"), r, mask,

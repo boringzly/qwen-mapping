@@ -48,6 +48,9 @@ def run(action,key):
     change=audit.compare(old,new,a,b,groups,left,right)
     result=dict(job=right,control=left,weights={left:old["weights"],right:new["weights"]},
                 plan=checksum(ROOT/"ready.json"),row=new,**change)
+    if job.SERIES=="raster" and key in job.JOBS:
+        from scripts.raster_eval import verify
+        result["maps"]=verify(key,new["weights"],new["change"])
     path=ROOT/(key+".audit.json")
     if action=="score" and not path.exists():
         write(path,result)

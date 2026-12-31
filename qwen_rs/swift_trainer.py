@@ -173,6 +173,12 @@ class SpatialTrainer(Trainer):
             term = hard_regions(pred["output"],inputs["target"])
             spatial = spatial+self.settings["region_mining"]*term
             self.custom_metrics["train"]["region_mining"].update(term.detach())
+        aux=pred.get("refinement",{})
+        if model.training and ("raster_context" in aux or ("raster_inputs" in aux and "land_target" in inputs)):
+            decoder=self.accelerator.unwrap_model(model).evidence_decoder.scene_time.generator
+            term=decoder.loss(aux,inputs)
+            spatial=spatial+.35*term
+            self.custom_metrics["train"]["label_loss"].update(term.detach())
         if model.training and "label_condition" in pred.get("refinement",{}):
             decoder = self.accelerator.unwrap_model(model).evidence_decoder.scene_time.generator
             target = inputs["target"]

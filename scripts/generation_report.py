@@ -15,6 +15,7 @@ PREV=Path("runs/joint-v1")
 NAMES=dict(expanded="上轮 DINOv3 扩量",continued="原结构续训",combined="联合改进",
            draw="联合改进＋标签扩散",direct="联合改进＋直接预测",thaw="仅解冻两层",
            deep="解冻与深层融合",native="解冻、融合与高分辨率",mined="仅困难区域监督",
+           onepass="整图直接预测",categorical="整图离散流生成",
            flow="对齐式整流流 · 固定引导",feedback="对齐式整流流 · 动态指令")
 
 

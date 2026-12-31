@@ -52,7 +52,7 @@ class Tuning:
     label_head: str = ""
 
     def __post_init__(self):
-        if self.dino_layers not in (0,1,2,4) or self.label_head not in ("","direct","diffusion","flow","feedback"):
+        if self.dino_layers not in (0,1,2,4) or self.label_head not in ("","direct","diffusion","flow","feedback","onepass","categorical"):
             raise ValueError("Unsupported DINO depth or label decoder")
         if self.label_head in ("flow","feedback") and not self.deep_fusion:
             raise ValueError("Aligned flow requires three satellite feature grids")

@@ -166,7 +166,10 @@ class SceneTime(nn.Module):
                 if fine_land:
                     self.detail = NativeLand()
             if label_head:
-                if label_head in ("flow","feedback"):
+                if label_head in ("onepass","categorical"):
+                    from .raster import RasterHead
+                    self.generator = RasterHead(label_head)
+                elif label_head in ("flow","feedback"):
                     from .aligned_flow import AlignedFlow
                     self.generator = AlignedFlow(width,label_head)
                 else:
@@ -220,6 +223,8 @@ class SceneTime(nn.Module):
             if hasattr(self,"detail"):
                 mask,aux = self.detail(mask,z,x,rgb,aux)
         if hasattr(self,"generator"):
+            if self.generator.mode in ("onepass","categorical"):
+                return self.generator(task,feature,clues,rgb,mask,aux)
             if self.generator.mode in ("flow","feedback"):
                 return self.generator(task,z,mask,aux,text,feature)
             mask,aux = self.generator(task,z,mask,aux)

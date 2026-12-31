@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 31 日 10:25（北京时间）两组整图制图正式实验已排队。** 先读[制图和贴边验证](RASTER.md)、[参数清单](RASTER_PLAN.json)、[调研记录](RASTER_RESEARCH.md)。代码副本 tools/gen-1231-157e，队列 work/runs/raster-v1，日志 logs/raster157-*.log。卡 0 的 onepass 等待 flow，卡 1 的 categorical 等待 feedback。原任务继续，各控制器持有独立锁。先看状态和验证标记，不重复启动。
+
+[看板](http://127.0.0.1:17869/#mpRaster)区分小试和正式验证。小试权重 work/runs/raster-pilot-v1/pilot-bundle/final 仅用于推理。完整地图 mIoU 与既有单类指令指标分栏。变化标签仅支持二值更新范围，居民地标注不能代表单体建筑。用户强调地图贴边和道路连续性。离线判读页由 scripts/Export-Raster.ps1 从本地已核验样本导出，只放在 runs 下，禁止上传样例。
+
 **12 月 31 日 10:02（北京时间）两组流匹配实验已接在下述八组之后。** [说明](FLOW.md) · [参数](FLOW_PLAN.json) · [看板](http://127.0.0.1:17869/#mpGeneration)。独立副本 tools/gen-1231-156b，队列 work/runs/flow-v1，日志 logs/flow156-*.log。每张卡独立等待本卡四个生成式续训组通过复核。此前副本保持不变。新增 flow 和 feedback 均使用 expanded 起点，主比较是固定和动态指令引导。仅 CPU 测试完成。先查相应 lane 状态与进程，不重复启动。
 
 **12 月 31 日 09:43（北京时间）八组扩量续训已在服务器排队。** 训练与汇总副本为 tools/gen-1231-155e。看 work/runs/generation-v1 下的 status.json、lane 状态、verified.json 和 logs/gen155-*.log。两个独立控制器等待原十组中各自五组完成，不得重启或抢占。先比较原结构 continued 和联合改进 combined，再比较四步去噪 draw 与等参数直接头 direct，其余四组分离各模块贡献。所有组都以同一份 expanded 的 final 权重为起点。用[新看板](http://127.0.0.1:17869/#mpGeneration)查看进度、成对差值和 32 组同图样例。
