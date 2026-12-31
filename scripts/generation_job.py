@@ -41,13 +41,21 @@ if OLD:
     JOBS={k:dict(**FULL,label_head=k) for k in ("flow","feedback")}
     LANES=[["flow"],["feedback"]]
     CONTRASTS=[("flow","feedback"),("draw","flow"),("draw","feedback"),("direct","flow"),("direct","feedback")]
-if SERIES=="raster":
+if SERIES in ("raster","holiday"):
     FILES+=("qwen_rs/raster.py","qwen_rs/raster_predict.py","scripts/raster_eval.py","scripts/raster_scores.py",
             "scripts/raster_geometry.py","scripts/raster_cache.py","scripts/map_data.py")
     JOBS={k:dict(**FULL,label_head=k) for k in ("onepass","categorical")}
     LANES=[["onepass"],["categorical"]]
     CONTRASTS=[("onepass","categorical")]
 OPTIONS={**{k:dict(**FULL,label_head="diffusion" if k=="draw" else "direct") for k in OLD},**JOBS}
+if SERIES=="holiday":
+    from qwen_rs.map_objectives import STUDIES
+    FILES+=("qwen_rs/map_objectives.py","scripts/run_holiday.sh","scripts/observe_gpus.sh")
+    LANES=[[objective+"_"+mode for objective in STUDIES] for mode in OLD]
+    JOBS={k:dict(**FULL,label_head=mode,map_objective=objective)
+          for mode,lane in zip(OLD,LANES) for k,objective in zip(lane,STUDIES)}
+    OPTIONS={**{k:dict(**FULL,label_head=k) for k in OLD},**JOBS}
+    CONTRASTS=list(zip(*LANES))+[(mode,k) for mode,lane in zip(OLD,LANES) for k in lane]
 
 
 def args(name,resume=None):
@@ -67,7 +75,9 @@ def args(name,resume=None):
 def plan():
     files=sorted(set(parse(prior.ROOT/"ready.json")["code"])|set(FILES))
     links={"generation":GEN_PLAN} if OLD else {}
-    if SERIES=="raster":
+    if SERIES=="holiday":
+        links=dict(raster=GEN_PLAN,carto="545ee9474e32f10a741b2fb0704d1c683550331d4d6ed5e689fb217dd28f5014")
+    if SERIES in ("raster","holiday"):
         links.update(flow="3dc8a81e62f4bd520b50b1c0c0f588262095f4dac17d88ddc405b7731ccdadda",
                      protocol=dict(land=500,edge_pairs=192,change=22248,seed=314159,steps=4))
     return dict(**links,previous=PREV,parent=SHA,meta=META,reference=AUDIT,train=TRAIN,lanes=LANES,
@@ -94,7 +104,7 @@ def expected_meta(name):
     meta=parse(PARENT/"rs.json")
     meta.update(init_from=str(PARENT),**RATES)
     for k,v in OPTIONS[name].items():
-        (meta if k in ("dino_lr","region_mining") else meta["tuning"])[k]=v
+        (meta if k in ("dino_lr","region_mining","map_objective") else meta["tuning"])[k]=v
     return meta
 
 
@@ -180,7 +190,7 @@ def run(name,phase):
     record=verified(name)
     require(parse(folder/"checked.json")==record,"Changed checkpoint")
     if phase=="segment":
-        if SERIES=="raster":
+        if SERIES in ("raster","holiday"):
             from scripts.raster_eval import run as maps
             maps(name,folder/"final",record["sha256"])
         from scripts.extension_eval import run as segment
@@ -191,7 +201,10 @@ def run(name,phase):
 
 if __name__=="__main__":
     torch.set_num_threads(2)
-    if sys.argv[1:]==["prepare"]:
+    if SERIES=="holiday" and sys.argv[1:2]==["lane"]:
+        require(len(sys.argv)==3 and sys.argv[2] in ("0","1") and parse(ROOT/"ready.json")==plan(),"Wrong lane or plan")
+        print(" ".join(LANES[int(sys.argv[2])]))
+    elif sys.argv[1:]==["prepare"]:
         prepare()
     else:
         run(*sys.argv[1:])

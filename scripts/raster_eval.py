@@ -43,7 +43,7 @@ def panel():
 
 
 def ids(name):
-    return ["last","first"] if name=="categorical" else ["last"]
+    return ["last","first"] if name=="categorical" or name.endswith("_categorical") else ["last"]
 
 
 @torch.no_grad()
@@ -116,7 +116,7 @@ def verify(name,sha,change):
     require(len(rows)==22248 and all("raster_first" in r and r["routed"] for r in rows),"Missing first step")
     first=changes([r["raster_first"]+[r["positive"],r["pixels"]] for r in rows])
     require(first["small_n"]==3964 and first["empty_n"]==12603,"Different change panel")
-    if name=="onepass":
+    if name=="onepass" or name.endswith("_onepass"):
         require(all(first[k]==change[k] for k in ("cd","small","small_miss","any_empty","empty_fp")),
                 "Direct control differs from its first step")
     return dict(expanded=base,model=result,first_change=first)

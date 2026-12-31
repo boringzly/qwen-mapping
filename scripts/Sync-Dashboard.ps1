@@ -26,7 +26,7 @@ New-Item -ItemType Directory -Path $dir -Force | Out-Null
 $target = Join-Path $dir 'index.html'
 $temp = Join-Path $dir "dashboard-$PID.tmp"
 $rescueFirst = $false
-$end = [datetime]::UtcNow.AddHours($(if ($ThroughAtlas) {73} elseif ($ThroughZoom) {25} elseif ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
+$end = [datetime]::UtcNow.AddHours($(if ($ThroughMaps) {240} elseif ($ThroughAtlas) {73} elseif ($ThroughZoom) {25} elseif ($ThroughCoverage) {8} elseif ($ThroughWeekend) {74} elseif ($ThroughMasks) {14} else {8}))
 # Bound stalled network transfers only in the dedicated -File watcher process.
 # Terminate the transfer, leaving Connect-Project's cleanup and the retry loop intact.
 $cli=[Environment]::GetCommandLineArgs()
@@ -318,7 +318,7 @@ do {
             $maps = & (Join-Path $PSScriptRoot 'Sync-MapPanel.ps1') -Connect $connect -Dir $dir
             $slot = if($page.Contains('<section id="sam"')) {'<section id="sam"'} else {'<section id="scale"'}
             $page = $page.Replace($slot,($maps + $slot))
-            $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#mpCarto">轮廓与路网</a><a style="color:#a0ead7" href="#mpRaster">整图制图</a><a style="color:#a0ead7" href="#mpGeneration">4B 生成式解译</a><a style="color:#a0ead7" href="#mpJoint">4B 联合实验</a><a style="color:#a0ead7" href="#mpGeo">4B 第四轮</a><a style="color:#a0ead7" href="#maps">地图专家</a><a style="color:#a0ead7" href="#compare">')
+            $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#mpHoliday">元旦队列</a><a style="color:#a0ead7" href="#mpCarto">轮廓与路网</a><a style="color:#a0ead7" href="#mpRaster">整图制图</a><a style="color:#a0ead7" href="#mpGeneration">4B 生成式解译</a><a style="color:#a0ead7" href="#mpJoint">4B 联合实验</a><a style="color:#a0ead7" href="#mpGeo">4B 第四轮</a><a style="color:#a0ead7" href="#maps">地图专家</a><a style="color:#a0ead7" href="#compare">')
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
             $scaleReady = $scaleReady -and $page.Contains('id="maps" data-progress="done"')
         }

@@ -92,7 +92,7 @@ class RasterHead(nn.Module):
         last=self.endpoint(context,state,(steps-1)/steps)
         return last,first if first is not None else last
 
-    def objective(self,context,labels,*,geometry=False,rollout=False):
+    def objective(self,context,labels,*,geometry=False,rollout=False,objective=""):
         base=context[1]
         k=base.shape[1]
         y=labels.to(device=base.device,dtype=torch.long)
@@ -128,6 +128,7 @@ class RasterHead(nn.Module):
         weight=valid.float()*(1+edge.float())
         if k==2:
             weight=weight*(1+2*truth)
+        pixel_ce=ce
         ce=(ce*weight).sum()/weight.sum().clamp_min(1)
         # Macro overlap includes present foreground classes. CE also penalizes hallucinations.
         p=logits.softmax(1)*valid[:,None]
@@ -139,6 +140,9 @@ class RasterHead(nn.Module):
         loss=ce+.3*(dice[1:]*use).sum()/use.sum().clamp_min(1)
         if geometry:
             loss=loss+.25*transition_loss(p,truth,valid)
+        if objective:
+            from .map_objectives import additional
+            loss=loss+additional(objective,p,truth,valid,pixel_ce)
         return loss
 
     def forward(self,task,frames,clues,rgb,mask,aux):
@@ -151,11 +155,11 @@ class RasterHead(nn.Module):
             mask=result[:,1:]-result[:,:1]
         return mask,dict(aux,raster_logits=result,raster_first=first,raster_context=context)
 
-    def loss(self,aux,inputs):
+    def loss(self,aux,inputs,objective=""):
         if "raster_inputs" in aux:
-            return self.objective(self.condition(*aux["raster_inputs"]),inputs["land_target"][:,0],geometry=True,rollout=True)
+            return self.objective(self.condition(*aux["raster_inputs"]),inputs["land_target"][:,0],geometry=True,rollout=True,objective=objective)
         y=inputs["target"][:,0]
-        return self.objective(aux["raster_context"],torch.where(y<0,255,y),geometry=True,rollout=True)
+        return self.objective(aux["raster_context"],torch.where(y<0,255,y),geometry=True,rollout=True,objective=objective)
 
 
 def transition_loss(p,y,valid):

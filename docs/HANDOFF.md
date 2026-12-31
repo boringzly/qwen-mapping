@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 31 日 11:18（北京时间）已在各卡几何制图后追加 8 组，共新增 16 组。** 先看[元旦排程和恢复](HOLIDAY.md)、[计划](HOLIDAY_PLAN.json)和[本机队列](http://127.0.0.1:17869/#mpHoliday)。两张卡仍在训练 freq、satfreq。后续顺序为 generation、flow、raster、carto、holiday。新增队列代码副本 tools/gen-1231-159c，核对 work/runs/holiday-v1/status.json、lane 状态、日志和进程后再操作，避免重复启动。此时尚无新增组的验证结论。
+
+服务器每分钟记录温度和降频，见 work/runs/gpu-observation-v1/status.json。用户明确要求保持原功耗和风扇设置，只读监测。1 号卡曾采样到 92°C 和软件热降频。本机已设每 4 小时巡检，网络不可用时以服务器独立排程为准。
+
 **12 月 31 日 11:04（北京时间）几何制图两个控制器均已在服务器等待。** [实验及恢复方法](CARTOGRAPHY.md) · [正式计划](CARTO_PLAN.json) · [本机看板](http://127.0.0.1:17869/#mpCarto)。使用 tools/gen-1231-158i 与 work/runs/carto-v1。每张卡根据 raster-v1 对应的完成标志和复核文件单独接续。查 logs/carto158-{0,1}.pid、lane0.state、lane1.state、各组 status.json 及 verified.json。原有实验不重启。未完成正式复核前不报全量指标。
 
 开发试验已复算。可在容器内使用 runs/carto-pilot-v1/roof/final 配合 `--vector`，不改变默认权重。直接矢量是分段预测，闭合面来自栅格。8 张开发航空图中有两张占建筑标注的 93.98%，有些为连片建筑区。下一步优先关注逐栋标注、道路宽度和变化边界监督的真实增益。当前变化面积对照优于专门的几何监督。离线判读页和矢量样例只保留在本机 runs/handoff 下。

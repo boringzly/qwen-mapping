@@ -9,7 +9,7 @@ import time
 
 from scripts.refinement_report import CN,STATUS,check,digest,read,row,table
 from scripts.joint_report import sealed
-from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD
+from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD,SERIES
 
 PREV=Path("runs/joint-v1")
 NAMES=dict(expanded="上轮 DINOv3 扩量",continued="原结构续训",combined="联合改进",
@@ -17,6 +17,12 @@ NAMES=dict(expanded="上轮 DINOv3 扩量",continued="原结构续训",combined=
            deep="解冻与深层融合",native="解冻、融合与高分辨率",mined="仅困难区域监督",
            onepass="整图直接预测",categorical="整图离散流生成",
            flow="对齐式整流流 · 固定引导",feedback="对齐式整流流 · 动态指令")
+
+
+if SERIES=="holiday":
+    labels=dict(major="七大类平衡",tiny="小变化召回",border="地类贴边",quiet="困难负样本",
+                roads="道路中心线与路宽",balanced="小变化与误报联合",change_edge="变化贴边",joint="联合监督")
+    NAMES.update({k+"_"+mode:v+" · "+NAMES[mode] for k,v in labels.items() for mode in OLD})
 
 
 def state(key):
@@ -62,7 +68,7 @@ def collect(pin):
             progress[k]=dict(name=NAMES[k],gpu=lane,state=phase,step=steps(k,plan["steps"]),total=plan["steps"])
     sources=dict(reports)
     if OLD:
-        check(digest(GEN/"ready.json")==plan["generation"]==GEN_PLAN)
+        check(digest(GEN/"ready.json")==plan["raster" if SERIES=="holiday" else "generation"]==GEN_PLAN)
         for k in OLD:
             ref=sealed(GEN,k,GEN_PLAN)
             if ref:
@@ -108,7 +114,7 @@ td:first-child,th:first-child{text-align:left}</style><h1>4B 扩量续训与标�
 if __name__=="__main__":
     with (ROOT/"status.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        for _ in range(3200):
+        for _ in range(10080 if SERIES=="holiday" else 3200):
             if (ROOT/"stop").exists() or publish(sys.argv[1]) or "--watch" not in sys.argv:
                 break
             time.sleep(90)

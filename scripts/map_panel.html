@@ -1137,6 +1137,7 @@
 <script>
 (()=>{
 const $=s=>document.getElementById('mp'+s), d=JSON.parse($('Data').textContent);
+if(d.holiday&&$('Holiday'))$('Holiday').displayQueue(d);
 if(d.carto&&$('Carto'))$('Carto').showData(d.carto);
 const names={tiles:'历史千问 4B',adapt:'常规解码基准',adapt_query:'查询解码基准',land:'分割专家',change:'变化专家',sam:'SAM 边界',both:'双专家',all:'双专家与 SAM'};
 const status={queued:'排队',waiting:'等待前序',running:'运行中',train:'训练',segment:'分割验证',change:'变化验证',legacy:'检测验证',complete:'完成',deferred:'后移',cutoff:'到期',validate:'验证',export:'生成训练软标签',incomplete:'中断',paused:'暂停',blocked:'阻塞'};

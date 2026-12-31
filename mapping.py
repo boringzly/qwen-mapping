@@ -74,6 +74,7 @@ def cli():
     t.add_argument("--deep-fusion",action="store_true",help="Cross-attend aligned DINO and Qwen depths")
     t.add_argument("--fine-land",action="store_true",help="Native-resolution subpixel edge decoder")
     t.add_argument("--region-mining",type=float,default=0.,help="Online hard change regions and fine mask loss")
+    t.add_argument("--map-objective",default="",help="Extra training supervision for the native map head")
     t.add_argument("--label-head",choices=("direct","diffusion","flow","feedback","onepass","categorical"),default="",
                    help="Mask decoders, onepass map control or categorical map flow")
     t.add_argument("--visual-source",type=Path,help="DINOv3 SAT directory (10) or SSL4EO weights (11)")
@@ -169,6 +170,10 @@ def cli():
             p.error("Satellite extensions require --evidence-decoder 10")
         if a.dino_lr is not None and (not a.dino_layers or not math.isfinite(a.dino_lr) or a.dino_lr<=0):
             p.error("--dino-lr needs --dino-layers and a positive finite learning rate")
+        if a.map_objective:
+            from qwen_rs.map_objectives import STUDIES
+            if a.map_objective not in STUDIES or a.label_head not in ("onepass","categorical"):
+                p.error("--map-objective requires a registered loss and a native map head")
         if not math.isfinite(a.region_mining) or a.region_mining<0:
             p.error("--region-mining must be non-negative and finite")
         if a.evidence_decoder and (not a.query_decoder or a.nir_mode!="rgb"):

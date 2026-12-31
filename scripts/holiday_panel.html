@@ -1,0 +1,77 @@
+<section id="mpHoliday" hidden>
+<style>
+#mpHoliday{scroll-margin-top:70px;margin:18px 0 28px;line-height:1.65}
+#mpHoliday h3{font-size:22px;margin:0;color:#163c42}
+#mpHoliday .hp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:14px;margin:12px 0}
+#mpHoliday .hp-cards article{padding:14px 18px;background:#eef6f4;color:#184142;border-left:4px solid #156c62;border-radius:6px}
+#mpHoliday .hp-cards b{display:block;font-size:17px}
+#mpHoliday progress{width:100%;height:8px;accent-color:#067566}
+#mpHoliday p,#mpHoliday .hp-cards span{font-size:13px}
+#mpHoliday table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}
+#mpHoliday th,#mpHoliday td{padding:7px 10px;text-align:left;border-bottom:1px solid #d1e0dd}
+#mpHoliday th{background:#e4f0ef}
+#mpHoliday summary{color:#12645d;font-weight:650}
+#mpHoliday .hp-scroll{overflow-x:auto}
+</style>
+<h3>元旦连续实验 · Qwen3-VL-4B</h3>
+<p id="hpTime"></p><div id="hpCards" class="hp-cards"></div>
+<p id="hpNote"></p>
+<details open><summary>新增 16 组训练顺序</summary>
+<div id="hpQueue" class="hp-scroll"></div></details>
+<div id="hpResults" class="hp-scroll"></div>
+<p>同一训练清单、同一扩量底座。分割为七大类指令指标，路网覆盖按 500 张整图统计。变化贴边是固定 192 对的 1 像素边界 F1，变化 IoU、漏检和空白误报依据 22,248 对的完整评测。先完成验证和复核，再发布正式成绩。</p>
+<a href="#mpCarto">查看建筑、道路和变化的逐图判读</a>
+</section>
+<script>
+document.getElementById('mpHoliday').displayQueue=function(d){
+ const h=d.holiday,t=h.telemetry,el=s=>document.getElementById('hp'+s);
+ const label={waiting:'等待前序',queued:'已排队',preflight:'核对基线',train:'训练',complete:'已复核',segment:'分割验证',change:'变化验证',legacy:'综合验证',scoring:'核分',blocked:'阻塞',paused:'暂停',incomplete:'未通过',running:'运行中',val:'验证',failed:'失败'};
+ const stage=s=>label[s]||s||'等待';
+ const fmt=x=>x==null?'—':(x*100).toFixed(2)+'%',count=x=>x.toLocaleString('zh-CN');
+ const table=(head,rows)=>'<table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+rows.map(vals=>'<tr>'+vals.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ const status=p=>!p?'—':stage(p.state)+(p.state==='train'?'　'+count(p.step)+' / '+count(p.total):'');
+ const modes=['onepass','categorical'],done=Object.keys(h.reports).length;
+ el('Time').textContent='服务器快照 '+h.updated+'　·　新增组已复核 '+done+' / 16　·　成对比较 '+h.pairs+' / 24';
+ for(const i of [0,1]){
+   const mode=modes[i],card=t?.cards[i];
+   const groups=[d.jointStudy,d.generation,d.raster?.status],queue=[];
+   for(const g of groups)for(const p of Object.values(g?.progress||{}))if(p.gpu===i&&p.state!=='complete')queue.push(p);
+   const carto=d.carto?.lanes[mode];
+   if(carto&&carto.state!=='complete'){
+      const s=carto.progress;
+      queue.push({name:'建筑、道路与变化几何验证',state:carto.state==='running'&&s?s.phase:carto.state,step:s?.i,total:s?.total});
+   }
+   for(const k of h.studies){const p=h.progress[k+'_'+mode];if(p.state!=='complete')queue.push(p)}
+   const blocked=['blocked','incomplete','paused'].includes(h.lanes[i]);
+   const active=queue.find(p=>['train','segment','change','legacy','scoring','running','val'].includes(p.state))||queue[0];
+   const box=document.createElement('article'),title=document.createElement('b'),note=document.createElement('span');
+   title.textContent='GPU '+i+'　'+(active?active.name+' · '+status(active):'本卡已完成');
+   box.append(title);
+   if(active?.total){
+      const bar=document.createElement('progress');bar.max=active.total;bar.value=active.step;box.append(bar)
+   }
+   note.textContent='含当前组待完成 '+queue.length+' 组　·　新增队列 '+(blocked?stage(h.lanes[i]):h.progress[h.lanes[i]]?.name||stage(h.lanes[i]));
+   box.append(note);
+   if(card){
+      const tele=document.createElement('div');tele.textContent='温度 '+card.temperature+'°C　当日峰值 '+card.peak+'°C　功耗上限 '+card.limit+' W';
+      const counts=document.createElement('span');
+      counts.textContent='当日采样 '+card.samples+' 次　软件热降频 '+card.sw+' 次　硬件热降频 '+card.hw+' 次';
+      box.append(tele,counts)
+   }
+   el('Cards').append(box)
+ }
+ el('Note').textContent='两张卡独立接续。先完成在途任务、生成式解译、流匹配、整图制图与几何校正，再跑下表。'+(t?'温度及降频为每分钟一次的只读采样，统计从当天监测开始算起。最近采样 '+t.time.replace('T',' ')+'（北京时间）。':'');
+ const rows=[],results=[];
+ for(const [i,k] of h.studies.entries()){
+    const jobs=modes.map(m=>k+'_'+m),name=h.progress[jobs[0]].name.split(' · ')[0];
+    rows.push([i+1,name,...jobs.map(key=>status(h.progress[key]))]);
+    for(const key of jobs){
+       const r=h.reports[key];
+       if(r)results.push([h.progress[key].name,...r.seven.map(fmt),fmt(r.road),fmt(r.cd),fmt(r.edge),fmt(r.small),count(r.miss),count(r.fp),count(r.blankPixels),fmt(r.detection)])
+    }
+ }
+ el('Queue').innerHTML=table(['顺序','监督目标','GPU 0 · 一步制图','GPU 1 · 四步纠错'],rows);
+ if(results.length)el('Results').innerHTML=table(['已复核模型','大类 mIoU','分割边界','道路 clDice','变化 IoU','变化贴边','小变化 IoU','小变化漏检','空白误报','误报像素','检测 F1'],results);
+ this.hidden=false
+};
+</script>

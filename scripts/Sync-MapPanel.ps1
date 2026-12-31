@@ -4226,6 +4226,8 @@ $raster=& (Join-Path $PSScriptRoot 'Sync-Raster.ps1') -Connect $Connect -Dir $Di
 if($raster){$d.raster=$raster}
 $carto=& (Join-Path $PSScriptRoot 'Sync-Carto.ps1') -Connect $Connect -Dir $Dir
 if($carto){$d.carto=$carto}
+$holiday=& (Join-Path $PSScriptRoot 'Sync-Holiday.ps1') -Connect $Connect
+if($holiday){$d.holiday=$holiday}
 if($geo){
     $d.geo=$geo
     try{
@@ -4287,7 +4289,9 @@ done
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
 $slot='<section id="mpRaster" hidden>'
-$view=$view.Replace($slot,([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'carto_panel.html'))+$slot))
+$geometry=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'carto_panel.html'))
+$winter=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'holiday_panel.html'))
+$view=$view.Replace($slot,($winter+$geometry+$slot))
 $completed=$d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context)) -and (!$refinement -or $refinement.done) -and (!$geo -or $geo.done)
-$completed=$completed -and (!$jointStudy -or $jointStudy.done) -and (!$generation -or $generation.done) -and (!$raster -or $raster.done) -and (!$carto -or $carto.done)
+$completed=$completed -and (!$jointStudy -or $jointStudy.done) -and (!$generation -or $generation.done) -and (!$raster -or $raster.done) -and (!$carto -or $carto.done) -and (!$holiday -or $holiday.done)
 return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($completed){'done'}else{'running'}))

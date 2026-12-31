@@ -176,7 +176,7 @@ class SpatialTrainer(Trainer):
         aux=pred.get("refinement",{})
         if model.training and ("raster_context" in aux or ("raster_inputs" in aux and "land_target" in inputs)):
             decoder=self.accelerator.unwrap_model(model).evidence_decoder.scene_time.generator
-            term=decoder.loss(aux,inputs)
+            term=decoder.loss(aux,inputs,self.settings.get("map_objective",""))
             spatial=spatial+.35*term
             self.custom_metrics["train"]["label_loss"].update(term.detach())
         if model.training and "label_condition" in pred.get("refinement",{}):
@@ -293,7 +293,7 @@ class SpatialTrainer(Trainer):
             meta["tuning"].setdefault(key,default)
         meta.setdefault("nir_mode", "rgb")
         for k in ("nir_mode", "nir_index_sha", "nir_images", "nir_kd_weight", "map_supervision","geo_source",
-                  "scene_encoder","synonyms","extension_sha","dino_lr","region_mining"):
+                  "scene_encoder","synonyms","extension_sha","dino_lr","region_mining","map_objective"):
             if self.settings.get(k) != meta.get(k):
                 raise ValueError(f"Resume mismatch: {k}")
         if self.settings["focus_weight"] != meta.get("focus_weight", 0.):
@@ -354,6 +354,8 @@ def train(a):
         settings["dino_lr"] = getattr(a,"dino_lr",None) or 5e-7
     if getattr(a,"region_mining",0.):
         settings["region_mining"] = a.region_mining
+    if getattr(a,"map_objective",""):
+        settings["map_objective"]=a.map_objective
     args = TrainingArguments(
         output_dir=str(a.out), num_train_epochs=a.epochs, max_steps=a.max_steps,
         per_device_train_batch_size=1, per_device_eval_batch_size=1,
