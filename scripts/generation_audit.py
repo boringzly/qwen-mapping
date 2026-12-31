@@ -1,6 +1,7 @@
 """Paired, fixed-threshold re-scoring for the 4B expanded continuation series."""
 import fcntl
 import sys
+from types import SimpleNamespace
 import torch
 
 from scripts import generation_job as job, evidence_audit as audit
@@ -11,8 +12,9 @@ ROOT=job.ROOT
 
 
 def sealed(key):
-    stamp=ROOT/(key+".verified.json")
-    return stamp.exists() and parse(stamp)==dict(sha=checksum(ROOT/(key+".audit.json")),plan=checksum(ROOT/"ready.json"))
+    folder=job.location(key)
+    stamp=folder/(key+".verified.json")
+    return stamp.exists() and parse(stamp)==dict(sha=checksum(folder/(key+".audit.json")),plan=checksum(folder/"ready.json"))
 
 
 def run(action,key):
@@ -32,11 +34,13 @@ def run(action,key):
     data={}
     for name in arms:
         source=job.prior if name==job.CONTROL else job
+        if name in job.OLD:
+            source=SimpleNamespace(ROOT=job.GEN,verified=job.verified)
         row,values=audit.read(source,name,records,groups,truth)
         if name==job.CONTROL:
             require(row==parent,"Parent results changed")
         elif key not in job.JOBS:
-            require(sealed(name) and row==parse(ROOT/(name+".audit.json"))["row"],"Unverified pair")
+            require(sealed(name) and row==parse(source.ROOT/(name+".audit.json"))["row"],"Unverified pair")
         data[name]=row,values
     left,right=arms
     old,a=data[left]

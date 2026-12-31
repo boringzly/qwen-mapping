@@ -166,7 +166,11 @@ class SceneTime(nn.Module):
                 if fine_land:
                     self.detail = NativeLand()
             if label_head:
-                self.generator = LabelHead(label_head)
+                if label_head in ("flow","feedback"):
+                    from .aligned_flow import AlignedFlow
+                    self.generator = AlignedFlow(width,label_head)
+                else:
+                    self.generator = LabelHead(label_head)
 
     def train(self,mode=True):
         super().train(mode)
@@ -216,6 +220,8 @@ class SceneTime(nn.Module):
             if hasattr(self,"detail"):
                 mask,aux = self.detail(mask,z,x,rgb,aux)
         if hasattr(self,"generator"):
+            if self.generator.mode in ("flow","feedback"):
+                return self.generator(task,z,mask,aux,text,feature)
             mask,aux = self.generator(task,z,mask,aux)
         return mask,aux
 

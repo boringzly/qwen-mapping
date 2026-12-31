@@ -10,24 +10,39 @@ case "$gpu" in
 esac
 root=work/runs/generation-v1
 prev=work/runs/joint-v1
+id=gen155
+study=${2:-generation}
+case "$study" in
+  generation) ;;
+  flow)
+    id=flow156
+    root=work/runs/flow-v1
+    prev=work/runs/generation-v1
+    if [[ $gpu == 0 ]];then
+      queue=(flow); prior=(continued draw thaw native)
+    else
+      queue=(feedback); prior=(combined direct deep mined)
+    fi;;
+  *) exit 2;;
+esac
 lane=lane$gpu
 runner="$(dirname "$0")/atlas_container.sh"
 test -s "$root/ready.json"
-exec 5>>"logs/gen155-$gpu.lock"
+exec 5>>"logs/$id-$gpu.lock"
 flock -n 5 || exit 3
 mark(){
   printf '%s\n' "$2" > "$root/$1.state.tmp.$$"
   mv "$root/$1.state.tmp.$$" "$root/$1.state"
 }
 guard(){
-  for s in generation joint geo ablation refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom;do
+  for s in flow generation joint geo ablation refinement evidence land-transfer transfer maps scale query cascade balance rescue detail atlas zoom;do
     if [[ -e work/runs/$s-v1/stop ]];then mark "$lane" paused;exit 75;fi
   done
   if [[ $(df -Pk work | awk 'NR==2 {print $4}') -lt 83886080 ]];then mark "$lane" paused;exit 75;fi
 }
 blocked(){ mark "$lane" blocked;exit 3; }
 cpu(){
-  bash "$runner" env CUDA_VISIBLE_DEVICES= QRS_REFINEMENT=ablation OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 \
+  bash "$runner" env QRS_LABEL_STUDY="$study" CUDA_VISIBLE_DEVICES= QRS_REFINEMENT=ablation OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1 \
     python -u -m scripts.generation_audit "$@" </dev/null
 }
 mark "$lane" waiting
@@ -36,7 +51,11 @@ while [[ ! -e "$prev/$lane.finished" ]];do
   if grep -Eq '^(incomplete|blocked|paused)$' "$prev/$lane.state";then blocked;fi
   sleep 30
 done
-# Wait only for this card's five verified jobs and release of all upstream locks.
+# Wait only for this card's verified jobs and release of all upstream locks.
+if [[ $study == flow ]];then
+  exec 16>>"logs/gen155-$gpu.lock"
+  flock -w 300 16 || blocked
+fi
 exec 6>>"logs/joint154-$gpu.lock"
 exec 7>>"logs/geo-$gpu.lock"
 exec 8>>"logs/ablation-$gpu.lock"
@@ -70,21 +89,21 @@ for name in "${queue[@]}";do
     done
     mark "$name" "$phase"
     echo "$(date -u) GPU $gpu $name $phase"
-    if ! bash "$runner" env QRS_REFINEMENT=ablation CUDA_VISIBLE_DEVICES="$gpu" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
-         python -u -m scripts.generation_job "$name" "$phase" >> "logs/gen155-$name-$phase.log" 2>&1 </dev/null;then
+    if ! bash "$runner" env QRS_LABEL_STUDY="$study" QRS_REFINEMENT=ablation CUDA_VISIBLE_DEVICES="$gpu" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 \
+         python -u -m scripts.generation_job "$name" "$phase" >> "logs/$id-$name-$phase.log" 2>&1 </dev/null;then
       mark "$name" "failed-$phase";failed=1;continue 2
     fi
     touch "$root/$name.$phase.done"
   done
   mark "$name" complete
   for action in score check;do
-    if ! cpu "$action" "$name" >> "logs/gen155-$name-score.log" 2>&1;then
+    if ! cpu "$action" "$name" >> "logs/$id-$name-score.log" 2>&1;then
       mark "$name" failed-score;failed=1;continue 2
     fi
   done
-  cpu contrasts >>"logs/gen155-$gpu-paired.log" 2>&1 || echo "Retry comparison after next arm"
+  cpu contrasts >>"logs/$id-$gpu-paired.log" 2>&1 || echo "Retry comparison after next arm"
 done
-cpu contrasts >>"logs/gen155-$gpu-paired.log" 2>&1 || failed=1
+cpu contrasts >>"logs/$id-$gpu-paired.log" 2>&1 || failed=1
 if ((failed));then mark "$lane" incomplete;exit 1;fi
 mark "$lane" complete
 touch "$root/$lane.finished"

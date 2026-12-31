@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from qwen_rs.backbone import Tuning
+from qwen_rs.aligned_flow import AlignedFlow
 from qwen_rs.map_generation import LabelHead,hard_regions
 from qwen_rs.runtime import build,save,open_checkpoint,warm_start
 
@@ -80,6 +81,13 @@ class MapGenerationTests(unittest.TestCase):
 
     @patch("qwen_rs.scene_time.visual_encoder",side_effect=lambda _:DummySatellite())
     def test_expanded_warm_start(self,_):
+        self.check_extension("diffusion")
+
+    @patch("qwen_rs.scene_time.visual_encoder",side_effect=lambda _:DummySatellite())
+    def test_feedback_checkpoint(self,_):
+        self.check_extension("feedback")
+
+    def check_extension(self,mode):
         opts=dict(native_fusion=True,query_decoder=True,semantic_bridge=True,change_decoder=True,evidence_decoder=10)
         device=torch.device("cpu")
         tune=Tuning(**opts)
@@ -93,7 +101,7 @@ class MapGenerationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
             save(old,folder,settings)
-            opts.update(dino_layers=2,deep_fusion=True,fine_land=True,label_head="diffusion")
+            opts.update(dino_layers=2,deep_fusion=True,fine_land=True,label_head=mode)
             settings["tuning"]=asdict(Tuning(**opts))
             net=build("tiny-dense",Tuning(**opts),device)
             warm_start(net,folder,settings)
@@ -122,7 +130,9 @@ class MapGenerationTests(unittest.TestCase):
                     losses=losses+hard_regions(pred["output"],target)
                 losses=losses+branch.generator.loss(pred["refinement"],target)
                 losses.backward()
-                self.assertGreater(branch.generator.denoise[-1].weight.grad.abs().sum().item(),0)
+                head=branch.generator
+                last=head.denoise[-1] if mode=="diffusion" else head.decode[-1]
+                self.assertGreater(last.weight.grad.abs().sum().item(),0)
                 if task=="segment":
                     for module in (branch.deep.fuse[-1],branch.detail.mask[-1],branch.encoder.layer[-1]):
                         self.assertGreater(module.weight.grad.abs().sum().item(),0,str(module))
@@ -135,7 +145,37 @@ class MapGenerationTests(unittest.TestCase):
             for key,t in net.state_dict().items():
                 torch.testing.assert_close(t,loaded.state_dict()[key])
 
+    def test_guidance(self):
+        base=AlignedFlow(12,"flow")
+        guided=AlignedFlow(12,"feedback")
+        nn.init.normal_(base.decode[-1].weight,std=.05)
+        guided.load_state_dict(base.state_dict(),strict=True)
+        for task,b,feat in (("change",1,torch.randn(2,64,18,20)),("segment",2,(None,torch.randn(1,1024,8,8),None))):
+            z=torch.randn(b,32,34,40)
+            mask=torch.randn(b,1,67,79)
+            text=torch.randn(b,12,requires_grad=True)
+            state=torch.random.get_rng_state()
+            a,_=base(task,z,mask,{},text,feat)
+            y,aux=guided(task,z,mask,{},text,feat)
+            self.assertTrue(torch.equal(state,torch.random.get_rng_state()))
+            self.assertGreater((a-y).abs().max().item(),1e-5)
+            self.assertEqual(guided.loss(aux,-torch.ones_like(mask)).item(),0.)
+            target=torch.zeros_like(mask)
+            target[:,:,7,11]=1
+            target[:,:,:4]=-1
+            loss=guided.loss(aux,target)
+            (loss+y.square().mean()).backward()
+            for v in (text,guided.align[task].weight,guided.update[0].weight,guided.mix.qkv.weight):
+                self.assertTrue(v.grad.isfinite().all() and v.grad.abs().sum()>0)
+            guided.zero_grad(set_to_none=True)
+            # No truth, second prompt, or order of dates can affect the prediction.
+            ref=feat.flip(0) if task=="change" else feat
+            again,_=guided(task,z[:1],mask[:1],{},text[:1],ref)
+            torch.testing.assert_close(y[:1],again,rtol=1e-4,atol=1e-5)
+
     def test_invalid(self):
+        with self.assertRaises(ValueError):
+            Tuning(label_head="flow",evidence_decoder=10,query_decoder=True,semantic_bridge=True)
         with self.assertRaises(ValueError):
             Tuning(dino_layers=2)
         with self.assertRaises(ValueError):

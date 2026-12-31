@@ -1,13 +1,20 @@
 # Local, read-only viewer for the continuation from the expanded DINOv3 parent.
-param([string]$Connect,$Joint)
+param([string]$Connect,$Joint,$Original)
 $ErrorActionPreference='Stop'
-$raw=(& $Connect -Command 'p=work/runs/generation-v1/status.json; if [[ -s "$p" ]];then base64 -w0 "$p";fi') -join ''
+$root=if($Original){'flow-v1'}else{'generation-v1'}
+$raw=(& $Connect -Command ('p=work/runs/'+$root+'/status.json; if [[ -s "$p" ]];then base64 -w0 "$p";fi')) -join ''
 if(!$raw){return}
 $g=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String($raw))|ConvertFrom-Json -AsHashtable
 $pin='615f1f99598d5fbda8aec7ddf691be325296bd20badf568ce13abd68935d0e93'
 $parent=$Joint.reports.expanded.row
 $keys='continued','combined','draw','direct','thaw','deep','native','mined'
-if(!$parent -or $g.plan -cne $pin -or $g.reference -cne $parent.weights -or $g.progress.Count -ne 8 -or
+$pairs=10
+if($Original){
+    $keys='flow','feedback'
+    $pin='3dc8a81e62f4bd520b50b1c0c0f588262095f4dac17d88ddc405b7731ccdadda'
+    $pairs=5
+}
+if(!$parent -or $g.plan -cne $pin -or $g.reference -cne $parent.weights -or $g.progress.Count -ne $keys.Count -or
     $g.lanes.Count -ne 2 -or @($g.reports.Keys|Where-Object {$_ -cnotin $keys}).Count){throw 'Unknown generation study'}
 function Test-GenerationPair($a,$b,$e){
     $c=$e.change
@@ -30,7 +37,27 @@ for($i=0;$i -lt $keys.Count;$i++){
     Test-GenerationPair $parent $b $r.effects
 }
 foreach($pair in $g.comparisons.Values){
-    Test-GenerationPair $g.reports[$pair.left].row $g.reports[$pair.right].row $pair.effects
+    $left=$g.reports[$pair.left]
+    if($Original -and $pair.left -in 'draw','direct'){$left=$Original.reports[$pair.left]}
+    Test-GenerationPair $left.row $g.reports[$pair.right].row $pair.effects
 }
-if($g.done -and ($g.reports.Count -ne 8 -or $g.comparisons.Count -ne 10)){throw 'Incomplete generation study'}
+if($g.done -and ($g.reports.Count -ne $keys.Count -or $g.comparisons.Count -ne $pairs)){throw 'Incomplete generation study'}
+if(!$Original){
+    $next=& $PSCommandPath -Connect $Connect -Joint $Joint -Original $g
+    if($next){
+        $g.flowPlan=$next.plan
+        $g.flowUpdated=$next.updated
+        $g.done=$g.done -and $next.done
+        foreach($name in 'progress','reports','comparisons'){
+            foreach($entry in $next[$name].GetEnumerator()){
+                $g[$name].Add($entry.Key,$entry.Value)
+            }
+        }
+        for($i=0;$i -lt 2;$i++){
+            if($g.lanes[$i] -eq 'complete' -or $next.lanes[$i] -notin 'waiting','queued'){
+                $g.lanes[$i]=$next.lanes[$i]
+            }
+        }
+    }
+}
 return $g

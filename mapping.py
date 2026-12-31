@@ -74,7 +74,8 @@ def cli():
     t.add_argument("--deep-fusion",action="store_true",help="Cross-attend aligned DINO and Qwen depths")
     t.add_argument("--fine-land",action="store_true",help="Native-resolution subpixel edge decoder")
     t.add_argument("--region-mining",type=float,default=0.,help="Online hard change regions and fine mask loss")
-    t.add_argument("--label-head",choices=("direct","diffusion"),default="",help="Matched direct or DDIM label decoder")
+    t.add_argument("--label-head",choices=("direct","diffusion","flow","feedback"),default="",
+                   help="Direct, DDIM, aligned rectified flow or flow with iterative prompt feedback")
     t.add_argument("--visual-source",type=Path,help="DINOv3 SAT directory (10) or SSL4EO weights (11)")
     t.add_argument("--teacher-prefix",type=Path,help="Original manifest for teacher coverage in an extended training split")
     t.add_argument("--geo-weights",type=Path,help="Verified SSL4EO RGB file for mode 6 initialization")

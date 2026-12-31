@@ -47,6 +47,10 @@
 <div class="mp-path"><span>RGB 影像与指令</span> → <span>Qwen 768 · DINOv3 512</span> → <span>第 12、18、24 层局部交叉注意力</span> → <span>原图细节与边缘解码</span></div>
 <div class="mp-path"><span>双时相与指令</span> → <span>Qwen 与 Change3D 式编码</span> → <span>困难区域与精细掩膜监督</span></div>
 <p>两种任务都比较直接预测和四步标签去噪。扩散组从固定噪声开始，以影像、指令特征和已有掩膜预测为条件。直接组使用相同数量的参数，两组均有 8,032 万可训练参数。</p>
+<div id="mpFlowInfo" hidden>
+<div class="mp-path"><span>整流流生成掩膜修正量</span> → <span>地物特征与标签逐位置对齐</span> → <span>固定引导或逐步更新指令</span></div>
+<p>新增两组均有 8,070 万可训练参数。固定组根据初始预测提取前景、背景和边界信息，动态组每一步都用当前结果重新提取。比较这两组可以看出动态引导的作用。与标签扩散组比较时，结构和参数量也有变化。</p>
+</div>
 <p class="small">DINOv3 仅参与单期分割，解冻最后两层。每组都从同一份扩量权重续训 9,792 步。每张卡在本卡前序实验验收后自动接续。</p>
 </details>
 <h4>相同验证集 · 七类分割和变化检测</h4>
@@ -55,7 +59,7 @@
 <div class="flex"><label>对照方式 <select id="mpGenBase"><option value="parent">与上轮扩量模型比较</option><option value="paired">同训练量组间比较</option></select></label>
 <a id="mpGenLink" href="#mpGeoExamples">对照原图、指令、真值和预测</a></div>
 <div class="scroll" id="mpGenEffects"></div>
-<p class="small">精度差为后者减前者，单位为百分点，括号内为配对 95% 区间。优先检查直接预测与标签扩散之间的差异。</p>
+<p class="small">精度差为后者减前者，单位为百分点，括号内为配对 95% 区间。优先比较固定与动态引导、直接预测与标签扩散。</p>
 </section>
 <section id="mpJoint" hidden>
 <div class="flex"><h3>4B 联合实验 · 地类语义、双时相与 DINOv3</h3><span class="badge" id="mpJointTime"></span></div>
@@ -1207,11 +1211,12 @@ if(d.jointStudy){
 }
 if(d.generation && d.jointStudy?.reports?.expanded){
  const g=d.generation,plan=g.progress,keys=['continued','combined','draw','direct','thaw','deep','native','mined'];
+ if(g.flowPlan){keys.push('flow','feedback');$('FlowInfo').hidden=false}
  const verified=keys.filter(k=>g.reports[k]), label=k=>k==='expanded'?'上轮 DINOv3 扩量':plan[k].name;
  const phase=s=>({waiting:'等待前序实验',scoring:'复核中',blocked:'等待检查',incomplete:'部分未完成'}[s]||st(s));
  $('Generation').hidden=false;
- $('GenTime').textContent='北京时间 '+g.updated;
- $('GenNote').textContent='已复核 '+verified.length+' / 8 组，完成 '+Object.keys(g.comparisons).length+' / 10 项同训练量对照。仅展示通过验证和复算的成绩。';
+ $('GenTime').textContent='北京时间 '+g.updated+(g.flowPlan?' · 整流流更新 '+g.flowUpdated:'');
+ $('GenNote').textContent='已复核 '+verified.length+' / '+keys.length+' 组，完成 '+Object.keys(g.comparisons).length+' / '+(g.flowPlan?15:10)+' 项同训练量对照。仅展示通过验证和复算的成绩。';
  g.lanes.forEach((k,i)=>{
    const card=document.createElement('article'),title=document.createElement('strong'),bar=document.createElement('progress');
    const active=plan[k],next=keys.find(t=>plan[t].gpu===i && plan[t].state==='queued');
@@ -1220,7 +1225,7 @@ if(d.generation && d.jointStudy?.reports?.expanded){
    card.append('显卡 '+i,title,bar,document.createElement('br'),next?'接下来 · '+label(next):'本卡无后续排队任务');
    $('GenCards').append(card)
  });
- grid('GenQueue',['顺序','显卡 0','阶段','步数','显卡 1','阶段','步数'],Array.from({length:4},(_,i)=>[
+ grid('GenQueue',['顺序','显卡 0','阶段','步数','显卡 1','阶段','步数'],Array.from({length:keys.length/2},(_,i)=>[
    i+1,...keys.slice(2*i,2*i+2).flatMap(k=>[label(k),phase(plan[k].state),num(plan[k].step)+' / '+num(plan[k].total)])]));
  const ref=d.jointStudy.reports.expanded.row;
  grid('GenScores',['方案','七类 mIoU','边界 F1','改写 mIoU','变化 IoU','小变化 IoU','全漏','达标','空白误报','面积 ≥ 1%','空白误报像素','检测 F1@50'],
@@ -1244,7 +1249,7 @@ if(d.generation && d.jointStudy?.reports?.expanded){
  if(verified.length){
    $('GenPick').options[0].text='不叠加续训模型';
    for(const k of verified)$('GenPick').add(new Option(label(k),k));
-   $('GenPick').value=g.reports.draw?'draw':verified[0]
+   $('GenPick').value=g.reports.feedback?'feedback':g.reports.flow?'flow':g.reports.draw?'draw':verified[0]
  }
  $('GenLink').onclick=()=>{$('JointPick').value='expanded';$('JointPick').dispatchEvent(new Event('change'))}
 }

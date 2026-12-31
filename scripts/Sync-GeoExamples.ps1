@@ -31,7 +31,7 @@ foreach($name in $known){
         $root='geo-v1'
         $row=$Geo.reports[$name].row
     }elseif($Generation -and $Generation.reports[$name]){
-        $root='generation-v1'
+        $root=if($name -in 'flow','feedback'){'flow-v1'}else{'generation-v1'}
         $row=$Generation.reports[$name].row
     }else{
         if(!$Joint -or !$Joint.reports[$name]){continue}

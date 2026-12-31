@@ -9,12 +9,13 @@ import time
 
 from scripts.refinement_report import CN,STATUS,check,digest,read,row,table
 from scripts.joint_report import sealed
+from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD
 
-ROOT=Path("runs/generation-v1")
 PREV=Path("runs/joint-v1")
 NAMES=dict(expanded="上轮 DINOv3 扩量",continued="原结构续训",combined="联合改进",
            draw="联合改进＋标签扩散",direct="联合改进＋直接预测",thaw="仅解冻两层",
-           deep="解冻与深层融合",native="解冻、融合与高分辨率",mined="仅困难区域监督")
+           deep="解冻与深层融合",native="解冻、融合与高分辨率",mined="仅困难区域监督",
+           flow="对齐式整流流 · 固定引导",feedback="对齐式整流流 · 动态指令")
 
 
 def state(key):
@@ -58,14 +59,23 @@ def collect(pin):
             elif phase=="complete":
                 phase="scoring"
             progress[k]=dict(name=NAMES[k],gpu=lane,state=phase,step=steps(k,plan["steps"]),total=plan["steps"])
+    sources=dict(reports)
+    if OLD:
+        check(digest(GEN/"ready.json")==plan["generation"]==GEN_PLAN)
+        for k in OLD:
+            ref=sealed(GEN,k,GEN_PLAN)
+            if ref:
+                check(ref["weights"]["expanded"]==plan["parent"] and
+                      ref["row"]["weights"]==read(GEN/k/"checked.json")["sha256"])
+                sources[k]=ref
     for a,b in plan["contrasts"]:
-        if a not in reports or b not in reports:
+        if a not in sources or b not in sources:
             continue
         key=a+"--"+b
         result=sealed(ROOT,key,pin)
         if result:
             check(result["job"]==b and result["control"]==a and result["row"]==reports[b]["row"]
-                  and result["weights"]=={k:reports[k]["row"]["weights"] for k in (a,b)})
+                  and result["weights"]=={k:sources[k]["row"]["weights"] for k in (a,b)})
             paired[key]=dict(left=a,right=b,effects=result["effects"],localization=result["localization"])
     lanes=[state("lane0"),state("lane1")]
     ready=(len(reports)==len(names) and len(paired)==len(plan["contrasts"]) and lanes==["complete"]*2)

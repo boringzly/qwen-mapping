@@ -9,8 +9,8 @@ from qwen_rs.map_generation import CrossDepth,NativeLand,LabelHead
 from scripts import joint_job as prior
 from scripts.map_data import write
 from scripts.night import checksum,parse,require,train_run,evaluate
+from scripts.generation_series import ROOT,GEN,GEN_PLAN,OLD,location
 
-ROOT=Path("runs/generation-v1")
 CONTROL="expanded"
 PARENT=prior.ROOT/CONTROL/"final"
 PREV="b85bac433dc97811adb50570dafb0995317c26d9d137eb39ac3bf3ad0f75202c"
@@ -35,17 +35,23 @@ PREFIX="evidence_decoder.scene_time."
 FILES=("qwen_rs/map_generation.py","qwen_rs/model.py","qwen_rs/backbone.py","qwen_rs/scene_time.py",
        "qwen_rs/evidence.py","qwen_rs/runtime.py","qwen_rs/swift_trainer.py","mapping.py",
        "scripts/generation_job.py","scripts/generation_audit.py","scripts/generation_report.py",
-       "scripts/run_generation.sh","scripts/joint_job.py","scripts/joint_report.py","scripts/refinement_report.py")
+       "scripts/run_generation.sh","scripts/joint_job.py","scripts/joint_report.py","scripts/refinement_report.py",
+       "scripts/generation_series.py","qwen_rs/aligned_flow.py")
+if OLD:
+    JOBS={k:dict(**FULL,label_head=k) for k in ("flow","feedback")}
+    LANES=[["flow"],["feedback"]]
+    CONTRASTS=[("flow","feedback"),("draw","flow"),("draw","feedback"),("direct","flow"),("direct","feedback")]
+OPTIONS={**{k:dict(**FULL,label_head="diffusion" if k=="draw" else "direct") for k in OLD},**JOBS}
 
 
 def args(name,resume=None):
     cmd=prior.args(CONTROL,resume)
-    opts=dict(out=ROOT/name,**RATES)
+    opts=dict(out=location(name)/name,**RATES)
     if not resume:
         opts["init_from"]=PARENT
     for k,v in opts.items():
         cmd[cmd.index("--"+k.replace("_","-"))+1]=str(v)
-    for k,v in JOBS[name].items():
+    for k,v in OPTIONS[name].items():
         cmd.append("--"+k.replace("_","-"))
         if v is not True:
             cmd.append(str(v))
@@ -54,12 +60,16 @@ def args(name,resume=None):
 
 def plan():
     files=sorted(set(parse(prior.ROOT/"ready.json")["code"])|set(FILES))
-    return dict(previous=PREV,parent=SHA,meta=META,reference=AUDIT,train=TRAIN,lanes=LANES,
+    links={"generation":GEN_PLAN} if OLD else {}
+    return dict(**links,previous=PREV,parent=SHA,meta=META,reference=AUDIT,train=TRAIN,lanes=LANES,
                 steps=STEPS,contrasts=[list(c) for c in CONTRASTS],options=JOBS,
                 plans={k:args(k) for k in JOBS},code={k:checksum(Path(k)) for k in files})
 
 
 def validate():
+    if OLD:
+        require(checksum(GEN/"ready.json")==GEN_PLAN and
+                all(parse(GEN/"ready.json")["plans"][k]==args(k) for k in OLD),"Different generation controls")
     require(checksum(prior.ROOT/"ready.json")==PREV and checksum(PARENT/"rs.json")==META
             and checksum(PARENT/"rs.safetensors")==SHA and prior.digest(CONTROL)==TRAIN
             and prior.steps(CONTROL)==STEPS,"Different DINO expanded parent")
@@ -74,25 +84,29 @@ def validate():
 def expected_meta(name):
     meta=parse(PARENT/"rs.json")
     meta.update(init_from=str(PARENT),**RATES)
-    for k,v in JOBS[name].items():
+    for k,v in OPTIONS[name].items():
         (meta if k in ("dino_lr","region_mining") else meta["tuning"])[k]=v
     return meta
 
 
 def additions(name):
-    opts=JOBS[name]
+    opts=OPTIONS[name]
     extra={}
     if opts.get("deep_fusion"):
         extra.update(CrossDepth(1024).state_dict(prefix=PREFIX+"deep."))
     if opts.get("fine_land"):
         extra.update(NativeLand().state_dict(prefix=PREFIX+"detail."))
-    if opts.get("label_head"):
+    if opts.get("label_head") in ("flow","feedback"):
+        from qwen_rs.aligned_flow import AlignedFlow
+        # This sweep is pinned to the 4B language embedding size.
+        extra.update(AlignedFlow(2560,opts["label_head"]).state_dict(prefix=PREFIX+"generator."))
+    elif opts.get("label_head"):
         extra.update(LabelHead(opts["label_head"]).state_dict(prefix=PREFIX+"generator."))
     return extra
 
 
 def verified(name):
-    folder=ROOT/name
+    folder=location(name)/name
     require(parse(folder.with_suffix(".plan.json"))==dict(args=args(name),init=SHA,train=TRAIN),
             "Different continuation settings")
     ck=folder/f"checkpoint-{STEPS}"
@@ -101,7 +115,7 @@ def verified(name):
     require(sha!=SHA and sha==checksum(ck/"rs.safetensors") and state["epoch"]==1 and
             state["global_step"]==state["max_steps"]==STEPS and
             parse(folder/"final/rs.json")==expected_meta(name)==parse(ck/"rs.json"),"Incomplete model")
-    opts=JOBS[name]
+    opts=OPTIONS[name]
     for flag,metric in (("label_head","label_loss"),("region_mining","region_mining"),("synonyms","synonym")):
         if flag=="synonyms" or flag in opts:
             require(any(metric in r for r in state["log_history"]),"Missing training objective "+metric)
@@ -117,7 +131,7 @@ def verified(name):
     for block in tail:
         require(any(not torch.equal(v,w[k]) for k,v in old.items() if k.startswith(block)),
                 "DINO tail did not learn")
-    for key in ("deep.fuse.2","detail.edge","detail.mask.1","generator.denoise.3"):
+    for key in ("deep.fuse.2","detail.edge","detail.mask.1","generator.denoise.3","generator.decode.2"):
         k=PREFIX+key+".weight"
         if k in new:
             require(w[k].count_nonzero()>0,"Unused extension "+key)
@@ -128,7 +142,7 @@ def verified(name):
 def prepare():
     require(not torch.cuda.is_available() and not ROOT.exists(),"Prepare a new queue on CPU")
     validate()
-    require(sorted(sum(LANES,[]))==sorted(JOBS) and all(a in JOBS and b in JOBS for a,b in CONTRASTS),
+    require(sorted(sum(LANES,[]))==sorted(JOBS) and all(a in OPTIONS and b in JOBS for a,b in CONTRASTS),
             "Incomplete lane assignment")
     for k in JOBS:
         cmd=args(k,"resume")
