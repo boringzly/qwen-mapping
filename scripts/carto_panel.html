@@ -1,0 +1,162 @@
+<section id="mpCarto" hidden>
+<style>
+#mpCarto{scroll-margin-top:76px;line-height:1.6;color:#18383e;margin:15px 0 40px;--ink:#0d5553}
+#mpCarto h3{margin:0;font-size:23px;letter-spacing:.02em}
+#mpCarto p{font-size:14px;margin:8px 0}
+#mpCarto .ctbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-bottom:9px}
+#mpCarto select,#mpCarto button{font:inherit;font-size:14px;padding:6px 10px;border:1px solid #b4cdca;color:#143838;background:white;border-radius:5px;max-width:100%}
+#mpCarto button{background:var(--ink);color:#fff;cursor:pointer}
+#mpCarto label{font-size:14px}
+#mpCarto .ctscroll{overflow-x:auto}
+#mpCarto table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+#mpCarto td,#mpCarto th{border-bottom:1px solid #dbe6e5;text-align:right;padding:7px 11px}
+#mpCarto td:first-child,#mpCarto th:first-child,#mpCarto td:nth-child(2),#mpCarto th:nth-child(2){text-align:left}
+#mpCarto th{background:#e7f1f0;color:var(--ink);font-weight:600}
+#mpCarto td:nth-child(5){font-weight:650;color:var(--ink)}
+#mpCarto .up{color:#036c59}#mpCarto .down{color:#ac4429}
+#mpCarto .ctbox{background:#f6f9f8;border:1px solid #bfd7d4;padding:14px 16px;border-radius:9px;margin:15px 0}
+#ctImages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+#ctImages canvas{width:100%;display:block;aspect-ratio:1;cursor:crosshair;border-radius:4px}
+#ctImages figure{margin:0}
+#ctImages figcaption{font-size:14px;color:#1e4547;font-weight:600;padding:3px 0}
+#ctImages figcaption small{float:right;font-size:12px;font-weight:400}
+#ctState{color:#466768}#ctPrompt{font-weight:600}
+#ctDesc{padding-left:10px;border-left:3px solid #168a80}
+#mpCarto summary{cursor:pointer}
+@media(max-width:850px){#ctImages{grid-template-columns:repeat(2,minmax(0,1fr))}#ctImages figcaption small{display:block;float:none}}
+</style>
+<h3>建筑轮廓、道路连续性与变化贴边</h3>
+<p id="ctState"></p>
+<div class="ctbar"><label>实验 <select id="ctStudy"><option value="roof">分任务校正 + 建筑视觉特征</option><option value="split">分任务校正</option><option value="shared">共享分支</option></select></label>
+<span>Qwen3-VL-4B · 固定开发样例</span></div>
+<p id="ctDesc"></p>
+<p><strong>判读提醒</strong>　航空建筑第 3、8 张合计占建筑真值像素的 93.98%。部分标注把相邻房屋圈成一个区域，指标反映建筑区覆盖，不能据此判断逐栋轮廓。建议同时检查第 1、5、6、7 张。</p>
+<div class="ctscroll" id="ctScores"></div>
+<p>角度命中按距真值 2 像素内且方向差不超过 15° 的边界占比统计。道路中心线用 clDice 衡量覆盖，断点统计长度至少 4 像素、两侧均有命中的漏提段。整条漏掉也会让断点减少，需同时查看 IoU。</p>
+<details><summary>查看直接预测的线段、误报及完整边界指标</summary><div id="ctExtra" class="ctscroll"></div>
+<p>线段 F1 容差 2 像素，建筑和变化对照边缘，道路对照骨架。直接输出的是独立短线，未强行闭合或连接。空白误报按无前景样例中出现预测的张数和像素数统计。</p></details>
+<div id="ctBoard" class="ctbox">
+<div class="ctbar"><label>样例 <select id="ctCase"></select></label><button id="ctPrev" type="button">上一张</button><button id="ctNext" type="button">下一张</button>
+<label>联动放大 <select id="ctZoom"><option value="1">整幅</option><option value="2">2 倍</option><option value="4">4 倍</option><option value="8">8 倍</option></select></label>
+<label><input id="ctFill" type="checkbox" checked> 叠加原图</label>
+<label><input id="ctEdge" type="checkbox" checked> 真值轮廓</label>
+<label id="ctDates">对照底图 <select id="ctDate"><option value="1">后期</option><option value="0">前期</option></select></label></div>
+<p id="ctPrompt"></p>
+<div id="ctImages"></div>
+<p>青色轮廓为真值，橙色为模型掩膜，黄色短线为网络直接估计的端点连线。点击任一画面可同步放大定位，选择整幅可复位。影像预览经过压缩，掩膜保留原始像素。</p>
+</div>
+<details id="ctOfficial"><summary>正式对比进度与已复核结果</summary><div id="ctMain"></div></details>
+</section>
+<script>
+document.getElementById('mpCarto').showData=function(d){
+ const $=s=>document.getElementById('ct'+s),fmt=x=>x==null?'—':(100*x).toFixed(2)+'%',num=x=>x.toLocaleString('zh-CN');
+ const titles={building:'航空建筑',road:'航空道路',land:'卫星道路',change:'变化图斑'},arms=['previous','area','shape'];
+ const table=(head,items)=>'<table><thead><tr>'+head.map(s=>'<th>'+s+'</th>').join('')+'</tr></thead><tbody>'+items.map(r=>'<tr>'+r.map(s=>'<td>'+s+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+ function scores(results){
+   const rows=[];
+   for(const k of Object.keys(titles)){
+     const r=results[k],t=titles[k]+' · '+num(r.previous.n);
+     function add(label,field,lower=false){
+       const a=arms.map(n=>r[n][field]),n=lower?0:2,v=lower?a[2]-a[0]:(Math.round(10000*a[2])-Math.round(10000*a[0]))/100,x=Number(v.toFixed(n));
+       rows.push([t,label,...a.map(b=>lower?num(b):fmt(b)),'<span class="'+(x===0?'':(x>0)!==lower?'up':'down')+'">'+(x>0?'+':'')+x.toFixed(n)+'</span>'])
+     }
+     add('面积 IoU','iou');
+     if(k==='building')add('角度命中','angle');
+     if(k==='land'||k==='road'){add('中心线 clDice','center');add('断点数 ↓','gaps',true)}
+     else add('边界 F1 · 1 px','edge1');
+     if(k==='change'){add('边界 F1 · 2 px','edge2');add('小变化漏检 / '+r.previous.small,'missed',true);add('空白误报像素 ↓','blank_px',true)}
+   }
+   return table(['对象 · 数量','指标','前序模型','面积监督','几何监督','较前序增减¹'],rows)+'<p>¹ 百分数按显示值相减，单位为百分点。计数按原单位计算。三列采用相同输入和阈值。</p>'
+ }
+ const states={waiting:'等待本卡前序实验',running:'运行中',train:'训练',val:'验证',complete:'完成',paused:'已暂停',blocked:'阻塞',failed:'失败',pending:'待启动'};
+ const stage=[];
+ for(const job of ['onepass','categorical']){
+    const a=d.lanes[job],s=a.progress,name=job==='onepass'?'一步制图':'四步纠错';
+    const state=['running','complete'].includes(a.state)&&s?(states[s.phase]+' '+num(s.i)+' / '+num(s.total)):states[a.state]||'待检查';
+    stage.push(name+' · '+state);
+    if(a.result)$('Main').innerHTML+='<h4>'+name+'</h4><div class="ctscroll">'+scores(a.result.results)+'</div>';
+ }
+ $('State').textContent='正式实验　'+stage.join('　｜　')+'　·　'+d.time;
+ $('Main').insertAdjacentHTML('afterbegin','<p>每组训练覆盖 420 张航空切片、9,700 张卫星切片、25,500 对变化影像。验证为 210 张航空切片、500 张卫星切片和 22,248 对影像。完成整组验证及计数复核后在这里列出。</p>');
+ let examples,request=0,current,center=[.5,.5];
+ const get=uri=>new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>resolve(im);im.onerror=reject;im.src=uri});
+ function changeStudy(){
+    const name=$('Study').value,shared=name==='shared',roof=name==='roof';
+    const study=d.studies[shared?'shared':'split'],results={...study.metrics.results};
+    let j=0;
+    examples=study.examples.map(v=>roof&&v.kind==='building'?d.studies.roof.examples[j++]:v);
+    if(roof)results.building=d.studies.roof.metrics.results.building;
+    $('Desc').textContent='40 个独立训练样本，20 个开发样本、28 项判读。航空影像约 0.2 米，卫星道路约 2 米。'+(shared?'共享几何分支训练 280 步。':'分任务校正训练 880 步。')+(roof?'建筑单独读取 DINOv3 特征，再训练 480 步，其余任务沿用分任务结果。':'')+' 这些小样本用于研发比较。';
+    $('Scores').innerHTML=scores(results);
+    const extra=[];
+    for(const k of Object.keys(titles)){
+      for(const [j,n] of arms.entries()){
+        const m=results[k][n];
+        extra.push([titles[k],['前序','面积','几何'][j],fmt(m.edge1),fmt(m.edge2),m.false+' / '+m.empty,num(m.blank_px),j===2?num(m.lines):'—',fmt(m.line)])
+      }
+    }
+    $('Extra').innerHTML=table(['图层','组别','F1 · 1 px','F1 · 2 px','误报 / 空白','误报像素','线段数','线段 F1'],extra);
+    const old=$('Case').selectedIndex,counter={};
+    $('Case').replaceChildren();
+    examples.forEach((v,i)=>{const k=v.kind;counter[k]=(counter[k]||0)+1;const p=v.counts.previous;
+      $('Case').add(new Option(titles[k]+' '+counter[k]+(p.empty?' · 空白':k==='change'&&p.small?' · 小变化':''),String(i)))});
+    $('Case').selectedIndex=old<0?4:old;
+    show()
+ }
+ function paint(){
+    if(!current)return;
+    const [r,ims]=current,photo=ims.slice(4),ref=photo[Number($('Date').value)]||photo[0],n=ref.width,zoom=+$('Zoom').value,l=n/zoom;
+    const [x,y]=center.map(q=>Math.max(0,Math.min(n-l,n*q-l/2))),grid=$('Images');
+    grid.replaceChildren();
+    function panel(title,im,mask,ink,foot,vector=false){
+      const f=document.createElement('figure'),c=document.createElement('canvas'),cap=document.createElement('figcaption');
+      cap.textContent=title;const sm=document.createElement('small');sm.textContent=foot;cap.append(sm);
+      c.width=c.height=n;const ctx=c.getContext('2d');ctx.imageSmoothingEnabled=false;
+      const draw=m=>ctx.drawImage(m,x,y,l,l,0,0,n,n);
+      if(im)draw(im);else{ctx.fillStyle='#162b35';ctx.fillRect(0,0,n,n)}
+      if(mask){ctx.globalAlpha=im ? .46 : 1;draw(mask);ctx.globalAlpha=1}
+      if(ink)draw(ink);
+      if(vector){
+        ctx.lineWidth=Math.max(1.4,n/360);ctx.strokeStyle='#ffe349';ctx.beginPath();
+        for(const [a,b,h,j] of r.lines){ctx.moveTo((a-x)*zoom,(b-y)*zoom);ctx.lineTo((h-x)*zoom,(j-y)*zoom)}
+        ctx.stroke()
+      }
+      c.onclick=e=>{const box=c.getBoundingClientRect();center=[(x+l*(e.clientX-box.left)/box.width)/n,(y+l*(e.clientY-box.top)/box.height)/n];if(zoom===1)$('Zoom').value='4';paint()};
+      c.setAttribute('aria-label',title);f.append(cap,c);grid.append(f)
+    }
+    const edge=$('Edge').checked?ims.edge:null,back=$('Fill').checked?ref:null;
+    panel(photo.length>1?'前期影像':'原始影像',photo[0],null,null,n+' × '+n);
+    if(photo.length>1)panel('后期影像',photo[1],null,null,'RGB');
+    panel('人工真值',back,ims[0],ims.edge,r.counts.previous.empty?'无前景':'');
+    for(const [i,k] of arms.entries()){
+      const a=r.counts[k],b=a.tp+a.fp+a.fn;
+      panel(['前序模型','面积监督','几何监督'][i],back,ims[i+1],edge,b?'IoU '+fmt(a.tp/b):'无预测')
+    }
+    panel('直接预测线段',ref,null,edge,num(r.lines.length)+' 条',true);
+ }
+ function layer(image,i,outline){
+    const n=image.width,c=document.createElement('canvas');c.width=c.height=n;
+    const ctx=c.getContext('2d');ctx.drawImage(image,0,0);const pixels=ctx.getImageData(0,0,n,n),p=pixels.data;
+    const bits=new Uint8Array(n*n);
+    for(let j=0;j<bits.length;j++)bits[j]=p[4*j];
+    for(let j=0;j<bits.length;j++){
+      const on=bits[j]&&(!outline||j%n===0||j%n===n-1||!bits[j-1]||!bits[j+1]||!bits[j-n]||!bits[j+n]);
+      p[4*j]=i?255:37;p[4*j+1]=i?141:255;p[4*j+2]=i?22:218;p[4*j+3]=on?255:0
+    }
+    ctx.putImageData(pixels,0,0);return c
+ }
+ async function show(){
+    const id=++request,r=examples[$('Case').selectedIndex];
+    center=[.5,.5];current=null;$('Images').replaceChildren();$('Dates').hidden=r.source.length<2;
+    $('Prompt').textContent='指令　'+(r.kind==='land'?d.prompt:r.prompt)+(r.kind==='land'?'　｜　仅显示道路层':'');
+    const ims=await Promise.all([r.truth,...arms.map(k=>r.pred[k]),...r.source].map(get));
+    if(id!==request)return;
+    ims.edge=layer(ims[0],0,true);for(let i=0;i<4;i++)ims[i]=layer(ims[i],i,false);
+    current=[r,ims];paint()
+ }
+ $('Study').onchange=changeStudy;$('Case').onchange=show;
+ for(const id of ['Zoom','Fill','Edge','Date'])$(id).onchange=paint;
+ for(const [n,j] of [['Prev',-1],['Next',1]])$(n).onclick=()=>{$('Case').selectedIndex=($('Case').selectedIndex+j+examples.length)%examples.length;show()};
+ this.hidden=false;changeStudy()
+};
+</script>

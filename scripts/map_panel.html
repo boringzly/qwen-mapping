@@ -83,7 +83,7 @@
 <p class="small">此表用原先的单类提取指令和自动任务路由，便于与之前的结果比较。整图 mIoU 的统计范围不同。</p>
 </section>
 <section id="mpGeneration" hidden>
-<a href="#mpRaster">查看整幅地类图和变化图斑</a>
+<a href="#mpCarto">查看建筑、道路、变化与矢量结果</a> · <a href="#mpRaster">查看整幅地类图和变化图斑</a>
 <div class="flex"><h3>4B 扩量续训与生成式解译</h3><span class="badge" id="mpGenTime"></span></div>
 <p id="mpGenNote"></p>
 <div class="mp-grid" id="mpGenCards"></div>
@@ -1137,6 +1137,7 @@
 <script>
 (()=>{
 const $=s=>document.getElementById('mp'+s), d=JSON.parse($('Data').textContent);
+if(d.carto&&$('Carto'))$('Carto').showData(d.carto);
 const names={tiles:'历史千问 4B',adapt:'常规解码基准',adapt_query:'查询解码基准',land:'分割专家',change:'变化专家',sam:'SAM 边界',both:'双专家',all:'双专家与 SAM'};
 const status={queued:'排队',waiting:'等待前序',running:'运行中',train:'训练',segment:'分割验证',change:'变化验证',legacy:'检测验证',complete:'完成',deferred:'后移',cutoff:'到期',validate:'验证',export:'生成训练软标签',incomplete:'中断',paused:'暂停',blocked:'阻塞'};
 const st=k=>status[k]||k,pct=x=>x==null?'—':(100*x).toFixed(2)+'%',num=x=>x==null?'—':x.toLocaleString('zh-CN');

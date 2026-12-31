@@ -318,7 +318,7 @@ do {
             $maps = & (Join-Path $PSScriptRoot 'Sync-MapPanel.ps1') -Connect $connect -Dir $dir
             $slot = if($page.Contains('<section id="sam"')) {'<section id="sam"'} else {'<section id="scale"'}
             $page = $page.Replace($slot,($maps + $slot))
-            $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#mpRaster">整图制图</a><a style="color:#a0ead7" href="#mpGeneration">4B 生成式解译</a><a style="color:#a0ead7" href="#mpJoint">4B 联合实验</a><a style="color:#a0ead7" href="#mpGeo">4B 第四轮</a><a style="color:#a0ead7" href="#maps">地图专家</a><a style="color:#a0ead7" href="#compare">')
+            $page = $page.Replace('<a style="color:#a0ead7" href="#compare">','<a style="color:#a0ead7" href="#mpCarto">轮廓与路网</a><a style="color:#a0ead7" href="#mpRaster">整图制图</a><a style="color:#a0ead7" href="#mpGeneration">4B 生成式解译</a><a style="color:#a0ead7" href="#mpJoint">4B 联合实验</a><a style="color:#a0ead7" href="#mpGeo">4B 第四轮</a><a style="color:#a0ead7" href="#maps">地图专家</a><a style="color:#a0ead7" href="#compare">')
             [IO.File]::WriteAllText($temp, $page, [Text.UTF8Encoding]::new($false))
             $scaleReady = $scaleReady -and $page.Contains('id="maps" data-progress="done"')
         }

@@ -4224,6 +4224,8 @@ $generation=& (Join-Path $PSScriptRoot 'Sync-Generation.ps1') -Connect $Connect 
 if($generation){$d.generation=$generation}
 $raster=& (Join-Path $PSScriptRoot 'Sync-Raster.ps1') -Connect $Connect -Dir $Dir
 if($raster){$d.raster=$raster}
+$carto=& (Join-Path $PSScriptRoot 'Sync-Carto.ps1') -Connect $Connect -Dir $Dir
+if($carto){$d.carto=$carto}
 if($geo){
     $d.geo=$geo
     try{
@@ -4284,6 +4286,8 @@ done
     $gallery='['+($items -join ',')+']'
 }
 $view=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'map_panel.html'))
+$slot='<section id="mpRaster" hidden>'
+$view=$view.Replace($slot,([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'carto_panel.html'))+$slot))
 $completed=$d.done -and (!$d.rgbStudy -or ($d.rgbStudy.reports.rgb_aligned -and $d.rgbStudy.reports.rgb_context)) -and (!$refinement -or $refinement.done) -and (!$geo -or $geo.done)
-$completed=$completed -and (!$jointStudy -or $jointStudy.done) -and (!$generation -or $generation.done) -and (!$raster -or $raster.done)
+$completed=$completed -and (!$jointStudy -or $jointStudy.done) -and (!$generation -or $generation.done) -and (!$raster -or $raster.done) -and (!$carto -or $carto.done)
 return $view.Replace('__MAP_DATA__',$raw.Replace('<','\u003c')).Replace('__MAP_EXAMPLES__',$gallery.Replace('<','\u003c')).Replace('__MAP_STATUS__',$(if($completed){'done'}else{'running'}))

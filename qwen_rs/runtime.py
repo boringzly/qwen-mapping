@@ -117,6 +117,10 @@ def open_checkpoint(folder, device, model_name=None):
     meta = json.loads((Path(folder)/"rs.json").read_text(encoding="utf8"))
     meta["tuning"].setdefault("explicit_mask", False)
     model = build(model_name or meta["model"], Tuning(**meta["tuning"]), device)
+    if "cartography" in meta:
+        from .cartography import make_head
+        with torch.random.fork_rng(devices=[]):
+            model.cartography=make_head(meta["cartography"].get("version")).to(device)
     restore(model, folder, meta)
     return model.eval(), meta
 

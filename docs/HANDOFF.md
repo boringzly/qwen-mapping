@@ -4,6 +4,10 @@
 
 ## 当前实验
 
+**12 月 31 日 11:04（北京时间）几何制图两个控制器均已在服务器等待。** [实验及恢复方法](CARTOGRAPHY.md) · [正式计划](CARTO_PLAN.json) · [本机看板](http://127.0.0.1:17869/#mpCarto)。使用 tools/gen-1231-158i 与 work/runs/carto-v1。每张卡根据 raster-v1 对应的完成标志和复核文件单独接续。查 logs/carto158-{0,1}.pid、lane0.state、lane1.state、各组 status.json 及 verified.json。原有实验不重启。未完成正式复核前不报全量指标。
+
+开发试验已复算。可在容器内使用 runs/carto-pilot-v1/roof/final 配合 `--vector`，不改变默认权重。直接矢量是分段预测，闭合面来自栅格。8 张开发航空图中有两张占建筑标注的 93.98%，有些为连片建筑区。下一步优先关注逐栋标注、道路宽度和变化边界监督的真实增益。当前变化面积对照优于专门的几何监督。离线判读页和矢量样例只保留在本机 runs/handoff 下。
+
 **12 月 31 日 10:25（北京时间）两组整图制图正式实验已排队。** 先读[制图和贴边验证](RASTER.md)、[参数清单](RASTER_PLAN.json)、[调研记录](RASTER_RESEARCH.md)。代码副本 tools/gen-1231-157e，队列 work/runs/raster-v1，日志 logs/raster157-*.log。卡 0 的 onepass 等待 flow，卡 1 的 categorical 等待 feedback。原任务继续，各控制器持有独立锁。先看状态和验证标记，不重复启动。
 
 [看板](http://127.0.0.1:17869/#mpRaster)区分小试和正式验证。小试权重 work/runs/raster-pilot-v1/pilot-bundle/final 仅用于推理。完整地图 mIoU 与既有单类指令指标分栏。变化标签仅支持二值更新范围，居民地标注不能代表单体建筑。用户强调地图贴边和道路连续性。离线判读页由 scripts/Export-Raster.ps1 从本地已核验样本导出，只放在 runs 下，禁止上传样例。

@@ -57,9 +57,20 @@ def generate(model,a,meta,side,device,report):
     if a.map_steps and mode!="categorical":
         raise ValueError("--map-steps requires a categorical checkpoint")
     task="segment" if len(a.images)==1 else "change"
+    vector=getattr(a,"vector",False)
+    if vector:
+        from .vector_export import choose,export
+        from .cartography import condition,line_segments,roof_inputs
+        if not hasattr(model,"cartography") or a.map_steps:
+            raise ValueError("--vector requires cartography weights and their default step count")
+        kind=choose(a.prompt,len(a.images))
+        segments=[]
     names=LABELS if task=="segment" else ("未变化","变化")
     colors=LAND_COLORS if task=="segment" else CHANGE_COLORS
     steps=(a.map_steps or 4) if mode=="categorical" else 1
+    if vector and kind in ("building","road"):
+        names=("背景","建筑" if kind=="building" else "道路")
+        colors=((37,53,64),LAND_COLORS[5 if kind=="building" else 6])
     counts=np.zeros(len(names),dtype=np.int64)
     with ExitStack() as stack:
         src=[stack.enter_context(rio.open(p)) for p in a.images]
@@ -91,7 +102,31 @@ def generate(model,a,meta,side,device,report):
                 pred=model(images=inputs,prompt=a.prompt,native=torch.from_numpy(image).to(device))
                 if pred["task"]!=task:
                     raise ValueError("Instruction did not route to the requested map task")
-                labels=output_map(pred,valid.shape,first=(a.map_steps==1)).cpu().numpy()
+                if vector:
+                    original=torch.from_numpy(image).to(device)
+                    inputs_cart=condition(pred,original,kind)
+                    if kind=="building" and meta["cartography"]["version"]==3:
+                        inputs_cart=roof_inputs(model,inputs_cart,original)
+                    z,v=model.cartography(*inputs_cart,kind)
+                    if not torch.isfinite(z).all() or not torch.isfinite(v).all():
+                        raise ValueError("Nonfinite cartographic prediction")
+                    if kind=="land":
+                        scores=resize(pred["raster"].float(),valid.shape).clone()
+                        other=torch.cat((scores[:,:6],scores[:,7:]),1).amax(1)
+                        scores[:,6]=other+z[:,0]
+                        labels=scores[0].argmax(0).cpu().numpy()
+                    else:
+                        labels=(z[0,0]>=0).cpu().numpy()
+                    for ax,ay,bx,by,prob in line_segments(v,valid.shape).cpu().tolist():
+                        cx,cy=(ax+bx)/2+x0,(ay+by)/2+y0
+                        if not (x<=cx<r and y<=cy<b):
+                            continue
+                        xs=np.linspace(ax,bx,20).astype(int)
+                        ys=np.linspace(ay,by,20).astype(int)
+                        if valid[ys,xs].all():
+                            segments.append([ax+x0,ay+y0,bx+x0,by+y0,prob])
+                else:
+                    labels=output_map(pred,valid.shape,first=(a.map_steps==1)).cpu().numpy()
                 result[valid]=labels[valid]
                 del pred
             crop=result[y-y0:b-y0,x-x0:r-x0]
@@ -109,8 +144,11 @@ def generate(model,a,meta,side,device,report):
     Image.fromarray(lut[preview]).save(a.out/"preview.png")
     tmp.replace(a.out/"map.tif")
     report.update(task=task,prompt=a.prompt,map="map.tif",preview="preview.png",size=[w,h],crs=crs,
-                  method=mode if mode in ("categorical","onepass") else "parent",steps=steps,nodata=255,
+                  method=mode if mode in ("categorical","onepass") else "parent",
+                  steps=1 if vector and kind in ("building","road") else steps,nodata=255,
                   legend=[dict(id=i,name=name,rgb=colors[i],pixels=int(counts[i])) for i,name in enumerate(names)])
+    if vector:
+        report["vectors"]=export(a.out,kind,segments,names)
     summary=json.dumps(report,ensure_ascii=False,indent=2)
     (a.out/"result.json").write_text(summary,encoding="utf8")
     print(summary)

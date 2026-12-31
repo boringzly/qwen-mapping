@@ -121,6 +121,7 @@ def cli():
                    help="Additional diagnostic detector thresholds; does not change the primary metric")
     r = commands.add_parser("predict")
     r.add_argument("--prompt", required=True)
+    r.add_argument("--vector",action="store_true",help="Cartographic adapter: predict line segments and export closed regions")
     r.add_argument("--map",action="store_true",help="Generate an entire land-cover or binary change raster")
     r.add_argument("--map-steps",type=int,choices=(1,4),help="Compare one vs four steps on categorical weights")
     r.add_argument("--experts", choices=("auto","auto-review","auto-fusion","auto-compact","auto-paths","auto-generated","auto-consensus","sam","joint","aligned","fusion","vote","pyramid","support",
@@ -255,7 +256,7 @@ def inference(a):
         if experts_mode and (not native or getattr(a,"nir",None) is not None):
             raise ValueError("Expert comparison requires a native RGB checkpoint and RGB inputs")
         from qwen_rs.raster_predict import map_request,generate
-        if a.map or a.map_steps or map_request(a.prompt):
+        if a.vector or a.map or a.map_steps or map_request(a.prompt):
             if experts_mode or a.compare_masks or a.nir or not native:
                 raise ValueError("Map mode needs a native RGB checkpoint without extra inference branches")
             generate(model,a,meta,side,device,report)
