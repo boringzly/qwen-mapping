@@ -45,6 +45,9 @@
 <h4>固定验证集成绩</h4>
 <div class="scroll" id="mpJointScores"></div>
 <p class="small">七类按相同 500 张卫星图、两套问法统计。变化共 22,248 对，达标指小变化中单对 IoU ≥ 50%。全漏和空白误报越低越好。</p>
+<details open><summary>空白误报对数与面积</summary>
+<p class="small">12,603 对空白影像中，只要预测出一个变化像素就计为误报。面积达到图幅 1% 的样本也计入 0.1% 一列。像素数按原图统计，不同分辨率的像素代表的地面面积不同。</p>
+<div class="scroll" id="mpJointFalse"></div></details>
 <div class="flex"><label>新方案对照基准 <select id="mpJointBase"><option value="map_4ep">第四轮地图融合</option><option value="geo_4ep">第四轮卫星与补检</option></select></label>
 <a href="#mpGeoExamples">查看同图掩膜与误差</a></div>
 <div class="scroll" id="mpJointEffects"></div>
@@ -1153,6 +1156,11 @@ if(d.jointStudy){
    const r=all[k].row,c=r.change;
    return [names(k),pct(r.satellite.seven[0]),pct(r.satellite_alt.seven[0]),pct(r.satellite.seven[1]),pct(c.cd),
      pct(c.areas.large.iou),pct(c.small),num(c.small_miss),num(c.tiny_miss),num(c.areas.small.half),num(c.any_empty),pct(r.aerial.macro),pct(r.detector.f1)]
+ }));
+ grid('JointFalse',['方案','空白误报对数','误报率','面积 ≥ 0.1% 的对数','面积 ≥ 1% 的对数','空白误报像素','每对误报均值（像素）','小变化误报像素','全部误报像素'],available.map(k=>{
+   const c=all[k].row.change;
+   return [names(k),num(c.any_empty),pct(c.any_empty/12603),num(c.medium_empty),num(c.large_empty),
+     num(c.empty_fp),c.any_empty?num(Math.round(c.empty_fp/c.any_empty)):'—',num(c.small_fp),num(c.fp)]
  }));
  const land=['耕地','林地','水域','草地','居民地','道路','大棚'];
  grid('JointLand',['方案',...land],available.map(k=>[names(k),...land.map(l=>all[k].row.satellite.by_class[l].slice(0,2).map(pct).join(' / '))]));

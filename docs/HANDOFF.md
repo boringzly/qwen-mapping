@@ -1,10 +1,12 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 30 日。先读[四组续训结果](REFINEMENT.md)、[周末地图专家计划](MAP_WEEKEND.md)、[查询解码](QUERY.md)、[扩量计划](SCALE.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2026 年 12 月 31 日。先读[十组联合实验](JOINT.md)、[第四轮对照](GEO.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
 
-**12 月 30 日 13:57（北京时间）[十组新实验](JOINT.md)首批两组已启动。** 两个控制器均持锁，已核对 sat 和 both 的训练步数。先查 work/runs/joint-v1 的 status.json、lane 状态、实际日志及进程。勿重启、覆盖或抢占当前作业。新组均从三轮地图融合权重出发。首批 sat 与 both 对照 DINOv3 卫星特征，第二批 expanded 与 replay 对照新增 12,000 对和相同步数重复训练。
+**12 月 31 日 09:17（北京时间）[十组联合实验](JOINT.md)已完成七组。** sat、both、expanded、replay、words、video、ssl 与七项组间对照均已复核并[归档](JOINT_AUDITS/)。卡 0 正验证 semantic 的变化检测，之后运行 freq。卡 1 从 09:14 开始训练 satfreq。先查 work/runs/joint-v1 的 status.json、lane 状态、实际日志及进程。勿重启、覆盖或抢占当前作业。
+
+expanded 整体变化 IoU 43.76%，全漏 542 对，空白误报 2,019 对。对比第四轮卫星与补检，空白误报像素增加 10.98%。后续核对 semantic、freq、satfreq，以及 semantic--words、video--freq、expanded--satfreq。尤其检查频域对齐对两种训练条件下的大面积误报、小变化全漏和达标数的影响。
 
 训练副本 tools/joint-1230-154d，报告副本 tools/joint-1230-154r，工作站观察为 Sync-Dashboard.ps1 -Watch -ThroughMaps。[本机看板](http://127.0.0.1:17869/#mpJoint)和[计划归档](JOINT_PLAN.json)。DINOv3 已从用户指定的 ModelScope 下载并核验，不能将权重或带图的私有文件提交到 Git。十组报告、十项配对差值都需检验 verified.json，后续按独立组逐项归档。
 
