@@ -1,8 +1,12 @@
 # 新会话接手指南
 
-更新于 2026 年 12 月 31 日。先读[扩量续训与生成式解译](GENERATION.md)、[十组联合实验](JOINT.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
+更新于 2027 年 1 月 2 日。先读[扩量续训与生成式解译](GENERATION.md)、[十组联合实验](JOINT.md)和[实验记录](EXPERIMENTS.md)。先查实时状态，避免重复启动。
 
 ## 当前实验
+
+**1 月 2 日 17:14（北京时间）两张卡已恢复。** 12 月 31 日约 14:50 至 1 月 2 日 17:08，宿主 NVIDIA 内核模块与用户态库版本不一致，后续容器无法正常使用 GPU。已复核 joint 中 9 组。GPU 1 补跑 satfreq 的 legacy 评测，GPU 0 已接续 generation 的 continued。此时原排程的 32 组中，1 组全部完成、1 组评测、1 组训练、29 组等待。下游 flow、raster、carto、holiday 仍按各自卡的前序结果接续。查[本机进度](http://127.0.0.1:17869/#mpGeneration)及[温度](http://127.0.0.1:17869/#mpHoliday)，先核对时间戳，离线期间本机快照可能过期。
+
+**临时运行环境。** 宿主机版本冲突尚在。服务器项目内 `tools/holiday-restore-0102/<原代码副本名>/scripts/` 的启动器使用原训练镜像、只读代码和单独的只读 Docker 驱动库卷 `qwen-cuda-59511207-0102`，匹配已加载的 595.112.07 内核模块。保留该卷及启动目录。未改主机驱动、功耗或风扇。只读检查可用 `tools/holiday-restore-0102/bin/nvidia-smi --query-gpu=index,temperature.gpu,utilization.gpu,memory.used,power.limit --format=csv,noheader`。先核对进程、各阶段锁、日志、lane 状态、评测完成标记与复核文件。不要因系统 nvidia-smi 报错而重启正在运行的任务。恢复日志另见 `logs/resume0102-*.log`。
 
 **12 月 31 日 11:18（北京时间）已在各卡几何制图后追加 8 组，共新增 16 组。** 先看[元旦排程和恢复](HOLIDAY.md)、[计划](HOLIDAY_PLAN.json)和[本机队列](http://127.0.0.1:17869/#mpHoliday)。两张卡仍在训练 freq、satfreq。后续顺序为 generation、flow、raster、carto、holiday。新增队列代码副本 tools/gen-1231-159c，核对 work/runs/holiday-v1/status.json、lane 状态、日志和进程后再操作，避免重复启动。此时尚无新增组的验证结论。
 
